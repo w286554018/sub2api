@@ -29,6 +29,7 @@ func GroupModelAllowlistFromDomain(cfg domain.GroupModelAllowlist) GroupModelAll
 }
 
 // supplementUnmappedOpenAIModels ensures a partial mapping catalog does not
+// hide models allowed by unmapped or unrestricted OpenAI accounts.
 func supplementUnmappedOpenAIModels(accounts []Account, groupID *int64, models []string) []string {
 	if len(models) == 0 && !slices.ContainsFunc(accounts, func(a Account) bool { return a.hasOAuthInitialModelSelection() }) {
 		return models
@@ -38,10 +39,13 @@ func supplementUnmappedOpenAIModels(accounts []Account, groupID *int64, models [
 	seen := make(map[string]struct{}, len(catalog))
 	for i := range accounts {
 		account := &accounts[i]
-		if account.hasOAuthInitialModelSelection() {
+		if account.Platform != PlatformOpenAI || account.hasOAuthInitialModelSelection() {
 			continue
 		}
-		if account.Platform != PlatformOpenAI || (!account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIModelMappingAliases() && len(account.GetModelMapping()) != 0) {
+		filteredPassthrough := account.IsOpenAIPassthroughModelFilterEnabled()
+		unrestrictedPassthrough := account.IsOpenAIPassthroughEnabled() && !filteredPassthrough
+		aliases := account.IsOpenAIModelMappingAliases() && !filteredPassthrough
+		if !unrestrictedPassthrough && !aliases && len(account.GetModelMapping()) != 0 {
 			continue
 		}
 		for _, model := range catalog {

@@ -170,6 +170,33 @@ describe('ModelWhitelistSelector', () => {
     wrapper.unmount()
   })
 
+  it.each(['claude-*', '*', 'gpt-*-mini'])(
+    'rejects wildcard whitelist entry %s without clearing the input', async (model) => {
+      const wrapper = mountSelector({ modelValue: ['gpt-5'] })
+      const input = wrapper.get('input[placeholder="admin.accounts.enterCustomModelName"]')
+      await input.setValue(model)
+      await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.addModel')!.trigger('click')
+
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(showInfo).toHaveBeenCalledWith('admin.accounts.modelWildcardNotSupported')
+      expect((input.element as HTMLInputElement).value).toBe(model)
+    }
+  )
+
+  it('rejects wildcard entries submitted with Enter and accepts a corrected exact model', async () => {
+    const wrapper = mountSelector()
+    const input = wrapper.get('input[placeholder="admin.accounts.enterCustomModelName"]')
+    await input.setValue(' claude-* ')
+    await input.trigger('keydown.enter')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(showInfo).toHaveBeenCalledWith('admin.accounts.modelWildcardNotSupported')
+
+    await input.setValue(' claude-sonnet-4-5 ')
+    await input.trigger('keydown.enter')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['claude-sonnet-4-5']]])
+    expect((input.element as HTMLInputElement).value).toBe('')
+  })
+
   it('rejects a custom whitelist model that is already mapped to a different target', async () => {
     const wrapper = mountSelector({ modelMappings: [{ from: 'gpt-latest', to: 'deepseek-chat' }] })
     await wrapper.get('input[placeholder="admin.accounts.enterCustomModelName"]').setValue(' gpt-latest ')
@@ -199,26 +226,6 @@ describe('ModelWhitelistSelector', () => {
     await wrapper.get('input[placeholder="admin.accounts.enterCustomModelName"]').setValue('custom-model')
     await wrapper.findAll('button').find(button => button.text() === 'admin.accounts.addModel')!.trigger('click')
     expect(wrapper.emitted('update:modelValue')).toEqual([[['custom-model']]])
-  })
-
-  it('fills related models from availableModels when the caller provides a candidate list', async () => {
-    const wrapper = mountSelector({
-      modelValue: ['bps-custom'],
-      availableModels: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'bps-custom']
-    })
-
-    await wrapper.get('div.cursor-pointer').trigger('click')
-    const options = wrapper.findAll('[data-testid="select-model"]').map(option => option.text())
-    expect(options).toEqual(['bps-custom', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra'])
-
-    const fillRelated = wrapper.findAll('button').find(button => button.text() === 'admin.accounts.fillRelatedModels')
-    await fillRelated!.trigger('click')
-    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
-      'bps-custom',
-      'gpt-6-astra',
-      'gpt-5.6-sol',
-      'gpt-5.6-terra'
-    ])
   })
 
   it('fills related models from the platform catalog without availableModels', async () => {

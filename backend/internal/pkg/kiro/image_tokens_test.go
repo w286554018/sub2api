@@ -55,6 +55,8 @@ func TestEstimateImageTokensUsesDimensionsNotEncodedLength(t *testing.T) {
 	var flatPNG bytes.Buffer
 	require.NoError(t, png.Encode(&flatPNG, flat))
 
+	// Use deterministic noise so the encoded payload is larger than the flat
+	// image's. A structured pattern such as a gradient may compress too well.
 	noisy := image.NewRGBA(image.Rect(0, 0, 512, 512))
 	state := uint32(0x12345678)
 	nextByte := func() uint8 {

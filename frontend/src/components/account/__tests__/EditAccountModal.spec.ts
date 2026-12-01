@@ -19,11 +19,12 @@ import {
 
 enableAutoUnmount(afterEach)
 
-const { updateAccountMock, syncUpstreamModelsMock, checkMixedChannelRiskMock, authIsSimpleMode, showErrorMock, showWarningMock } = vi.hoisted(() => ({
+const { updateAccountMock, syncUpstreamModelsMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode, showErrorMock, showWarningMock } = vi.hoisted(() => ({
   showErrorMock: vi.fn(),
   showWarningMock: vi.fn(),
   updateAccountMock: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
+  previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
@@ -52,6 +53,7 @@ vi.mock('@/api/admin', () => ({
       getManagementCapabilities: vi.fn().mockResolvedValue({ web_search_enabled: false, account_quota_notify_enabled: false }),
       update: updateAccountMock,
       syncUpstreamModels: syncUpstreamModelsMock,
+      previewUpstreamGroup,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -96,8 +98,8 @@ const BaseDialogStub = defineComponent({
 const ModelWhitelistSelectorStub = defineComponent({
   name: 'ModelWhitelistSelector',
   props: {
-    modelMappings: { type: Array, default: () => [] },
     availableModels: { type: Array, default: undefined },
+    modelMappings: { type: Array, default: () => [] },
     modelValue: {
       type: Array,
       default: () => []
@@ -1289,6 +1291,66 @@ describe('EditAccountModal', () => {
     await flushPromises()
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_copilot_sdk).toBeUndefined()
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.unrelated_setting).toBe('keep')
+  })
+
+  it('uses the saved connection until the administrator changes the upstream', async () => {
+    const account = buildAccount()
+    account.notes = 'local notes'
+    const wrapper = mountModal(account)
+    const sync = wrapper.getComponent({ name: 'UpstreamGroupSyncButton' }).get('button')
+    previewUpstreamGroup.mockResolvedValue({ name: 'Updated group' })
+    await sync.trigger('click')
+    await flushPromises()
+    expect(previewUpstreamGroup).toHaveBeenLastCalledWith({ account_id: account.id }, expect.anything())
+    expect(wrapper.get<HTMLInputElement>('[data-tour="edit-account-form-name"]').element.value).toBe('Updated group')
+    expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('local notes')
+
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://new-relay.example')
+    expect(sync.element.disabled).toBe(true)
+    await wrapper.get('input[type="password"]').setValue('replacement-key')
+    await sync.trigger('click')
+    expect(previewUpstreamGroup).toHaveBeenLastCalledWith({
+      platform: 'openai', base_url: 'https://new-relay.example', api_key: 'replacement-key', proxy_id: null
+    }, expect.anything())
+    wrapper.unmount()
+  })
+
+  it.each(['apikey', 'oauth'])('can opt a passthrough %s account into model filtering without changing groups', async (type) => {
+    const account = buildAccount()
+    account.type = type
+    account.extra = { openai_passthrough: true }
+    account.group_ids = [17]
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(false)
+    await wrapper.get('[data-testid="edit-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.extra.openai_passthrough).toBe(true)
+    expect(payload.extra.openai_passthrough_model_filter).toBe(true)
+    expect(payload.credentials.model_mapping).toEqual({ 'gpt-5.2-2025-12-11': 'gpt-5.2-2025-12-11' })
+    expect(payload.group_ids).toEqual([17])
+    wrapper.unmount()
+  })
+
+  it('loads the saved model filter and removes it when passthrough is disabled', async () => {
+    const account = buildAccount()
+    account.extra = { openai_passthrough: true, openai_passthrough_model_filter: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+
+    expect(wrapper.get<HTMLInputElement>('[data-testid="edit-openai-passthrough-model-filter"]').element.checked).toBe(true)
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(true)
+    await wrapper.get('[data-testid="edit-openai-passthrough-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_passthrough_model_filter')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.model_mapping).toEqual(account.credentials.model_mapping)
+    wrapper.unmount()
   })
 
   it('passes existing non-identity mappings to the whitelist selector and preserves them on save', async () => {
@@ -2508,6 +2570,34 @@ describe('EditAccountModal', () => {
       upstream_billing_rate_sync_enabled: false,
       extra: { cost_multiplier: 0.3, cost_multiplier_auto_sync: false }
     })
+  })
+
+  it('puts the rate sync toggle on its own row, outside the rate grid cell', () => {
+    const wrapper = mountModal(buildAccount())
+    const row = wrapper.get('[data-testid="upstream-billing-rate-sync-row"]')
+    expect(row.find('[data-testid="upstream-billing-rate-sync"]').exists()).toBe(true)
+    expect(row.element.closest('.grid')).toBeNull()
+    expect(wrapper.get('[data-testid="account-rate-multiplier"]').element.closest('.grid')).not.toBeNull()
+  })
+
+  it('opts into group sync independently and clears it when probing stops', async () => {
+    const account = buildAccount()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const group = wrapper.get('[data-testid="upstream-billing-group-sync"]')
+    const probe = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
+    const rate = wrapper.get('[data-testid="upstream-billing-rate-sync"]')
+    expect(group.attributes('aria-checked')).toBe('false')
+    await group.trigger('click')
+    expect(probe.attributes('aria-checked')).toBe('true')
+    expect(rate.attributes('aria-checked')).toBe('false')
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({
+      upstream_billing_group_sync_enabled: true, upstream_billing_rate_sync_enabled: false
+    })
+    await probe.trigger('click')
+    expect(group.attributes('aria-checked')).toBe('false')
+    wrapper.unmount()
   })
 
   it('enabling rate sync also enables probing and stops submitting a manual rate', async () => {
@@ -4046,3 +4136,89 @@ describe('initial OAuth model scope ownership', () => {
   expect(useNewFeatureNoticeStore().isDismissed(41, NEW_FEATURE_NOTICES.protocolFeatureSwitches)).toBe(true)
   reloaded.unmount()
  })
+describe('EditAccountModal IQ check', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+  })
+
+  afterEach(() => vi.clearAllMocks())
+
+  it('turns the IQ check on in record-only mode with a model and a clamped interval', async () => {
+    const account = buildAccount()
+    account.type = 'oauth'
+    account.extra = { iq_check_state: { result: 'failed' } }
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="iq-check-model"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="iq-check-enabled"]').trigger('click')
+    expect((wrapper.get('[data-testid="iq-check-mode-record"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('[data-testid="iq-check-model"]').setValue(' gpt-5.5 ')
+    await wrapper.get('[data-testid="iq-check-interval"]').setValue('5')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({ iq_check_enabled: true, iq_check_model: 'gpt-5.5', iq_check_interval_minutes: 10 })
+    expect(extra).not.toHaveProperty('iq_check_auto_disable')
+    wrapper.unmount()
+  })
+
+  it('saves the auto-stop mode', async () => {
+    const account = buildAccount()
+    account.extra = { iq_check_enabled: true }
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="iq-check-mode-auto"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({ iq_check_enabled: true, iq_check_auto_disable: true })
+    wrapper.unmount()
+  })
+
+  it('loads the saved settings and removes them when the check is turned off', async () => {
+    const account = buildAccount()
+    account.extra = { iq_check_enabled: true, iq_check_auto_disable: true, iq_check_model: 'gpt-5.5', iq_check_interval_minutes: 30 }
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    expect((wrapper.get('[data-testid="iq-check-mode-auto"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('[data-testid="iq-check-model"]').element as HTMLInputElement).value).toBe('gpt-5.5')
+    expect((wrapper.get('[data-testid="iq-check-interval"]').element as HTMLInputElement).value).toBe('30')
+    await wrapper.get('[data-testid="iq-check-enabled"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).not.toHaveProperty('iq_check_enabled')
+    expect(extra).not.toHaveProperty('iq_check_auto_disable')
+    expect(extra).not.toHaveProperty('iq_check_model')
+    expect(extra).not.toHaveProperty('iq_check_interval_minutes')
+    wrapper.unmount()
+  })
+
+  it('warns that turning the check off does not restore an account it stopped', () => {
+    const account = buildAccount()
+    account.extra = { iq_check_state: { result: 'failed', disabled_by_check: true } }
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="iq-check-stopped-warning"]').exists()).toBe(true)
+    wrapper.unmount()
+
+    const healthy = mountModal(buildAccount())
+    expect(healthy.find('[data-testid="iq-check-stopped-warning"]').exists()).toBe(false)
+    healthy.unmount()
+  })
+
+  it('shows the IQ check only for OpenAI accounts', () => {
+    const openai = mountModal(buildAccount())
+    expect(openai.find('[data-testid="iq-check-section"]').exists()).toBe(true)
+    openai.unmount()
+
+    const anthropic = buildAccount()
+    anthropic.platform = 'anthropic'
+    const other = mountModal(anthropic)
+    expect(other.find('[data-testid="iq-check-section"]').exists()).toBe(false)
+    other.unmount()
+  })
+})

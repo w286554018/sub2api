@@ -51,6 +51,7 @@ type UsageHandler struct {
 	apiKeyService  *service.APIKeyService
 	opsService     *service.OpsService
 	settingService *service.SettingService
+	channelService *service.ChannelService
 }
 
 // NewUsageHandler creates a new UsageHandler
@@ -59,12 +60,14 @@ func NewUsageHandler(
 	apiKeyService *service.APIKeyService,
 	opsService *service.OpsService,
 	settingService *service.SettingService,
+	channelService *service.ChannelService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
 		apiKeyService:  apiKeyService,
 		opsService:     opsService,
 		settingService: settingService,
+		channelService: channelService,
 	}
 }
 
@@ -107,6 +110,41 @@ func (h *UsageHandler) ExportBillingCSV(c *gin.Context) {
 	c.Header("X-Export-Row-Limit", strconv.Itoa(service.BillingExportMaxRows))
 	c.Header("X-Export-Row-Count", strconv.Itoa(export.Rows))
 	c.Data(http.StatusOK, "text/csv; charset=utf-8", export.Data)
+}
+
+// userUsageLogs 将使用记录转换为普通用户 DTO。对于所属渠道开启了
+// "向用户显示实际响应模型"的记录，额外填充 response_model。
+// 渠道开关一次性从渠道内存缓存中批量读取，不产生额外数据库查询。
+func (h *UsageHandler) userUsageLogs(c *gin.Context, records []service.UsageLog) []dto.UsageLog {
+	var exposed map[int64]bool
+	if h.channelService != nil && len(records) > 0 {
+		seen := make(map[int64]struct{}, 2)
+		ids := make([]int64, 0, 2)
+		for i := range records {
+			if records[i].ChannelID == nil {
+				continue
+			}
+			id := *records[i].ChannelID
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+		exposed = h.channelService.ResponseModelExposedChannels(c.Request.Context(), ids)
+	}
+
+	acceptLanguage := c.GetHeader("Accept-Language")
+	showUpstreamResponseModel := h.settingService != nil && h.settingService.IsUserUpstreamResponseModelVisible(c.Request.Context())
+	out := make([]dto.UsageLog, 0, len(records))
+	for i := range records {
+		item := dto.UsageLogFromServiceForUser(&records[i], showUpstreamResponseModel).Localized(acceptLanguage)
+		if records[i].ChannelID != nil && exposed[*records[i].ChannelID] {
+			item.ApplyResponseModel(&records[i])
+		}
+		out = append(out, *item)
+	}
+	return out
 }
 
 func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) (*userUsageFilters, bool) {
@@ -304,7 +342,6 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
-	h.usageService.EnrichContentTiming(c.Request.Context(), records)
 	if isObserverUsageRequest(c) {
 		out := make([]dto.AdminUsageLog, 0, len(records))
 		for i := range records {
@@ -313,12 +350,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 		response.Paginated(c, out, result.Total, page, pageSize)
 		return
 	}
-	out := make([]dto.UsageLog, 0, len(records))
-	showResponseModel := h.userMaySeeUpstreamResponseModel(c)
-	for i := range records {
-		out = append(out, *h.userUsageLogDTO(c, &records[i], showResponseModel))
-	}
-	response.Paginated(c, out, result.Total, page, pageSize)
+	response.Paginated(c, h.userUsageLogs(c, records), result.Total, page, pageSize)
 }
 
 // ListErrors handles listing the current user's failed requests (redacted).
@@ -496,15 +528,7 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 		response.Success(c, dto.UsageLogFromServiceAdmin(record).Localized(c.GetHeader("Accept-Language")))
 		return
 	}
-	response.Success(c, h.userUsageLogDTO(c, record, h.userMaySeeUpstreamResponseModel(c)))
-}
-
-func (h *UsageHandler) userMaySeeUpstreamResponseModel(c *gin.Context) bool {
-	return h.settingService != nil && h.settingService.IsUserUpstreamResponseModelVisible(c.Request.Context())
-}
-
-func (h *UsageHandler) userUsageLogDTO(c *gin.Context, record *service.UsageLog, showResponseModel bool) *dto.UsageLog {
-	return dto.UsageLogFromServiceForUser(record, showResponseModel).Localized(c.GetHeader("Accept-Language"))
+	response.Success(c, h.userUsageLogs(c, []service.UsageLog{*record})[0])
 }
 
 // Stats handles getting usage statistics
@@ -522,6 +546,9 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 	}
 	if !isObserverUsageRequest(c) {
 		stats.TotalAccountCost = nil
+		for i := range stats.Endpoints {
+			stats.Endpoints[i].AccountCost = 0
+		}
 		stats.UpstreamEndpoints = nil
 		stats.EndpointPaths = nil
 	}

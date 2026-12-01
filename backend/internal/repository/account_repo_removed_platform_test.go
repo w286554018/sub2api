@@ -13,14 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// removedPlatform represents a legacy row whose platform is no longer
-// registered in domain.Platforms. Adobe remains supported by this fork.
-const removedPlatform = "legacy_removed_platform"
+// removedPlatforms contains legacy values absent from domain.Platforms.
+// Adobe remains supported by this fork.
+var removedPlatforms = []string{"legacy_removed_platform"}
 
 // knownPlatformPredicate binds exactly the registered concrete platforms, so a
 // leftover row on a removed platform can never satisfy it.
 func TestKnownPlatformPredicateExcludesRemovedPlatform(t *testing.T) {
-	require.False(t, domain.IsConcretePlatform(removedPlatform))
+	for _, removedPlatform := range removedPlatforms {
+		require.False(t, domain.IsConcretePlatform(removedPlatform))
+	}
 
 	selector := entsql.Dialect(dialect.Postgres).Select("*").From(entsql.Table("accounts"))
 	knownPlatformPredicate()(selector)
@@ -34,7 +36,9 @@ func TestKnownPlatformPredicateExcludesRemovedPlatform(t *testing.T) {
 		bound = append(bound, platform)
 	}
 	require.ElementsMatch(t, domain.ConcretePlatformIDs(), bound)
-	require.NotContains(t, bound, removedPlatform)
+	for _, removedPlatform := range removedPlatforms {
+		require.NotContains(t, bound, removedPlatform)
+	}
 }
 
 // Every schedulable query carries the known-platform predicate, so leftover
@@ -51,19 +55,19 @@ func TestSchedulableQueriesApplyKnownPlatformPredicate(t *testing.T) {
 			return len(got), err
 		}},
 		{"ListSchedulableByPlatform", func(r *accountRepository) (int, error) {
-			got, err := r.ListSchedulableByPlatform(ctx, removedPlatform)
+			got, err := r.ListSchedulableByPlatform(ctx, removedPlatforms[0])
 			return len(got), err
 		}},
 		{"ListSchedulableByPlatforms", func(r *accountRepository) (int, error) {
-			got, err := r.ListSchedulableByPlatforms(ctx, []string{removedPlatform})
+			got, err := r.ListSchedulableByPlatforms(ctx, removedPlatforms)
 			return len(got), err
 		}},
 		{"ListSchedulableUngroupedByPlatform", func(r *accountRepository) (int, error) {
-			got, err := r.ListSchedulableUngroupedByPlatform(ctx, removedPlatform)
+			got, err := r.ListSchedulableUngroupedByPlatform(ctx, removedPlatforms[0])
 			return len(got), err
 		}},
 		{"ListSchedulableUngroupedByPlatforms", func(r *accountRepository) (int, error) {
-			got, err := r.ListSchedulableUngroupedByPlatforms(ctx, []string{removedPlatform})
+			got, err := r.ListSchedulableUngroupedByPlatforms(ctx, removedPlatforms)
 			return len(got), err
 		}},
 	}

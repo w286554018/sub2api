@@ -256,16 +256,9 @@ const canSyncUpstream = computed(() => {
   return false
 })
 
-// 调用方给了候选列表时，下拉候选和「填入相关模型」都只用这份列表。
-const explicitModels = computed(() =>
-  props.availableModels === undefined
-    ? undefined
-    : Array.from(new Set(props.availableModels.map(model => model.trim()).filter(Boolean)))
-)
-
 const availableOptions = computed(() => {
-  if (explicitModels.value !== undefined) {
-    return [...explicitModels.value]
+  if (props.availableModels !== undefined) {
+    return Array.from(new Set(props.availableModels.map(model => model.trim()).filter(Boolean)))
       .sort()
       .map(model => ({ value: model, label: model }))
   }
@@ -317,6 +310,10 @@ const copyModelId = async (model: string) => {
 const addCustom = () => {
   const model = customModel.value.trim()
   if (!model) return
+  if (model.includes('*')) {
+    appStore.showInfo(t('admin.accounts.modelWildcardNotSupported'))
+    return
+  }
   if (props.modelValue.includes(model)) {
     appStore.showInfo(t('admin.accounts.modelExists'))
     return
@@ -335,9 +332,9 @@ const handleEnter = () => {
 }
 
 const fillRelated = () => {
-  const related = explicitModels.value ?? normalizedPlatforms.value.flatMap(platform => getModelsByPlatform(platform))
   const newModels = [...props.modelValue]
-  for (const model of related) {
+  const relatedModels = props.availableModels ?? normalizedPlatforms.value.flatMap(getModelsByPlatform)
+  for (const model of relatedModels) {
     if (!newModels.includes(model)) {
       newModels.push(model)
     }

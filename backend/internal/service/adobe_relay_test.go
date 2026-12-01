@@ -27,17 +27,6 @@ func TestIsAdobeRelayAccount(t *testing.T) {
 	}))
 }
 
-func TestShouldSkipAdobeNativeAccount(t *testing.T) {
-	oauth := &Account{Platform: PlatformAdobe, Type: AccountTypeOAuth}
-	relay := &Account{
-		Platform: PlatformAdobe, Type: AccountTypeAPIKey,
-		Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://relay.example"},
-	}
-	require.False(t, shouldSkipAdobeNativeAccount(false, oauth))
-	require.True(t, shouldSkipAdobeNativeAccount(true, oauth))
-	require.False(t, shouldSkipAdobeNativeAccount(true, relay))
-}
-
 func TestAdobeRelayDefaultMappingIsIdentity(t *testing.T) {
 	relay := &Account{
 		Platform: PlatformAdobe,

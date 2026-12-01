@@ -17,8 +17,22 @@
       </div>
       <AccountUpstreamChannelBinding v-if="show" :account-ids="[account.id]" />
       <div>
-        <label class="input-label">{{ t('common.name') }}</label>
+        <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <label class="input-label mb-0">{{ t('common.name') }}</label>
+          <UpstreamGroupSyncButton
+            v-if="account.type === 'apikey' || (account.platform === 'antigravity' && account.type === 'upstream')"
+            v-model:name="form.name"
+            v-model:notes="form.notes"
+            :source="upstreamGroupSource"
+            :allow-auto="account.type === 'apikey'"
+            :auto="upstreamGroupSyncEnabled"
+            @update:auto="setUpstreamGroupSync"
+          />
+        </div>
         <input v-model="form.name" type="text" required class="input" data-tour="edit-account-form-name" />
+        <p v-if="account.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
+          {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
+        </p>
       </div>
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
@@ -1098,6 +1112,7 @@
 
           <HeaderOverrideEditor
             :rows="headerOverrideRows"
+            :allow-variables="headerOverrideAllowVariables"
             @update:rows="headerOverrideRows = $event"
           />
         </div>
@@ -2274,25 +2289,6 @@
             }}
           </p>
           <p v-if="isNewAPIUpstream" class="input-hint mt-3">{{ t('admin.accounts.upstreamBilling.newAPI.groupRatioHint') }}</p>
-          <div
-            v-if="account?.type === 'apikey' && !isNewAPIUpstream"
-            class="mt-3 flex items-center justify-between gap-3"
-          >
-            <div class="min-w-0">
-              <p class="text-xs font-medium text-gray-700 dark:text-gray-200">
-                {{ t('admin.accounts.upstreamBilling.syncRate') }}
-              </p>
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                {{ t(account?.extra?.upstream_billing_probe?.data?.billing_mode === 'multi_group' ? 'admin.accounts.upstreamBilling.multiGroupSyncPaused' : 'admin.accounts.upstreamBilling.syncRateHint') }}
-              </p>
-            </div>
-            <Toggle
-              :model-value="upstreamBillingRateSyncEnabled"
-              data-testid="upstream-billing-rate-sync"
-              :aria-label="t('admin.accounts.upstreamBilling.syncRate')"
-              @update:model-value="handleUpstreamBillingRateSyncChange"
-            />
-          </div>
         </div>
         <div>
           <div class="mb-2 flex items-center justify-between gap-1">
@@ -2344,6 +2340,25 @@
         />
       </div>
 
+      <!-- Full-width row: the hint is too long for a quarter-width grid cell. -->
+      <div
+        v-if="account?.type === 'apikey' && !isNewAPIUpstream"
+        class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
+        data-testid="upstream-billing-rate-sync-row"
+      >
+        <div class="min-w-0">
+          <label class="input-label mb-0">{{ t('admin.accounts.upstreamBilling.syncRate') }}</label>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ t(account?.extra?.upstream_billing_probe?.data?.billing_mode === 'multi_group' ? 'admin.accounts.upstreamBilling.multiGroupSyncPaused' : 'admin.accounts.upstreamBilling.syncRateHint') }}
+          </p>
+        </div>
+        <Toggle
+          :model-value="upstreamBillingRateSyncEnabled"
+          data-testid="upstream-billing-rate-sync"
+          :aria-label="t('admin.accounts.upstreamBilling.syncRate')"
+          @update:model-value="handleUpstreamBillingRateSyncChange"
+        />
+      </div>
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="input-label">{{ t('admin.accounts.expiresAt') }}</label>
         <input v-model="expiresAtInput" type="datetime-local" class="input" />
@@ -2507,6 +2522,7 @@
           </div>
           <button
             type="button"
+            data-testid="edit-openai-passthrough-toggle"
             @click="openaiPassthroughEnabled = !openaiPassthroughEnabled"
             :class="[
               'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -2521,6 +2537,20 @@
             />
           </button>
         </div>
+        <label v-if="openaiPassthroughEnabled" class="mt-3 flex items-start gap-2">
+          <input
+            v-model="openaiPassthroughModelFilterEnabled"
+            type="checkbox"
+            data-testid="edit-openai-passthrough-model-filter"
+            class="mt-1 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          <span class="text-sm">
+            {{ t('admin.accounts.openai.passthroughModelFilter') }}
+            <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.passthroughModelFilterDesc') }}
+            </span>
+          </span>
+        </label>
       </div>
 
       <OpenAIRequestTimezoneField v-if="account?.platform === 'openai'" v-model="openAIRequestTimezone" />
@@ -3358,6 +3388,48 @@
         </div>
       </div>
 
+      <!-- 降智检测：后端定时出题核对答案，自动模式下最近两轮错 3 题停调度（iq_check_service.go） -->
+      <div
+        v-if="account?.platform === 'openai'"
+        class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600"
+        data-testid="iq-check-section"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <label class="input-label mb-0">{{ t('admin.accounts.iqCheck.title') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.iqCheck.hint') }}</p>
+          </div>
+          <Toggle v-model="iqCheckEnabled" data-testid="iq-check-enabled" />
+        </div>
+        <p
+          v-if="iqCheckStoppedScheduling"
+          class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="iq-check-stopped-warning"
+        >
+          {{ t('admin.accounts.iqCheck.stoppedWarning') }}
+        </p>
+        <div v-if="iqCheckEnabled" class="flex flex-wrap gap-4 text-sm" role="radiogroup" :aria-label="t('admin.accounts.iqCheck.title')">
+          <label class="flex items-center gap-2">
+            <input v-model="iqCheckAutoDisable" type="radio" :value="false" data-testid="iq-check-mode-record" />
+            {{ t('admin.accounts.iqCheck.modes.record') }}
+          </label>
+          <label class="flex items-center gap-2">
+            <input v-model="iqCheckAutoDisable" type="radio" :value="true" data-testid="iq-check-mode-auto" />
+            {{ t('admin.accounts.iqCheck.modes.auto') }}
+          </label>
+        </div>
+        <div v-if="iqCheckEnabled" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label class="input-label" for="iq-check-model">{{ t('admin.accounts.iqCheck.model') }}</label>
+            <input id="iq-check-model" v-model.trim="iqCheckModel" type="text" class="input" :placeholder="t('admin.accounts.iqCheck.modelPlaceholder')" data-testid="iq-check-model" />
+          </div>
+          <div>
+            <label class="input-label" for="iq-check-interval">{{ t('admin.accounts.iqCheck.interval') }}</label>
+            <input id="iq-check-interval" v-model.number="iqCheckInterval" type="number" :min="IQ_CHECK_MIN_INTERVAL" :max="IQ_CHECK_MAX_INTERVAL" step="1" class="input" data-testid="iq-check-interval" />
+          </div>
+        </div>
+      </div>
+
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
@@ -3894,22 +3966,15 @@
               {{ t('admin.accounts.mixedScheduling') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <!-- Tooltip（向下显示避免被弹窗裁剪） -->
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.mixedSchedulingTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.mixedSchedulingTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
         <div class="flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
@@ -3922,21 +3987,15 @@
               {{ t('admin.accounts.allowOverages') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.allowOveragesTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.allowOveragesTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
       </div>
 
@@ -4053,6 +4112,7 @@ import type {
   TempUnschedulableScope
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import AccountUpstreamChannelBinding from './AccountUpstreamChannelBinding.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -4066,6 +4126,7 @@ import {
 import { FISH_MAX_QUALITY_VALUES, applyFishMaxQualityToExtra, fishMaxQualityFromExtra } from '@/utils/fishImageLimits'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
+import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -4650,6 +4711,8 @@ const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
 const headerOverrideRows = ref<HeaderOverrideRow[]>([])
 
+// 身份上报变量仅 api_key 账号可用：OAuth 订阅上游不能收到网关用户身份
+const headerOverrideAllowVariables = computed(() => props.account?.type === 'apikey')
 const headerOverrideCapable = computed(
   () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
 )
@@ -4862,6 +4925,11 @@ const autoPause7dDisabled = ref(false)
 const autoResetCreditEnabled = ref(false)
 const autoResetCredit5hThreshold = ref(100)
 const autoResetCredit7dThreshold = ref(100)
+const upstreamGroupSyncEnabled = ref(false)
+function setUpstreamGroupSync(enabled: boolean) {
+  upstreamGroupSyncEnabled.value = enabled
+  if (enabled) upstreamBillingAutoProbeEnabled.value = true
+}
 const upstreamBillingAutoProbeEnabled = ref(false)
 const upstreamBillingRateSyncEnabled = ref(false)
 const isNewAPIUpstream = computed(() => props.account?.extra?.upstream_billing_provider === 'new_api')
@@ -5010,6 +5078,7 @@ const openAIRequestTimezone = ref('Asia/Singapore')
 const extraImageModels = ref('')
 const extraImageModelPrefixes = ref('')
 const openaiPassthroughEnabled = ref(false)
+const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
@@ -5027,6 +5096,22 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiOAuthWSSSEAcceleration = ref(false)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
+// 降智检测配置（extra: iq_check_enabled / iq_check_auto_disable / iq_check_model / iq_check_interval_minutes）。
+// 间隔范围与后端 iq_check_service.go 的取值范围一致。
+const IQ_CHECK_DEFAULT_INTERVAL = 60
+const IQ_CHECK_MIN_INTERVAL = 10
+const IQ_CHECK_MAX_INTERVAL = 1440
+const iqCheckEnabled = ref(false)
+// false = 只记录（默认），true = 自动停调度
+const iqCheckAutoDisable = ref(false)
+const iqCheckModel = ref('')
+// 检测停掉的调度只有检测自己或手动切换能恢复；关闭检测不会恢复。
+const iqCheckStoppedScheduling = computed(() => props.account?.extra?.iq_check_state?.disabled_by_check === true)
+const iqCheckInterval = ref<number | ''>(IQ_CHECK_DEFAULT_INTERVAL)
+const normalizeIQCheckInterval = (value: number | ''): number => {
+  const minutes = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : IQ_CHECK_DEFAULT_INTERVAL
+  return Math.min(Math.max(minutes, IQ_CHECK_MIN_INTERVAL), IQ_CHECK_MAX_INTERVAL)
+}
 const codexCLIOnlyAppServerEnabled = ref(false)
 const codexTelemetryEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
@@ -5272,7 +5357,7 @@ const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
   return 'auto'
 }
 const isOpenAIModelRestrictionDisabled = computed(() =>
-  props.account?.platform === 'openai' && (openaiPassthroughEnabled.value || copilotSDKEnabled.value)
+  props.account?.platform === 'openai' && (copilotSDKEnabled.value || (openaiPassthroughEnabled.value && !openaiPassthroughModelFilterEnabled.value))
 )
 const openAIResponsesStatusKey = computed(() => {
   if (openAIResponsesMode.value === 'force_responses') {
@@ -5400,10 +5485,30 @@ const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   }
 }
 
+const billingBaseUrl = computed(() => (
+  isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
+    ? editAdaptiveBaseUrls.value.chat_completions
+    : editBaseUrl.value
+).trim())
+const savedBillingBaseUrl = ref('')
+const upstreamGroupSource = computed(() => {
+  const account = props.account
+  if (!account) return null
+  const apiKey = editApiKey.value.trim()
+  if (apiKey && billingBaseUrl.value) {
+    return { platform: account.platform, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
+  }
+  if (billingBaseUrl.value === savedBillingBaseUrl.value && form.proxy_id === account.proxy_id && !apiKey) {
+    return { account_id: account.id }
+  }
+  return null
+})
+
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
   upstreamBillingAutoProbeEnabled.value = enabled
   if (!enabled) {
     upstreamBillingRateSyncEnabled.value = false
+    upstreamGroupSyncEnabled.value = false
   }
 }
 
@@ -5467,7 +5572,7 @@ const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>
   if (props.account?.type === 'oauth' && !isSparkShadow.value) {
     credentials.model_mapping_mode = openaiModelAliases.value ? 'aliases' : 'whitelist'
   }
-  const shouldApplyModelMapping = !(openaiPassthroughEnabled.value || copilotSDKEnabled.value)
+  const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
   if (shouldApplyModelMapping) {
     const modelMapping = buildModelRestrictionMapping()
@@ -5569,6 +5674,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   autoResetCredit7dThreshold.value =
     typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
   upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
+  upstreamGroupSyncEnabled.value =
+    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
   upstreamBillingRateSyncEnabled.value =
     extra?.upstream_billing_provider !== 'new_api' && upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
 
@@ -5595,6 +5702,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   extraImageModels.value = ''
   extraImageModelPrefixes.value = ''
   openaiPassthroughEnabled.value = false
+  openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
   excelBPSIgnoreEncryptedContent.value = false
@@ -5610,6 +5718,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  iqCheckEnabled.value = false
+  iqCheckAutoDisable.value = false
+  iqCheckModel.value = ''
+  iqCheckInterval.value = IQ_CHECK_DEFAULT_INTERVAL
   codexTelemetryEnabled.value = false
   codexFingerprintMode.value = 'off'
   codexFingerprintConvergenceEnabled.value =
@@ -5653,6 +5765,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     extraImageModels.value = readExtraImageModels(extra?.extra_image_models)
     extraImageModelPrefixes.value = readExtraImageModels(extra?.extra_image_model_prefixes)
     openaiPassthroughEnabled.value = extra?.openai_passthrough === true || extra?.openai_oauth_passthrough === true
+    openaiPassthroughModelFilterEnabled.value = extra?.openai_passthrough_model_filter === true
     openaiFlattenNamespacesEnabled.value =
       newAccount.type === 'oauth' && extra?.openai_responses_flatten_namespaces === true
     const longContextBillingValue = extra?.openai_long_context_billing_enabled
@@ -5664,6 +5777,12 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       ? readPlanType(newAccount.credentials as Record<string, unknown> | undefined)
       : ''
     openAICompactMode.value = (extra?.openai_compact_mode as OpenAICompactMode) || 'auto'
+    const iqModel = extra?.iq_check_model
+    const iqInterval = extra?.iq_check_interval_minutes
+    iqCheckEnabled.value = extra?.iq_check_enabled === true
+    iqCheckAutoDisable.value = extra?.iq_check_auto_disable === true
+    iqCheckModel.value = typeof iqModel === 'string' ? iqModel : ''
+    iqCheckInterval.value = typeof iqInterval === 'number' ? iqInterval : IQ_CHECK_DEFAULT_INTERVAL
     if (newAccount.type === 'apikey') {
       openAIResponsesMode.value = normalizeOpenAIResponsesMode(extra?.openai_responses_mode)
       openAIEndpointCapabilities.value = readOpenAIEndpointCapabilities(
@@ -6047,6 +6166,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   if (newAccount.platform !== 'kiro' || newAccount.type !== 'apikey') {
     editKiroAPIRegion.value = 'us-east-1'
   }
+  savedBillingBaseUrl.value = billingBaseUrl.value
   resetBPSCandidateModels()
 }
 
@@ -6785,6 +6905,9 @@ const handleSubmit = async () => {
     // 整体覆盖：只带仍勾选的分组，没有列出的分组由后端恢复为不限制
     updatePayload.group_allowed_models = buildGroupAllowedModelsPayload(form.group_ids, groupAllowedModels.value)
     if (props.account.type === 'apikey') {
+      if (form.name === props.account.name) delete updatePayload.name
+      if (form.notes === (props.account.notes || '')) delete updatePayload.notes
+      updatePayload.upstream_billing_group_sync_enabled = upstreamGroupSyncEnabled.value
       updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
       updatePayload.upstream_billing_rate_sync_enabled = upstreamBillingRateSyncEnabled.value
       if (upstreamBillingRateSyncEnabled.value) {
@@ -6824,7 +6947,7 @@ const handleSubmit = async () => {
       const newBaseUrl = props.account.platform === 'kiro'
         ? editBaseUrl.value.trim()
         : (editBaseUrl.value.trim() || defaultBaseUrl.value)
-      const shouldApplyModelMapping = !(props.account.platform === 'openai' && (openaiPassthroughEnabled.value || copilotSDKEnabled.value))
+      const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
       if (!newBaseUrl && props.account.platform !== 'kiro') {
         appStore.showError(t('admin.accounts.upstream.pleaseEnterBaseUrl'))
@@ -6946,7 +7069,9 @@ const handleSubmit = async () => {
       // Add header override if enabled for this API-key platform
       if (isHeaderOverrideCapable(props.account.platform, 'apikey')) {
         if (headerOverrideEnabled.value) {
-          const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+          const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+            allowVariables: headerOverrideAllowVariables.value
+          })
           if (headerError) {
             appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
             return
@@ -7234,7 +7359,9 @@ const handleSubmit = async () => {
       }
 
       if (headerOverrideEnabled.value) {
-        const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+        const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+            allowVariables: headerOverrideAllowVariables.value
+          })
         if (headerError) {
           appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
           return
@@ -7543,6 +7670,11 @@ const handleSubmit = async () => {
         delete newExtra.openai_passthrough
         delete newExtra.openai_oauth_passthrough
       }
+      if (openaiPassthroughEnabled.value && openaiPassthroughModelFilterEnabled.value) {
+        newExtra.openai_passthrough_model_filter = true
+      } else {
+        delete newExtra.openai_passthrough_model_filter
+      }
       // 缺省即保留 namespace，不写空值，避免 extra 里堆积默认项
       if (props.account.type === 'oauth' && openaiFlattenNamespacesEnabled.value) {
         newExtra.openai_responses_flatten_namespaces = true
@@ -7658,14 +7790,27 @@ const handleSubmit = async () => {
         }
       }
 
+      if (iqCheckEnabled.value) {
+        newExtra.iq_check_enabled = true
+        if (iqCheckAutoDisable.value) newExtra.iq_check_auto_disable = true
+        else delete newExtra.iq_check_auto_disable
+        if (iqCheckModel.value.trim()) newExtra.iq_check_model = iqCheckModel.value.trim()
+        else delete newExtra.iq_check_model
+        newExtra.iq_check_interval_minutes = normalizeIQCheckInterval(iqCheckInterval.value)
+      } else {
+        delete newExtra.iq_check_enabled
+        delete newExtra.iq_check_auto_disable
+        delete newExtra.iq_check_model
+        delete newExtra.iq_check_interval_minutes
+      }
+
       updatePayload.extra = newExtra
     }
 
-    // BPS-only（BPS OAuth）账号：只保存 BPS 设置、长上下文计费与自动暂停，不写任何 Codex 专属设置。
+    // BPS-only accounts share quota controls but do not write Codex settings.
     if (props.account.platform === 'openai' && props.account.type === 'bps-oauth') {
-      const newExtra: Record<string, unknown> = { ...((props.account.extra as Record<string, unknown>) || {}) }
+      const newExtra: Record<string, unknown> = { ...props.account.extra }
       newExtra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
-      // 可服务的模型只看通用模型限制（credentials.model_mapping），清掉旧版单独的 BPS 白名单。
       delete newExtra.openai_excel_bps_models
       if (excelBPSIgnoreEncryptedContent.value) {
         newExtra.openai_excel_bps_ignore_encrypted_content = true
@@ -7691,6 +7836,7 @@ const handleSubmit = async () => {
       if (props.account.type === 'apikey') {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
+        delete newExtra.upstream_billing_group_sync_enabled
       }
       // Total quota
       if (editQuotaLimit.value != null && editQuotaLimit.value > 0) {

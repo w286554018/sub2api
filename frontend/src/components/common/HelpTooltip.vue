@@ -90,9 +90,8 @@ function onViewportChange() {
  */
 function updatePosition() {
   const el = triggerRef.value
-  if (!el) return
   const tooltip = tooltipRef.value
-  if (!tooltip) return
+  if (!el || !tooltip) return
   const rect = el.getBoundingClientRect()
   const { width, height } = tooltip.getBoundingClientRect()
   const padding = 8
@@ -157,7 +156,7 @@ onBeforeUnmount(() => {
 
     <!-- Teleport to body to escape modal overflow clipping -->
     <Teleport to="body">
-      <!-- before: 伪元素向下延伸一段透明区域，盖住提示框与触发图标之间的空隙，让指针能连续移入提示框。 -->
+      <!-- before: 伪元素朝触发图标延伸一段透明区域，盖住提示框与图标之间的空隙，让指针能连续移入提示框。 -->
       <div
         ref="tooltip"
         v-show="show"
@@ -181,8 +180,14 @@ onBeforeUnmount(() => {
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
-        <div class="max-h-[calc(100dvh-3rem)] overflow-y-auto"><slot>{{ content }}</slot></div>
-        <div class="absolute h-2 w-2 -translate-x-1/2 rotate-45 bg-gray-900 dark:bg-gray-800" :class="below ? '-top-1' : '-bottom-1'" :style="{ left: arrowLeft }"></div>
+        <div class="max-h-[calc(100dvh-3rem)] overflow-y-auto">
+          <slot>{{ content }}</slot>
+        </div>
+        <div
+          class="absolute h-2 w-2 -translate-x-1/2 rotate-45 bg-gray-900 dark:bg-gray-800"
+          :class="below ? '-top-1' : '-bottom-1'"
+          :style="{ left: arrowLeft }"
+        ></div>
       </div>
     </Teleport>
   </div>

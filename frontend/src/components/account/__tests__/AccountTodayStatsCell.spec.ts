@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AccountTodayStatsCell from '../AccountTodayStatsCell.vue'
+import type { WindowStats } from '@/types'
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -122,10 +123,7 @@ describe('AccountTodayStatsCell', () => {
   it('shows Leonardo cookie credits with its own label and estimated cost', () => {
     const wrapper = mount(AccountTodayStatsCell, {
       props: {
-        stats: {
-          ...stats,
-          kiro_credits: 500
-        },
+        stats: { ...stats, kiro_credits: 500 },
         platform: 'leonardo',
         kiroCreditUnitPriceUsd: 0.0012
       }
@@ -142,11 +140,7 @@ describe('AccountTodayStatsCell', () => {
   it('highlights the Leonardo credits row when estimated credit cost exceeds user cost', () => {
     const wrapper = mount(AccountTodayStatsCell, {
       props: {
-        stats: {
-          ...stats,
-          user_cost: 0.5,
-          kiro_credits: 1000
-        },
+        stats: { ...stats, user_cost: 0.5, kiro_credits: 1000 },
         platform: 'leonardo',
         kiroCreditUnitPriceUsd: 0.0012
       }
@@ -161,11 +155,7 @@ describe('AccountTodayStatsCell', () => {
   it('shows Leonardo credits without estimated cost when unit price is zero', () => {
     const wrapper = mount(AccountTodayStatsCell, {
       props: {
-        stats: {
-          ...stats,
-          user_cost: 0,
-          kiro_credits: 1000
-        },
+        stats: { ...stats, user_cost: 0, kiro_credits: 1000 },
         platform: 'leonardo',
         kiroCreditUnitPriceUsd: 0
       }
@@ -189,5 +179,37 @@ describe('AccountTodayStatsCell', () => {
 
     expect(wrapper.find('[data-testid="kiro-credits-row"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('消耗积分')
+  })
+})
+
+const baseStats: WindowStats = {
+  requests: 10,
+  tokens: 1000,
+  cost: 1,
+  standard_cost: 1,
+  user_cost: 1
+}
+
+const mountCell = (stats: WindowStats) => mount(AccountTodayStatsCell, { props: { stats } })
+
+describe('AccountTodayStatsCell upstream errors', () => {
+  it('highlights a non-zero upstream error count', () => {
+    const row = mountCell({ ...baseStats, upstream_errors: 12 }).get('[data-testid="today-upstream-errors"]')
+    expect(row.text()).toContain('admin.accounts.stats.upstreamErrors')
+    expect(row.text()).toContain('12')
+    expect(row.find('.text-red-600').exists()).toBe(true)
+  })
+
+  it('shows zero without highlighting', () => {
+    const row = mountCell({ ...baseStats, upstream_errors: 0 }).get('[data-testid="today-upstream-errors"]')
+    expect(row.text()).toContain('0')
+    expect(row.find('.text-red-600').exists()).toBe(false)
+  })
+
+  it('hides the row when the backend omits the count', () => {
+    expect(mountCell(baseStats).find('[data-testid="today-upstream-errors"]').exists()).toBe(false)
+    expect(
+      mountCell({ ...baseStats, upstream_errors: null }).find('[data-testid="today-upstream-errors"]').exists()
+    ).toBe(false)
   })
 })

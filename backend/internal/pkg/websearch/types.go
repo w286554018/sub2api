@@ -27,5 +27,6 @@ const defaultMaxResults = 5
 const (
 	ProviderTypeBrave    = "brave"
 	ProviderTypeDeepSeek = "deepseek"
+	ProviderTypeExa      = "exa"
 	ProviderTypeTavily   = "tavily"
 )

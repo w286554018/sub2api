@@ -304,6 +304,7 @@ func ProvideAccountUsageService(
 	kiroTokenProvider *KiroTokenProvider,
 	adobeTokenProvider *AdobeTokenProvider,
 	leonardoTokenProvider *LeonardoTokenProvider,
+	opsService *OpsService,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -321,6 +322,9 @@ func ProvideAccountUsageService(
 	service.agentIdentityWS = openAIGatewayService
 	service.SetAdobeTokenProvider(adobeTokenProvider)
 	service.SetLeonardoTokenProvider(leonardoTokenProvider)
+	if opsService != nil {
+		service.opsMonitoring = opsService
+	}
 	return service.SetKiroTokenProvider(kiroTokenProvider)
 }
 
@@ -506,7 +510,7 @@ func ProvideKiroTokenProvider(
 }
 
 // ProvideFishImageService 构造 fish.audio 出图服务；对象存储由设置服务动态
-// 决定，与 Leonardo 出图共用同一 resolver。
+// 解析，未配置时同步返回 b64_json 即可。
 func ProvideFishImageService(settings *ImageStorageSettingService) *FishImageService {
 	return NewFishImageService(settings.Resolver())
 }
@@ -1271,6 +1275,7 @@ var ProviderSet = wire.NewSet(
 	ProvideFishQuotaSweepService,
 	ProvideAccountTestService,
 	ProvideUpstreamBillingProbeService,
+	ProvideIQCheckService,
 	ProvideOllamaCloudUsageService,
 	ProvideOpenCodeGoUsageService,
 	ProvideSettingService,

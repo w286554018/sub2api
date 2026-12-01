@@ -43,7 +43,7 @@ var (
 		PlatformZhipu: "zhipu", PlatformDeepseek: "deepseek", PlatformMiniMax: "minimax",
 		PlatformOpenCodeGo: "opencode-go", PlatformTypeSafe: "typesafe", PlatformCommandCode: "", PlatformCline: "",
 		PlatformAdobe: "", PlatformLeonardo: "",
-		PlatformFish: "",
+		PlatformFish:    "",
 		PlatformMistral: "mistral",
 	}
 )

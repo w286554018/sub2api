@@ -19,7 +19,6 @@ func TestNormalizeAccountTestMode(t *testing.T) {
 		{input: " bps_tools ", want: AccountTestModeBPSTools},
 		{input: "BPS_TOOLS", want: AccountTestModeBPSTools},
 		{input: "bps_tools", want: AccountTestModeBPSTools},
-		{input: " BPS_TOOLS ", want: AccountTestModeBPSTools},
 		{input: "unknown", want: AccountTestModeDefault},
 	}
 

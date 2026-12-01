@@ -515,8 +515,7 @@ var settingKeyJSONAliases = map[string]string{
 // Only the value-typed fields are indistinguishable from a deliberate clear.
 var settingKeyByJSONName = buildSettingKeyByJSONName()
 
-// normalizeOpenAICodexTicketPlanLengthRulesForResponse 响应里规则始终是数组：
-// 未配置（nil）序列化为 []，避免客户端拿到 null。
+// Return an empty array rather than null when rules are unset.
 func normalizeOpenAICodexTicketPlanLengthRulesForResponse(rules []service.OpenAICodexTicketPlanLengthRule) []service.OpenAICodexTicketPlanLengthRule {
 	if rules == nil {
 		return []service.OpenAICodexTicketPlanLengthRule{}
@@ -524,9 +523,7 @@ func normalizeOpenAICodexTicketPlanLengthRulesForResponse(rules []service.OpenAI
 	return rules
 }
 
-// normalizeOpenAICodexTicketPlanLengthRules 把请求里的规则规整为小写去空白形态；
-// 长度合法性由 service 层校验。返回值保留空切片（空数组 = 清空规则），
-// 与「未提交」（nil 指针）区分开。
+// Preserve the distinction between omitted rules and an explicit empty list.
 func normalizeOpenAICodexTicketPlanLengthRules(rules []service.OpenAICodexTicketPlanLengthRule) []service.OpenAICodexTicketPlanLengthRule {
 	out := make([]service.OpenAICodexTicketPlanLengthRule, 0, len(rules))
 	for _, rule := range rules {

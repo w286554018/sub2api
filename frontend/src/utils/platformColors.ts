@@ -346,6 +346,7 @@ function isPlatform(p: string): p is Platform {
     p === 'command_code' ||
     p === 'cline' ||
     p === 'leonardo' ||
+    p === 'fish' ||
     p === 'composite'
   )
 }

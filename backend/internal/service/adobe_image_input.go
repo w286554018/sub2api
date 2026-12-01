@@ -85,7 +85,7 @@ func adobeInputImageDialControl(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("%w: port %s", errAdobeInputImageBlocked, port)
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !isPublicUnicastIP(ip) {
+	if ip == nil || !adobe.IsPublicUnicastIP(ip) {
 		return fmt.Errorf("%w: %s", errAdobeInputImageBlocked, host)
 	}
 	return nil
@@ -146,11 +146,6 @@ func isAdobeInputImageDomain(host string) bool {
 	}
 	tld := labels[len(labels)-1]
 	return tld[0] >= 'a' && tld[0] <= 'z'
-}
-
-// isPublicUnicastIP 判定 IP 是否为可对外路由的单播地址；规则与产物下载共用 adobe.IsPublicUnicastIP。
-func isPublicUnicastIP(ip net.IP) bool {
-	return adobe.IsPublicUnicastIP(ip)
 }
 
 // fetchAdobeInputImage 把客户端给的图片引用取成字节。

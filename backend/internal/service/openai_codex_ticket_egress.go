@@ -228,11 +228,11 @@ func (s *OpenAIGatewayService) pinHarvestIdentityBodyForModel(ctx context.Contex
 	return next, nil
 }
 
-func (s *OpenAIGatewayService) applyCodexAccountIdentityOrHarvestPinMap(ctx context.Context, account, identityAccount *Account, apiKeyID int64, model string, body map[string]any) bool {
+func (s *OpenAIGatewayService) applyCodexAccountIdentityOrHarvestPinMap(ctx context.Context, account, identityAccount *Account, apiKeyID int64, model string, body map[string]any, clientSessionIDs ...string) bool {
 	if s.pinHarvestIdentityMapsForModel(ctx, account, model, body) {
 		return true
 	}
-	return applyCodexAccountIdentityClientMetadataMap(body, identityAccount, apiKeyID)
+	return applyCodexAccountIdentityClientMetadataMap(body, identityAccount, apiKeyID, clientSessionIDs...)
 }
 
 func (s *OpenAIGatewayService) applyCodexAccountIdentityOrHarvestPinRaw(ctx context.Context, account, identityAccount *Account, apiKeyID int64, model string, body []byte) ([]byte, error) {

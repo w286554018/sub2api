@@ -355,14 +355,14 @@ func TestUsageLogFromServiceAdmin_UpstreamCredits(t *testing.T) {
 
 	credits := 8.0
 	log := &service.UsageLog{
-		RequestID:   "leonardo-image:1",
-		Model:       "gpt-image-2",
+		RequestID:   "kiro:1",
+		Model:       "claude-sonnet-4-5",
 		KiroCredits: &credits,
 		Account: &service.Account{
 			ID:       1,
-			Platform: service.PlatformLeonardo,
+			Platform: service.PlatformKiro,
 			Type:     service.AccountTypeOAuth,
-			Extra:    map[string]any{"leonardo_credit_unit_price_usd": 0.0012},
+			Extra:    map[string]any{"kiro_credit_unit_price_usd": 0.0012},
 		},
 	}
 
@@ -388,4 +388,70 @@ func TestUsageLogFromServiceAdmin_UpstreamCredits(t *testing.T) {
 	adminJSON, err := json.Marshal(UsageLogFromServiceAdmin(log))
 	require.NoError(t, err)
 	require.NotContains(t, string(adminJSON), "upstream_credits")
+}
+
+func TestUsageLogApplyResponseModel(t *testing.T) {
+	t.Parallel()
+
+	strPtr := func(s string) *string { return &s }
+
+	cases := []struct {
+		name string
+		log  service.UsageLog
+		want *string
+	}{
+		{
+			name: "prefers upstream response model and hides mapping chain",
+			log: service.UsageLog{
+				Model:                 "claude-sonnet-4-5",
+				RequestedModel:        "claude-sonnet-4-5",
+				UpstreamModel:         strPtr("mid-model"),
+				UpstreamResponseModel: strPtr("final-model-20260101"),
+				ModelMappingChain:     strPtr("claude-sonnet-4-5→mid-model→final-model"),
+			},
+			want: strPtr("final-model-20260101"),
+		},
+		{
+			name: "falls back to upstream model",
+			log: service.UsageLog{
+				Model:          "gpt-5",
+				RequestedModel: "gpt-5",
+				UpstreamModel:  strPtr("gpt-5-mini"),
+			},
+			want: strPtr("gpt-5-mini"),
+		},
+		{
+			name: "falls back to billing model when requested differs",
+			log: service.UsageLog{
+				Model:          "gpt-5-mini",
+				RequestedModel: "gpt-5",
+			},
+			want: strPtr("gpt-5-mini"),
+		},
+		{
+			name: "omitted when final equals requested",
+			log: service.UsageLog{
+				Model:                 "gpt-5",
+				RequestedModel:        "gpt-5",
+				UpstreamResponseModel: strPtr(" gpt-5 "),
+			},
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := UsageLogFromService(&tc.log)
+			require.Nil(t, out.ResponseModel, "response_model must be opt-in")
+
+			out.ApplyResponseModel(&tc.log)
+			require.Equal(t, tc.want, out.ResponseModel)
+
+			raw, err := json.Marshal(out)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "model_mapping_chain")
+			require.NotContains(t, string(raw), "upstream_model")
+		})
+	}
 }

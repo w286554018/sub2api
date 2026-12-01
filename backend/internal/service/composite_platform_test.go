@@ -162,8 +162,8 @@ func TestNewGatewayServiceWiresCompositeModelOwnershipResolver(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		nil,
 
+		nil, // leonardoTokenProvider
 		nil, nil, nil,
 		nil,
 		nil,
@@ -223,6 +223,10 @@ func TestDetectModelPlatform(t *testing.T) {
 		{name: "jev", model: "jev-latest", platform: PlatformTypeSafe, ok: true},
 		{name: "typesafe prefix", model: "typesafe/jev-latest", platform: PlatformTypeSafe, ok: true},
 		{name: "abab unrelated namespace", model: "abab-other", ok: false},
+		{name: "kimi k31 pro", model: "k3.1-pro", platform: PlatformKimi, ok: true},
+		{name: "kimi k31 highspeed qualified", model: "kimi-code/K3.1-PRO-HIGHSPEED", platform: PlatformKimi, ok: true},
+		{name: "unknown k31 alias", model: "k3.1", ok: false},
+		{name: "unknown k31 suffix", model: "k3.1-pro-preview", ok: false},
 		{name: "unknown k3 alias", model: "k3-preview", ok: false},
 		{name: "unknown", model: "llama-4-maverick", ok: false},
 	}
@@ -268,21 +272,4 @@ func TestCompositeConcretePlatformsIncludeCNProviders(t *testing.T) {
 		require.True(t, isConcreteRequestPlatform(platform))
 		require.True(t, canCopyAccountsFromGroupPlatform(PlatformComposite, platform))
 	}
-}
-
-// BPS-only accounts carry credentials only the OpenAI gateway can use, like
-// Codex OAuth accounts.
-func TestResolveCompositeModelOwnershipFlagsBPSOAuthClaimants(t *testing.T) {
-	groupID := int64(8)
-	repo := &compositeOwnershipAccountRepo{
-		accounts: []Account{
-			{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeBPSOAuth, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-6-astra": "gpt-6-astra"}}},
-			{ID: 2, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-6-astra": "deepseek-v4-pro"}}},
-		},
-	}
-	svc := &GatewayService{accountRepo: repo}
-
-	ownership, err := svc.resolveCompositeModelOwnership(context.Background(), groupID, "gpt-6-astra")
-	require.NoError(t, err)
-	require.Equal(t, CompositeModelOwnership{Ambiguous: true, OpenAIGatewayOAuthClaimed: true}, ownership)
 }

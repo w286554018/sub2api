@@ -673,6 +673,7 @@ export interface AdminGroup extends Group {
   // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
   i18n?: GroupI18n
   force_openai_fast: boolean
+  force_openai_ultrafast: boolean
   free_openai_fast: boolean
   // 仅允许流式请求（管理端请求策略，用户侧分组不返回）
   stream_only: boolean
@@ -873,6 +874,7 @@ export interface CreateGroupRequest {
   monthly_limit_usd?: number | null
   long_context_pricing_enabled?: boolean
   force_openai_fast?: boolean
+  force_openai_ultrafast?: boolean
   free_openai_fast?: boolean
   stream_only?: boolean
   codex_cli_only?: boolean
@@ -952,6 +954,7 @@ export interface UpdateGroupRequest {
   monthly_limit_usd?: number | null
   long_context_pricing_enabled?: boolean
   force_openai_fast?: boolean
+  force_openai_ultrafast?: boolean
   free_openai_fast?: boolean
   stream_only?: boolean
   codex_cli_only?: boolean
@@ -1063,6 +1066,7 @@ export interface Proxy {
   quality_grade?: string
   quality_summary?: string
   quality_checked?: number
+  latency_checked_at?: string
   expires_at: string | null
   fallback_mode: 'none' | 'proxy' | 'direct'
   backup_proxy_id?: number | null
@@ -1096,6 +1100,8 @@ export interface ProxyQualityCheckResult {
   exit_ip?: string
   country?: string
   country_code?: string
+  region?: string
+  city?: string
   base_latency_ms?: number
   passed_count: number
   warn_count: number
@@ -1232,6 +1238,36 @@ export interface UpstreamBalanceSnapshot {
   last_attempt_at: string
   http_status?: number
   last_error?: string
+}
+
+/** Last IQ check result, written by the backend IQ check service. */
+export interface IQCheckState {
+  checked_at?: string
+  next_check_at?: string
+  result?: 'passed' | 'failed' | 'unknown'
+  correct?: number
+  total?: number
+  error?: string
+  /** Wrong answers in the last round, and in the last two rounds together. */
+  last_round_wrong?: number
+  recent_wrong?: number
+  /** Cumulative answered and correct questions for stats_model. */
+  answered?: number
+  answered_correct?: number
+  stats_model?: string
+  disabled_by_check?: boolean
+  model?: string
+}
+
+/** Latest IQ check drawing of an account (GET /admin/accounts/iq-check-drawings). */
+export interface IQCheckDrawing {
+  account_id: number
+  /** Empty when the drawing failed; see error. */
+  svg: string
+  error: string
+  model: string
+  latency_ms: number
+  drawn_at: string
 }
 
 export interface UpstreamBillingProbeSnapshot {
@@ -1506,8 +1542,14 @@ export interface Account {
     leonardo_max_upscale_factor?: number
     fish_max_quality?: string
     upstream_billing_probe_enabled?: boolean
+    upstream_billing_group_sync_enabled?: boolean
     upstream_billing_rate_sync_enabled?: boolean
     upstream_billing_probe?: UpstreamBillingProbeSnapshot
+    iq_check_enabled?: boolean
+    iq_check_auto_disable?: boolean
+    iq_check_model?: string
+    iq_check_interval_minutes?: number
+    iq_check_state?: IQCheckState
     codex_reset_credit_snapshot?: {
       available_count?: number
       credits?: { expires_at?: string }[]
@@ -1706,10 +1748,12 @@ export interface WindowStats {
   kiro_credits?: number
   lifetime_tokens?: number // All-time totals (no time filter)
   lifetime_cost?: number
+  upstream_errors?: number | null // Today stats only; absent when ops monitoring is disabled
 }
 
 export interface UsageProgress {
   utilization: number // Percentage (0-100+, 100 = 100%)
+  utilization_unknown?: boolean
   resets_at: string | null
   remaining_seconds: number
   window_stats?: WindowStats | null // 窗口期统计（从窗口开始到当前的使用量）
@@ -1964,6 +2008,7 @@ export interface CreateAccountRequest {
   expires_at?: number | null
   auto_pause_on_expired?: boolean
   upstream_billing_probe_enabled?: boolean
+  upstream_billing_group_sync_enabled?: boolean
   confirm_mixed_channel_risk?: boolean
 }
 
@@ -1996,6 +2041,7 @@ export interface UpdateAccountRequest {
   expires_at?: number | null
   auto_pause_on_expired?: boolean
   upstream_billing_probe_enabled?: boolean
+  upstream_billing_group_sync_enabled?: boolean
   upstream_billing_rate_sync_enabled?: boolean
   confirm_mixed_channel_risk?: boolean
 }
@@ -2208,6 +2254,8 @@ export interface UsageLog {
   account_id: number | null
   request_id: string
   model: string
+  /** Final response model; only present for user rows when the channel enables expose_response_model. */
+  response_model?: string | null
   service_tier?: string | null
   reasoning_effort?: string | null
   inbound_endpoint?: string | null
@@ -2490,8 +2538,9 @@ export interface EndpointStat {
   endpoint: string
   requests: number
   total_tokens: number
-  cost: number
-  actual_cost: number
+  cost: number // 标准计费
+  actual_cost: number // 实际扣除
+  account_cost?: number // 账号成本（仅管理员接口返回）
 }
 
 export interface GroupStat {
@@ -2720,6 +2769,7 @@ export interface AccountUsageHistory {
   cost: number
   actual_cost: number // Account cost (account multiplier)
   user_cost: number // User/API key billed cost (group multiplier)
+  upstream_errors?: number | null // Absent when ops monitoring is disabled
 }
 
 export interface AccountUsageSummary {
@@ -2735,6 +2785,8 @@ export interface AccountUsageSummary {
   avg_daily_requests: number
   avg_daily_tokens: number
   avg_duration_ms: number
+  total_upstream_errors?: number | null // Absent when ops monitoring is disabled
+  today_upstream_errors?: number | null
   today: {
     date: string
     cost: number

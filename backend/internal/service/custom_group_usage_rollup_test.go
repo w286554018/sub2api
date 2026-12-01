@@ -48,3 +48,12 @@ func TestGroupUsageYesterdayStartHandlesDST(t *testing.T) {
 	require.Equal(t, 23*time.Hour, todayStart.Sub(yesterdayStart))
 	require.Equal(t, "America/New_York", GroupUsageTimezoneName())
 }
+
+func TestGroupUsageDayStartInLocationHandlesSkippedMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+
+	start := GroupUsageDayStartInLocation(2026, time.September, 6, loc)
+	require.Equal(t, time.Date(2026, time.September, 6, 4, 0, 0, 0, time.UTC), start.UTC())
+	require.Equal(t, "2026-09-05", start.Add(-time.Nanosecond).Format(groupUsageDateFormat))
+}

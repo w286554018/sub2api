@@ -53,7 +53,7 @@ func TestAccountTimerRepositoryOrdinaryEditDoesNotWriteSchedulingBit(t *testing.
 			})
 			repo, m := timerContractRepository(t, matcher)
 			m.ExpectBegin()
-			m.ExpectQuery(`(?s)SELECT.*FOR NO KEY UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"identity", "ollama_group", "ollama_proxy", "enabled", "rate_sync", "snapshot", "session", "auto", "ollama_snapshot", "opencode_group", "opencode_auto", "opencode_snapshot", "grok_observed_models", "upstream_model_metadata", "current_extra", "concurrency"}).AddRow(true, false, true, nil, nil, nil, nil, nil, nil, false, nil, nil, nil, nil, []byte(`{}`), 3))
+			m.ExpectQuery(`(?s)SELECT.*FOR NO KEY UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"identity", "ollama_group", "ollama_proxy", "enabled", "rate_sync", "snapshot", "session", "auto", "ollama_snapshot", "opencode_group", "opencode_auto", "opencode_snapshot", "grok_observed_models", "upstream_model_metadata", "current_extra", "concurrency", "group_sync"}).AddRow(true, false, true, nil, nil, nil, nil, nil, nil, false, nil, nil, nil, nil, []byte(`{}`), 3, nil))
 			m.ExpectExec("ordinary edit SQL").WillReturnResult(sqlmock.NewResult(0, 1))
 			storedScheduling := status != service.StatusError
 			m.ExpectQuery(`SELECT .* FROM "accounts" WHERE "id" = \$1`).WithArgs(int64(7)).WillReturnRows(timerContractAccountRows(status, storedScheduling))
@@ -61,7 +61,7 @@ func TestAccountTimerRepositoryOrdinaryEditDoesNotWriteSchedulingBit(t *testing.
 			m.ExpectCommit()
 			stale := &service.Account{ID: 7, Name: "after", Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey, Status: status, Schedulable: false, Credentials: map[string]any{}, Extra: map[string]any{}, Concurrency: 1, Priority: 1}
 			ctx := accounttimer.WithPreservedSchedulable(context.Background())
-			require.NoError(t, repo.UpdateWithAccountBillingSettings(ctx, stale, nil, nil, nil))
+			require.NoError(t, repo.UpdateWithAccountBillingSettings(ctx, stale, service.AccountBillingSettingsUpdate{SetName: true}))
 			require.Equal(t, storedScheduling, stale.Schedulable, "response must reflect the locked database result")
 		})
 	}

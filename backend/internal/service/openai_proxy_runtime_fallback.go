@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"net/http"
 	"net/http/httptrace"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"go.uber.org/zap"
 )
 
@@ -221,7 +221,7 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 		resp, err, unsent := s.doOpenAIProxyAttemptWithTrace(attemptReq, account, target)
 		if err == nil || resp != nil || !unsent || target.proxyID == 0 ||
 			ctx.Err() != nil || req.Context().Err() != nil || req.GetBody == nil ||
-			!classifyUpstreamTransportError(err).Persistent {
+			!classifyUpstreamTransportError(err).persistent() {
 			return resp, err
 		}
 		// A plugin may report having sent a request even when it did not emit

@@ -146,13 +146,6 @@ func classifyAdobeError(err error) adobeFailure {
 	return adobeFailure{}
 }
 
-func statusOrDefault(status, fallback int) int {
-	if status > 0 {
-		return status
-	}
-	return fallback
-}
-
 // applyAdobeCooldown 按分类结果把账号临时摘出调度。失败只记日志——
 // 冷却是优化项，摘不掉最多是下次请求再撞一次，不该让本次请求失败。
 func applyAdobeCooldown(ctx context.Context, repo AccountRepository, accountID int64, failure adobeFailure) {

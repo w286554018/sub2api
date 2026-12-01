@@ -787,7 +787,7 @@ describe("admin SettingsView payment visible method controls", () => {
     );
     expect(providerSelect).toBeDefined();
     expect(providerSelect!.props("options").map(option => typeof option === "object" && option !== null ? option.value : option))
-      .toEqual(['brave', 'tavily', 'deepseek']);
+      .toEqual(['brave', 'tavily', 'deepseek', 'exa']);
     providerSelect!.element.setAttribute("data-testid", "deepseek-provider-select");
     await chooseSelectOption(wrapper, '[data-testid="deepseek-provider-select"]', 'deepseek');
     expect(wrapper.text()).toContain('admin.settings.webSearchEmulation.deepSeekHint');

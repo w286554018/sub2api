@@ -63,7 +63,6 @@ export function useOpenAIOAuth() {
 
     try {
       const payload: Record<string, unknown> = {}
-      if (oauthClient === 'excel') payload.oauth_client = 'excel'
       if (proxyId) {
         payload.proxy_id = proxyId
       }

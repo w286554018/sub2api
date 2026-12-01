@@ -49,7 +49,7 @@ func (s *userBillingRepoStub) ListBillingExportRows(
 
 func newUserBillingTestRouter(repo *userBillingRepoStub) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil)
+	h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 42})

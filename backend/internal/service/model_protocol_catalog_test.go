@@ -326,19 +326,22 @@ func TestProtocolRulesWithProtocolSets(t *testing.T) {
 	}
 }
 
+// commandCodeCatalogTestSeq 保证每次 forward 的基址唯一：time.Now().UnixNano()
+// 在部分平台的分辨率不足，连续两次调用可能返回相同值，导致后一次 lookup 命中前一次
+// 写入的目录条目（缓存按地址隔离）。
+var commandCodeCatalogTestSeq atomic.Int64
+
 // 经真实入口验证：目录声明模型支持入站协议时原样直通，不做协议转换。
 func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 	type observation struct {
 		url  string
 		body []byte
 	}
-	var scenarioAccountID int64 = 12
 	forward := func(t *testing.T, ingress routingMatrixIngress, model string, catalog map[string][]string) observation {
 		t.Helper()
-		base := fmt.Sprintf("http://cc-%s-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano())
-		// 每个场景使用独立账号，避免低分辨率时钟产生相同 URL 而复用旧目录。
-		scenarioAccountID++
-		account := commandCodeTestAccount(scenarioAccountID)
+		seq := commandCodeCatalogTestSeq.Add(1)
+		base := fmt.Sprintf("http://cc-%s-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), seq)
+		account := commandCodeTestAccount(12 + seq)
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolChatCompletions: base + "/provider/v1",
 			APIProtocolResponses:       base + "/provider/v1",

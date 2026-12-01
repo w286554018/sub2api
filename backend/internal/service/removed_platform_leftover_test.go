@@ -9,15 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// removedPlatformForTest was once registered; old migrations still allow it in
-// the DB CHECK constraints, so rows may survive in existing databases.
-const removedPlatformForTest = "legacy_removed_platform"
-
 // A leftover OAuth account on a removed platform must behave as if it did not
 // exist: it is not treated as a concrete platform, does not get a default
 // model mapping, is never sent to another provider's API, and new accounts on
 // that platform are rejected.
 func TestRemovedPlatformLeftoverAccountIsInert(t *testing.T) {
+	const removedPlatformForTest = "legacy_removed_platform"
 	leftover := &Account{
 		ID:          9301,
 		Platform:    removedPlatformForTest,

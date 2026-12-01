@@ -20,10 +20,15 @@ func TestWithHTTPUpstreamProfile_OpenAI(t *testing.T) {
 	}
 }
 
-func TestWithHTTPUpstreamProfile_OpenAIHarvest(t *testing.T) {
-	ctx := WithHTTPUpstreamProfile(context.TODO(), HTTPUpstreamProfileOpenAIHarvest)
-	if profile := HTTPUpstreamProfileFromContext(ctx); profile != HTTPUpstreamProfileOpenAIHarvest {
-		t.Fatalf("expected profile %q, got %q", HTTPUpstreamProfileOpenAIHarvest, profile)
+func TestWithHTTPUpstreamProfile_IsolatedCodexProfiles(t *testing.T) {
+	for _, want := range []HTTPUpstreamProfile{HTTPUpstreamProfileOpenAIHarvest, HTTPUpstreamProfileExcelBPS} {
+		t.Run(string(want), func(t *testing.T) {
+			ctx := WithHTTPUpstreamProfile(context.Background(), HTTPUpstreamProfileOpenAI)
+			ctx = WithHTTPUpstreamProfile(ctx, want)
+			if got := HTTPUpstreamProfileFromContext(ctx); got != want {
+				t.Fatalf("expected profile %q, got %q", want, got)
+			}
+		})
 	}
 }
 

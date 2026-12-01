@@ -43,8 +43,7 @@ const (
 	// PlatformCline 是 Cline API（多模型聚合，OpenAI 兼容 Chat Completions；按量积分计费，
 	// 另有 ClinePass 订阅）。
 	PlatformCline = "cline"
-	// PlatformLeonardo 是 Leonardo.ai 图片生成平台（OpenAI Images 兼容端点；
-	// 原生 Cookie 账号直连网页版 GraphQL 协议，另支持 OpenAI Images 形中转账号兜底）。
+	// PlatformLeonardo is the Leonardo image generation platform.
 	PlatformLeonardo = "leonardo"
 	// PlatformFish 是 fish.audio 图片生成平台（OpenAI Images 兼容端点；
 	// 账号为网页会话 Bearer token，直连 api.fish.audio 的 image-video 工具协议）。
@@ -80,7 +79,7 @@ const (
 	AccountTypeUpstream       = "upstream"        // 上游透传类型账号（通过 Base URL + API Key 连接上游）
 	AccountTypeBedrock        = "bedrock"         // AWS Bedrock 类型账号（通过 SigV4 签名或 API Key 连接 Bedrock，由 credentials.auth_mode 区分）
 	AccountTypeServiceAccount = "service_account" // Google Service Account 类型账号（用于 Vertex AI）
-	AccountTypeBPSOAuth       = "bps-oauth"       // OpenAI Excel/BPS-only OAuth 账号（官方 Excel 客户端授权，只能走 BPS）
+	AccountTypeBPSOAuth       = "bps-oauth"
 )
 
 // Redeem type constants
@@ -191,7 +190,9 @@ var DefaultAntigravityModelMapping = map[string]string{
 	"gemini-3.8-flash-low":    "gemini-3.8-flash-low",
 	"gemini-3.8-flash-medium": "gemini-3.8-flash-medium",
 	"gemini-3.8-flash-tiered": "gemini-3.8-flash-tiered",
-	// Gemini 4 Argon tiered models
+	// Gemini 4 models
+	// Carbon uses the published model ID; do not infer Argon-style tier aliases.
+	"gemini-4-carbon":       "gemini-4-carbon",
 	"gemini-4-argon":        "gemini-4-argon-high",
 	"gemini-4-argon-high":   "gemini-4-argon-high",
 	"gemini-4-argon-low":    "gemini-4-argon-low",
@@ -211,6 +212,7 @@ var DefaultKiroModelMapping = map[string]string{
 	"gpt-5.6-terra":                       "gpt-5.6-terra",
 	"gpt-5.6-luna":                        "gpt-5.6-luna",
 	"codex-auto-review":                   "gpt-5.6-luna",
+	"grok-4.7":                            "grok-4.7",
 	"kimi-k3":                             "kimi-k3",
 	"claude-opus-4-8":                     "claude-opus-4.8",
 	"claude-opus-4-8-thinking":            "claude-opus-4.8",
@@ -240,29 +242,29 @@ var DefaultKiroModelMapping = map[string]string{
 
 // DefaultAdobeModelMapping is Adobe's public image-model mapping.
 var DefaultAdobeModelMapping = map[string]string{
-	"gpt-image-2":            "firefly-gpt-image-2",
-	"gpt-image-1.5":          "firefly-gpt-image-1.5",
-	"gpt-image-2.5-flare":    "firefly-gpt-image-2-5-flare",
-	"gpt-image-2.5-prism":    "firefly-gpt-image-2-5-prism",
-	"gpt-image-2.5-sunburst": "firefly-gpt-image-2-5-prism",
-	"gpt-image":              "firefly-gpt-image-2",
-	"gpt-image-1":            "firefly-gpt-image-2",
-	"gpt-image-1-mini":       "firefly-gpt-image-2",
+	"gpt-image-2":                    "firefly-gpt-image-2",
+	"gpt-image-1.5":                  "firefly-gpt-image-1.5",
+	"gpt-image-2.5-flare":            "firefly-gpt-image-2-5-flare",
+	"gpt-image-2.5-prism":            "firefly-gpt-image-2-5-prism",
+	"gpt-image-2.5-sunburst":         "firefly-gpt-image-2-5-prism",
+	"gpt-image":                      "firefly-gpt-image-2",
+	"gpt-image-1":                    "firefly-gpt-image-2",
+	"gpt-image-1-mini":               "firefly-gpt-image-2",
 	"gemini-2.5-flash-image":         "firefly-nano-banana",
 	"gemini-2.5-flash-image-preview": "firefly-nano-banana",
 	"gemini-3-pro-image":             "firefly-nano-banana-pro",
 	"gemini-3-pro-image-preview":     "firefly-nano-banana-pro",
 	"gemini-3.1-flash-image":         "firefly-nano-banana2",
 	"gemini-3.1-flash-image-preview": "firefly-nano-banana2",
-	"nano-banana-pro": "firefly-nano-banana-pro",
-	"nano-banana":     "firefly-nano-banana",
-	"nano-banana2":    "firefly-nano-banana2",
-	"flux-pro":          "firefly-flux-pro",
-	"flux-ultra":        "firefly-flux-ultra",
-	"imagen-4":          "firefly-imagen-4",
-	"imagen-4-fast":     "firefly-imagen-4-fast",
-	"gpt-4o-image":      "firefly-gpt-4o-image",
-	"runway-gen4-image": "firefly-runway-gen4-image",
+	"nano-banana-pro":                "firefly-nano-banana-pro",
+	"nano-banana":                    "firefly-nano-banana",
+	"nano-banana2":                   "firefly-nano-banana2",
+	"flux-pro":                       "firefly-flux-pro",
+	"flux-ultra":                     "firefly-flux-ultra",
+	"imagen-4":                       "firefly-imagen-4",
+	"imagen-4-fast":                  "firefly-imagen-4-fast",
+	"gpt-4o-image":                   "firefly-gpt-4o-image",
+	"runway-gen4-image":              "firefly-runway-gen4-image",
 }
 
 // DefaultBedrockModelMapping 是 AWS Bedrock 平台的默认模型映射
@@ -271,8 +273,10 @@ var DefaultAdobeModelMapping = map[string]string{
 // aws_region 自动调整为匹配的区域前缀（如 eu.、apac.、jp. 等）
 var DefaultBedrockModelMapping = map[string]string{
 	// Claude Fable
-	"claude-fable-5-1": "anthropic.claude-fable-5-1",
-	"claude-fable-5":   "anthropic.claude-fable-5",
+	"claude-fable-5-2":  "anthropic.claude-fable-5-2",
+	"claude-mythos-5-2": "anthropic.claude-mythos-5-2",
+	"claude-fable-5-1":  "anthropic.claude-fable-5-1",
+	"claude-fable-5":    "anthropic.claude-fable-5",
 	// Claude Opus
 	"claude-opus-5":            "us.anthropic.claude-opus-5-v1",
 	"claude-opus-4-8":          "us.anthropic.claude-opus-4-8-v1",

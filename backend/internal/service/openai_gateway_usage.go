@@ -152,6 +152,27 @@ func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTie
 	}
 }
 
+func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
+	creationTokens := usage.CacheCreationInputTokens
+	if creationTokens <= 0 {
+		creationTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
+	}
+	tokens := UsageTokens{
+		InputTokens:            max(usage.InputTokens-usage.CacheReadInputTokens-creationTokens, 0),
+		ImageInputTokens:       max(usage.ImageInputTokens-usage.ImageCacheReadTokens, 0),
+		ImageCacheReadTokens:   usage.ImageCacheReadTokens,
+		OutputTokens:           usage.OutputTokens,
+		CacheCreationTokens:    creationTokens,
+		CacheCreation5mTokens:  usage.CacheCreation5mTokens,
+		CacheCreation1hTokens:  usage.CacheCreation1hTokens,
+		CacheCreation30mTokens: usage.CacheCreation30mInputTokens,
+		CacheCreation12hTokens: usage.CacheCreation12hInputTokens,
+		CacheReadTokens:        usage.CacheReadInputTokens,
+		ImageOutputTokens:      usage.ImageOutputTokens,
+	}
+	return tokens
+}
+
 // RecordUsage records usage and deducts balance
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	if input == nil {
@@ -189,33 +210,18 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	// OpenAI input_tokens 是总输入，包含缓存读取和缓存写入明细。
 	// 将三类 token 拆成互斥桶，避免缓存写入同时按普通输入和 cache_write 重复计费。
-	cacheCreationTokens := result.Usage.CacheCreationInputTokens
-	cacheCreation30mTokens := result.Usage.CacheCreation30mInputTokens
-	cacheCreation12hTokens := result.Usage.CacheCreation12hInputTokens
+	tokens := result.Usage.billingUsageTokens()
 	if excelBPSCacheCreationBilledAsInput(account, result) {
 		// Total input already includes cache creation. Retain those tokens in the
 		// ordinary input bucket without changing the original upstream usage.
-		cacheCreationTokens = 0
-		cacheCreation30mTokens = 0
-		cacheCreation12hTokens = 0
+		tokens.InputTokens = max(result.Usage.InputTokens-tokens.CacheReadTokens, 0)
+		tokens.CacheCreationTokens = 0
+		tokens.CacheCreation5mTokens = 0
+		tokens.CacheCreation1hTokens = 0
+		tokens.CacheCreation30mTokens = 0
+		tokens.CacheCreation12hTokens = 0
 	}
-	actualInputTokens := result.Usage.InputTokens - result.Usage.CacheReadInputTokens - cacheCreationTokens
-	if actualInputTokens < 0 {
-		actualInputTokens = 0
-	}
-
-	// Calculate cost
-	tokens := UsageTokens{
-		InputTokens:            actualInputTokens,
-		ImageInputTokens:       max(result.Usage.ImageInputTokens-result.Usage.ImageCacheReadTokens, 0),
-		ImageCacheReadTokens:   result.Usage.ImageCacheReadTokens,
-		OutputTokens:           result.Usage.OutputTokens,
-		CacheCreationTokens:    cacheCreationTokens,
-		CacheCreation30mTokens: cacheCreation30mTokens,
-		CacheCreation12hTokens: cacheCreation12hTokens,
-		CacheReadTokens:        result.Usage.CacheReadInputTokens,
-		ImageOutputTokens:      result.Usage.ImageOutputTokens,
-	}
+	actualInputTokens := tokens.InputTokens
 
 	// Keep candidate fallback, response-model selection and Free Fast on one policy snapshot.
 	ctx = withModelBillingConfig(ctx, s.settingService)
@@ -286,7 +292,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	longContextBillingGate := openAILongContextBillingGate(billingAccount)
 	imagePlatform := imageBillingPlatform(account)
-	modelLongContextExempt := openAIGPT61SolLongContextExempt(billingAccount, result, tokens)
+	modelLongContextExempt := openAIModelLongContextExempt(billingAccount, result, tokens)
 	cost, err = s.calculateOpenAIRecordUsageCost(
 		ctx,
 		result,
@@ -466,9 +472,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		UpstreamEndpoint:         optionalTrimmedStringPtr(input.UpstreamEndpoint),
 		InputTokens:              actualInputTokens,
 		OutputTokens:             result.Usage.OutputTokens,
-		CacheCreationTokens:      cacheCreationTokens,
-		CacheCreation30mTokens:   cacheCreation30mTokens,
-		CacheCreation12hTokens:   cacheCreation12hTokens,
+		CacheCreationTokens:      tokens.CacheCreationTokens,
+		CacheCreation5mTokens:    tokens.CacheCreation5mTokens,
+		CacheCreation1hTokens:    tokens.CacheCreation1hTokens,
+		CacheCreation30mTokens:   tokens.CacheCreation30mTokens,
+		CacheCreation12hTokens:   tokens.CacheCreation12hTokens,
 		CacheReadTokens:          result.Usage.CacheReadInputTokens,
 		ImageInputTokens:         result.Usage.ImageInputTokens,
 		ImageOutputTokens:        result.Usage.ImageOutputTokens,
@@ -490,10 +498,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		videoDurationSeconds := NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds)
 		usageLog.VideoDurationSeconds = &videoDurationSeconds
 	}
-	// 上游积分（kiro_credits 列）：Kiro 与 Leonardo Cookie 号记录；Leonardo 中转号
-	// 走 OpenAI 兼容上游，没有 Leonardo 积分。
-	if (account.Platform == PlatformKiro || (account.Platform == PlatformLeonardo && account.Type == AccountTypeOAuth)) &&
-		result.Usage.KiroCredits > 0 {
+	if account.Platform == PlatformKiro && result.Usage.KiroCredits > 0 {
 		kiroCredits := result.Usage.KiroCredits
 		usageLog.KiroCredits = &kiroCredits
 	}
@@ -547,14 +552,13 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		billingMode := string(BillingModeToken)
 		usageLog.BillingMode = &billingMode
 	}
-	// 添加 UserAgent
-	if input.UserAgent != "" {
-		usageLog.UserAgent = &input.UserAgent
+	// 添加 UserAgent / IPAddress。取副本地址：指向 input 字段会让整个 input（含 Result
+	// 及其引用的请求体）随异步写入的 usageLog 一直存活。
+	if userAgent := input.UserAgent; userAgent != "" {
+		usageLog.UserAgent = &userAgent
 	}
-
-	// 添加 IPAddress
-	if input.IPAddress != "" {
-		usageLog.IPAddress = &input.IPAddress
+	if ipAddress := input.IPAddress; ipAddress != "" {
+		usageLog.IPAddress = &ipAddress
 	}
 
 	// 添加 SessionID（客户端显式会话标识；缺失/无效时保持 nil）
@@ -572,7 +576,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			tokens, cost.TotalCost, pricingAt,
-			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt,
+			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
 		)
 	}
 
@@ -651,12 +655,12 @@ func openAILongContextBillingGate(account *Account) *bool {
 // API 价卡仍是 272,000；订阅账号在该值及以下不套用 272k 附加费，超过才算长上下文。
 const openAIGPT61SolSubscriptionLongContextThreshold = 500_000
 
-// openAIGPT61SolLongContextExempt 按实际上游凭据、最终发送模型和输入 token
+// openAIModelLongContextExempt 按实际上游凭据、最终发送模型和输入 token
 // 判断是否豁免官方模型价卡的长上下文附加费。
 //
 // 豁免 OpenAI 的 OAuth、Setup Token、API Key 及 BPS OAuth 凭据上的 GPT-6.1 Sol，
 // 且计入长上下文判断的输入 token 不超过 500,000。超过该边界时仍按价卡执行。
-// Terra 的 OAuth/Setup Token 订阅沿用上游豁免，不受 Sol 的 500k 边界限制。
+// GPT-6.1 Terra 和 GPT-6.2 的 OAuth/Setup Token 订阅沿用上游豁免，不受 Sol 的 500k 边界限制。
 // 其它模型、其它平台和 upstream 透传不因这些规则被豁免。
 //
 // 该标志只关闭官方模型长上下文阶梯（DisableModelLongContextPricing），
@@ -665,7 +669,7 @@ const openAIGPT61SolSubscriptionLongContextThreshold = 500_000
 //
 // 使用发送模型（UpstreamModel，空则回退 Model），避免客户别名、渠道计费模型
 // 或响应模型计费切换改变规则。账号统计成本与用户扣费共用这次判断。
-func openAIGPT61SolLongContextExempt(account *Account, result *OpenAIForwardResult, tokens UsageTokens) bool {
+func openAIModelLongContextExempt(account *Account, result *OpenAIForwardResult, tokens UsageTokens) bool {
 	if result == nil || !openAIAccountSkipsGPT61SolLongContext(account) {
 		return false
 	}
@@ -673,7 +677,7 @@ func openAIGPT61SolLongContextExempt(account *Account, result *OpenAIForwardResu
 	if model == "" {
 		model = result.Model
 	}
-	if openai.IsGPT61TerraModelSpelling(model) {
+	if openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "" {
 		return account.Type == AccountTypeOAuth || account.Type == AccountTypeSetupToken
 	}
 	if !openai.IsGPT61SolModelSpelling(model) {
@@ -873,26 +877,20 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 	longContextBillingGate *bool,
 	modelLongContextExempt bool,
 ) (*CostBreakdown, error) {
+	input := CostInput{
+		Ctx: ctx, Model: billingModel, Tokens: tokens, RequestCount: 1, RateMultiplier: multiplier,
+		PricingAt: pricingAt, ServiceTier: serviceTier, ReasoningEffort: reasoningEffort,
+		LongContextBillingEnabled: longContextBillingGate, DisableModelLongContextPricing: modelLongContextExempt,
+	}
 	if s.resolver != nil {
-		input := pricingInputForAPIKey(billingModel, apiKey)
-		resolved := s.resolver.Resolve(ctx, input)
-		if input.Group != nil || isExplicitPricingSource(resolved) {
-			return s.billingService.CalculateCostUnified(CostInput{
-				Ctx: ctx, Model: billingModel, GroupID: input.GroupID, Group: input.Group,
-				Tokens: tokens, RequestCount: 1, RateMultiplier: multiplier, PricingAt: pricingAt,
-				ServiceTier: serviceTier, ReasoningEffort: reasoningEffort, Resolver: s.resolver, Resolved: resolved,
-				LongContextBillingEnabled:      longContextBillingGate,
-				DisableModelLongContextPricing: modelLongContextExempt,
-			})
+		pricing := pricingInputForAPIKey(billingModel, apiKey)
+		resolved := s.resolver.Resolve(ctx, pricing)
+		if pricing.Group != nil || isExplicitPricingSource(resolved) {
+			input.GroupID, input.Group = pricing.GroupID, pricing.Group
+			input.Resolver, input.Resolved = s.resolver, resolved
 		}
 	}
-	return s.billingService.calculateCostWithServiceTierPolicy(
-		billingModel,
-		tokens,
-		multiplier,
-		serviceTier,
-		(longContextBillingGate == nil || *longContextBillingGate) && !modelLongContextExempt,
-	)
+	return s.billingService.CalculateCostUnified(input)
 }
 
 func (s *OpenAIGatewayService) calculateOpenAIImageCost(
