@@ -7,6 +7,10 @@ import (
 
 // PelicanTestConfig stores intelligence test inputs; a missing kind preserves legacy HTML plans.
 type PelicanTestConfig struct {
+	// Result-only evidence from the terminal answer request and the round classifier.
+	QualityHTTPStatus int             `json:"quality_http_status,omitempty"`
+	Quality429Streak  int             `json:"quality_429_streak,omitempty"`
+	Ciallo            *CialloEvidence `json:"ciallo,omitempty"`
 	// Optional display name stored in the existing configuration JSON.
 	RuleName string `json:"rule_name,omitempty"`
 	// Filled only on saved result snapshots, never used to configure a rule.
@@ -21,10 +25,14 @@ type PelicanTestConfig struct {
 	BPSRecoveryPending bool           `json:"-"`
 	Quality            *QualityPolicy `json:"quality,omitempty"`
 	QuestionKind       string         `json:"question_kind,omitempty"`
-	TestChannel        string         `json:"test_channel,omitempty"`
-	Prompt             string         `json:"prompt"`
-	ReasoningEffort    string         `json:"reasoning_effort"`
-	ParallelCount      int            `json:"parallel_count"`
+	// Empty mode preserves the exact prompt of legacy/custom plans.
+	PromptMode      string           `json:"prompt_mode,omitempty"`
+	PelicanQuestion *PelicanQuestion `json:"pelican_question,omitempty"`
+	ActualPrompt    string           `json:"actual_prompt,omitempty"`
+	TestChannel     string           `json:"test_channel,omitempty"`
+	Prompt          string           `json:"prompt"`
+	ReasoningEffort string           `json:"reasoning_effort"`
+	ParallelCount   int              `json:"parallel_count"`
 	// ModelID is recorded with each result so later edits do not relabel history.
 	ModelID string `json:"model_id,omitempty"`
 	// ModelIDs selects all models in a quality round; old plans use ModelID.
@@ -33,6 +41,10 @@ type PelicanTestConfig struct {
 
 // ScheduledTestPlan represents a scheduled test plan domain model.
 type ScheduledTestPlan struct {
+	degradationRetest bool
+	// Populated only from the repository's one-shot manual trigger marker.
+	ManualQualityRun      bool              `json:"-"`
+	ManualQualityRunID    string            `json:"-"`
 	QualityBatchEvaluated bool              `json:"-"`
 	QualityBatchModels    map[string]string `json:"-"`
 	// Request-only: importing configuration preserves this target's ownership.
@@ -63,6 +75,9 @@ type ScheduledTestPlan struct {
 type ScheduledTestResult struct {
 	// Transient recovery policy; never persisted as part of a scheduled result.
 	CredentialsOnly bool `json:"-"`
+	// Attempt-local Grok recovery evidence; never accepted from or stored in JSON.
+	grokRecovery *grokTestRecovery
+
 	// Runtime-only; set solely from an actual own-credential OAuth HTTP 401.
 	DirectOAuth401        bool `json:"-"`
 	DirectOAuthRevoked401 bool `json:"-"`
@@ -123,6 +138,7 @@ type ScheduledTestResultRepository interface {
 }
 
 type QualityHistoryResult struct {
+	Quality429Streak int `json:"quality_429_streak,omitempty"`
 	PelicanHistoryResult
 	PassedCount  int     `json:"passed_count"`
 	SkippedCount int     `json:"skipped_count"`

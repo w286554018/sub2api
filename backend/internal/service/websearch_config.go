@@ -20,9 +20,9 @@ type WebSearchEmulationConfig struct {
 	Providers []WebSearchProviderConfig `json:"providers"`
 }
 
-// WebSearchProviderConfig describes a single search provider.
+// WebSearchProviderConfig describes a single search provider (Brave, Tavily, DeepSeek, or Exa).
 type WebSearchProviderConfig struct {
-	Type             string `json:"type"`                    // Brave, Tavily, DeepSeek, or Exa
+	Type             string `json:"type"`                    // websearch.ProviderTypeBrave | Tavily | DeepSeek | Exa
 	APIKey           string `json:"api_key,omitempty"`       // secret — omitted in API responses
 	APIKeyConfigured bool   `json:"api_key_configured"`      // read-only mask
 	QuotaLimit       *int64 `json:"quota_limit"`             // nil = unlimited, >0 = limited

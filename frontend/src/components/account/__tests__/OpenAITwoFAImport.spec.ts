@@ -7,11 +7,11 @@ import { getCredentialEncryption, initializeCredentialEncryption } from '@/api/a
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OpenAITwoFAImport from '../OpenAITwoFAImport.vue'
-import { deleteTwoFALogin, getTwoFALogin, startTwoFALogin } from '@/api/admin/accountTokenGuard'
+import { deleteTwoFALogin, getTwoFALogin, startTwoFALogin } from '@/api/admin/openaiRelogin'
 
 vi.mock('vue-i18n', async importOriginal => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/api/admin/accountTokenGuard', async importOriginal => ({
-  ...await importOriginal<typeof import('@/api/admin/accountTokenGuard')>(),
+vi.mock('@/api/admin/openaiRelogin', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/admin/openaiRelogin')>(),
   startTwoFALogin: vi.fn(), getTwoFALogin: vi.fn(), deleteTwoFALogin: vi.fn(),
 }))
 enableAutoUnmount(afterEach)
@@ -37,8 +37,8 @@ describe('OpenAI initial 2FA import', () => {
     await start(wrapper, 'a@example.com----p1----s1\nb@example.com----p2----s2')
     expect(importCredential).toHaveBeenCalledTimes(2)
     expect(startTwoFALogin).toHaveBeenCalledTimes(2)
-    expect(wrapper.text()).toContain('tokenGuard.twoFA.states.created')
-    expect(wrapper.text()).toContain('tokenGuard.twoFA.states.importFailed')
+    expect(wrapper.text()).toContain('openaiRelogin.twoFA.states.created')
+    expect(wrapper.text()).toContain('openaiRelogin.twoFA.states.importFailed')
     expect(wrapper.text()).not.toContain('do not display credential')
     expect(wrapper.find('textarea').exists()).toBe(false)
     importCredential.mockResolvedValueOnce('created')
@@ -46,7 +46,7 @@ describe('OpenAI initial 2FA import', () => {
     await flushPromises()
     expect(importCredential).toHaveBeenCalledTimes(3)
     expect(startTwoFALogin).toHaveBeenCalledTimes(2)
-    expect(wrapper.text()).not.toContain('tokenGuard.twoFA.retry')
+    expect(wrapper.text()).not.toContain('openaiRelogin.twoFA.retry')
     expect(importCredential.mock.calls[1]?.[2]).toEqual({ email: 'b@example.com', password: 'p2', mfa_secret: 's2' })
     expect(importCredential.mock.calls[2]?.[2]).toEqual({ email: 'b@example.com', password: 'p2', mfa_secret: 's2' })
     expect(wrapper.emitted('busy')).toEqual([[true], [false], [true], [false]])
@@ -75,19 +75,19 @@ describe('OpenAI initial 2FA import', () => {
     expect(importCredential).toHaveBeenCalledTimes(1)
   })
 
-  it('stops an active login without importing or starting the next row', async () => {
+  it('stops all active logins without importing or starting queued rows', async () => {
     vi.useFakeTimers()
     try {
       vi.mocked(getTwoFALogin).mockResolvedValue({ id: 'job-1', status: 'running' })
       const importCredential = vi.fn()
       const wrapper = mount(OpenAITwoFAImport, { props: { importCredential } })
-      await start(wrapper, 'a@example.com----p----s\nb@example.com----p----s')
+      await start(wrapper, 'a@example.com----p----s\nb@example.com----p----s\nc@example.com----p----s\nd@example.com----p----s')
       await wrapper.get('button').trigger('click')
       await vi.advanceTimersByTimeAsync(1500)
       await flushPromises()
       expect(deleteTwoFALogin).toHaveBeenCalledWith('job-1')
       expect(importCredential).not.toHaveBeenCalled()
-      expect(startTwoFALogin).toHaveBeenCalledTimes(1)
+      expect(startTwoFALogin).toHaveBeenCalledTimes(3)
     } finally {
       vi.useRealTimers()
     }

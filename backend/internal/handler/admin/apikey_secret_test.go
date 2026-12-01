@@ -92,7 +92,7 @@ func secretHandler(t *testing.T, enabled, granted bool, method, role string, adm
 	if len(adminServices) > 0 {
 		adminService = adminServices[0]
 	}
-	h := NewAdminAPIKeyHandler(adminService, keys, users, totp, service.NewAuditLogService(audit, nil))
+	h := NewAdminAPIKeyHandler(adminService, keys, users, totp, service.NewAuditLogService(audit, nil), nil)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 3})

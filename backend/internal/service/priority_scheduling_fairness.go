@@ -131,7 +131,7 @@ func (s *defaultOpenAIAccountScheduler) shouldRebalancePrioritySticky(ctx contex
 	for i := range accounts {
 		account := &accounts[i]
 		if account.ID == sticky.ID || !account.IsSchedulable() || (!quotaSticky && account.Priority > sticky.Priority) ||
-			!s.service.openAIAccountMatchesSchedulingGroup(account, req.GroupID) ||
+			!s.service.openAIAccountMatchesRequestGroup(ctx, account, req.GroupID) ||
 			!s.isAccountRequestCompatible(ctx, account, req) || !s.isAccountTransportCompatible(account, req.RequiredTransport, req.RequestedModel) ||
 			s.service.isExcelBPSCoolingDown(account, req.RequestedModel) {
 			continue
@@ -146,13 +146,6 @@ func (s *defaultOpenAIAccountScheduler) shouldRebalancePrioritySticky(ctx contex
 			continue
 		}
 		if req.SubscriptionPriority && sticky.IsOpenAIChatGPTSubscription() && !account.IsOpenAIChatGPTSubscription() {
-			continue
-		}
-		errorRate := 0.0
-		if s.stats != nil {
-			errorRate, _, _ = s.stats.snapshot(account.ID)
-		}
-		if errorRate > 0.2 {
 			continue
 		}
 		eligible = append(eligible, account)
@@ -177,9 +170,6 @@ func (s *defaultOpenAIAccountScheduler) shouldRebalancePrioritySticky(ctx contex
 			item := &historyPool[i]
 			item.loadInfo = loadMap[item.account.ID]
 			item.loadKnown = item.loadInfo != nil
-			if s.stats != nil {
-				item.errorRate, _, _ = s.stats.snapshot(item.account.ID)
-			}
 			if rpm, ok := accountRPMStateFromContext(ctx, item.account); ok {
 				item.rpmEnabled, item.rpmLimit, item.rpmCurrent = rpm.Enabled, rpm.Limit, rpm.Current
 			}

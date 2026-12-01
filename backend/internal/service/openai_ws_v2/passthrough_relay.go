@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -314,7 +315,7 @@ func Relay(
 				Direction:    "client_to_upstream",
 				MessageType:  relayMessageTypeString(firstMessageType),
 				PayloadBytes: len(firstClientMessage),
-				Error:        err.Error(),
+				Error:        relayErrorString(err),
 			})
 			return result, &RelayExit{Stage: "write_upstream", Err: err}
 		}
@@ -550,7 +551,7 @@ func runClientToUpstream(
 			emitRelayTrace(onTrace, RelayTraceEvent{
 				Stage:     "read_client_failed",
 				Direction: "client_to_upstream",
-				Error:     err.Error(),
+				Error:     relayErrorString(err),
 				Graceful:  isDisconnectError(err),
 			})
 			exitCh <- relayExitSignal{stage: "read_client", err: err, graceful: isDisconnectError(err)}
@@ -563,7 +564,7 @@ func runClientToUpstream(
 				Direction:    "client_to_upstream",
 				MessageType:  relayMessageTypeString(msgType),
 				PayloadBytes: len(payload),
-				Error:        err.Error(),
+				Error:        relayErrorString(err),
 			})
 			exitCh <- relayExitSignal{stage: "write_upstream", err: err}
 			return
@@ -607,12 +608,12 @@ func runUpstreamToClient(
 			// the adapter does not report relay_completed with an active turn.
 			if graceful && state.hasUnfinishedTurn() {
 				graceful = false
-				err = errors.New("upstream websocket closed before terminal event: " + err.Error())
+				err = fmt.Errorf("upstream websocket closed before terminal event: %w", err)
 			}
 			emitRelayTrace(onTrace, RelayTraceEvent{
 				Stage:           "read_upstream_failed",
 				Direction:       "upstream_to_client",
-				Error:           err.Error(),
+				Error:           relayErrorString(err),
 				Graceful:        graceful,
 				WroteDownstream: wroteDownstream,
 			})
@@ -643,7 +644,7 @@ func runUpstreamToClient(
 					MessageType:     relayMessageTypeString(msgType),
 					PayloadBytes:    len(payload),
 					WroteDownstream: wroteDownstream,
-					Error:           err.Error(),
+					Error:           relayErrorString(err),
 				})
 				exitCh <- relayExitSignal{
 					stage:           "upstream_message",
@@ -708,7 +709,7 @@ func runUpstreamToClient(
 				MessageType:     relayMessageTypeString(msgType),
 				PayloadBytes:    len(payload),
 				WroteDownstream: wroteDownstream,
-				Error:           writeErr.Error(),
+				Error:           relayErrorString(writeErr),
 			})
 			exitCh <- relayExitSignal{stage: "write_client", err: writeErr, wroteDownstream: wroteDownstream}
 			return
@@ -797,10 +798,7 @@ func relayDirectionFromStage(stage string) string {
 }
 
 func relayErrorString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
+	return ErrorStringForLog(err)
 }
 
 func observeUpstreamMessage(
@@ -1285,17 +1283,19 @@ func parseUsageAndAccumulate(
 		))
 	}
 	state.turnUsageObserved = true
+	cacheCreation := openAICacheCreationTokensFromUsage(usageResult)
+	cache30m, cache12h := openAICacheCreationTTLTokensFromUsage(usageResult, cacheCreation)
 	parsedUsage := Usage{
-		InputTokens:              inputTokens,
-		ImageInputTokens:         int(imageInputTokens),
-		OutputTokens:             outputTokens,
-		CacheCreationInputTokens: openAICacheCreationTokensFromUsage(usageResult),
-		CacheReadInputTokens:     cachedTokens,
-		CacheReadKnown:           cachedResult.Exists() && cachedResult.Type == gjson.Number && cachedResult.Num >= 0 && cachedResult.Num < float64(int(^uint(0)>>1)) && math.Trunc(cachedResult.Num) == cachedResult.Num && (eventType == "response.completed" || eventType == "response.done"),
-		ImageOutputTokens:        int(imageTokens),
+		InputTokens:                 inputTokens,
+		ImageInputTokens:            int(imageInputTokens),
+		OutputTokens:                outputTokens,
+		CacheCreationInputTokens:    cacheCreation,
+		CacheCreation30mInputTokens: cache30m,
+		CacheCreation12hInputTokens: cache12h,
+		CacheReadInputTokens:        cachedTokens,
+		CacheReadKnown:              cachedResult.Exists() && cachedResult.Type == gjson.Number && cachedResult.Num >= 0 && cachedResult.Num < float64(int(^uint(0)>>1)) && math.Trunc(cachedResult.Num) == cachedResult.Num && (eventType == "response.completed" || eventType == "response.done"),
+		ImageOutputTokens:           int(imageTokens),
 	}
-	parsedUsage.CacheCreation30mInputTokens, parsedUsage.CacheCreation12hInputTokens =
-		openAICacheCreationTTLTokensFromUsage(usageResult, parsedUsage.CacheCreationInputTokens)
 	parsedUsage.cacheCreationTTLDetailsObserved =
 		usageResult.Get("input_tokens_details.cache_write_tokens_details").Exists() ||
 			usageResult.Get("prompt_tokens_details.cache_write_tokens_details").Exists()

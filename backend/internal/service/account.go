@@ -24,9 +24,10 @@ import (
 )
 
 type Account struct {
-	AuthConnectionID       string
-	AuthConnectionRevision int64
-	InitialAdmissionPlan   *ScheduledTestPlan `json:"-"`
+	InitialAPIKeyDisposition *OAuthAPIKeyDispositionConfig `json:"-"`
+	AuthConnectionID         string
+	AuthConnectionRevision   int64
+	InitialAdmissionPlan     *ScheduledTestPlan `json:"-"`
 	// InitialQualityPlan is internal create-only state, never imported or exported.
 	InitialQualityPlan      *ScheduledTestPlan `json:"-"`
 	ID                      int64
@@ -85,6 +86,14 @@ type Account struct {
 	AccountGroups []AccountGroup
 	GroupIDs      []int64
 	Groups        []*Group
+
+	// Request-local transport binding only; never persisted or exported. Final
+	// admission compares the neutral gateway identity before rebuilding a view.
+	gatewayProtocolSource  *Account
+	gatewayProtocolModel   string
+	gatewayBindingModel    string
+	gatewayMessagesView    *Account
+	gatewaySelectionTarget string
 
 	// model_mapping 热路径缓存（非持久化字段）
 	modelMappingCache               map[string]string
@@ -171,6 +180,16 @@ const (
 	TempUnschedScopeModel   = "model"
 )
 
+// 临时不可调度规则在 accounts.credentials.temp_unschedulable_rules 中的流触发时机。
+// 缺省（空字符串）保持历史行为，见 TempUnschedulableRule.StreamTiming。
+const (
+	// TempUnschedStreamBefore 只匹配流开始前的 HTTP 错误，不处理流已经开始后的失败。
+	TempUnschedStreamBefore = "before_stream"
+	// TempUnschedStreamAfter 同时匹配流开始前的 HTTP 错误和流开始后的失败
+	// （包括 OpenAI 中途 502 / 通用 upstream_error，且规则 error_code 为 502 时）。
+	TempUnschedStreamAfter = "after_stream"
+)
+
 type TempUnschedulableRule struct {
 	ErrorCode       int      `json:"error_code"`
 	Keywords        []string `json:"keywords"`
@@ -179,6 +198,34 @@ type TempUnschedulableRule struct {
 	// Scope 决定命中后的隔离粒度：account 暂停整个账号，model 只冷却本次请求的模型。
 	// 为空时模型已知且非 401 走模型级，否则账号级。
 	Scope string `json:"scope,omitempty"`
+	// StreamTiming 是 credentials JSON 键 stream_timing。
+	//   "" / 省略：兼容旧规则。流开始前的 HTTP 错误可匹配；流中途仅 401、凭据类 403、
+	//     429、容量降载 503、529 可匹配。中途 502 / 通用 upstream_error 不匹配。
+	//   "before_stream"：仅流开始前的 HTTP 错误。
+	//   "after_stream"：流开始前和流开始后都可以，包括中途 502。
+	StreamTiming string `json:"stream_timing,omitempty"`
+	// TriggerCount 是 credentials JSON 键 trigger_count：错误计数窗口内需要多少次匹配才冷却。
+	// 省略或小于 1 按 1 处理（第一次匹配即触发，与旧行为一致）。
+	TriggerCount int `json:"trigger_count,omitempty"`
+	// TriggerWindow 是 credentials JSON 键 trigger_window_minutes：从第一次匹配起累计次数的时间窗口。
+	// 与 duration_minutes（冷却触发后暂停调度多久）相互独立。省略或小于 1 按 1 分钟处理，不借用 duration_minutes。
+	TriggerWindow int `json:"trigger_window_minutes,omitempty"`
+}
+
+// NormalizedTriggerCount 返回至少为 1 的触发次数。
+func (r TempUnschedulableRule) NormalizedTriggerCount() int {
+	if r.TriggerCount < 1 {
+		return 1
+	}
+	return r.TriggerCount
+}
+
+// TriggerWindowMinutes 返回错误计数窗口（分钟），至少 1 分钟。
+func (r TempUnschedulableRule) TriggerWindowMinutes() int {
+	if r.TriggerWindow < 1 {
+		return 1
+	}
+	return r.TriggerWindow
 }
 
 func (a *Account) IsActive() bool {
@@ -245,6 +292,11 @@ func accountLoadPreferenceRate(account *Account, loadRate int) int {
 }
 
 func (a *Account) IsSchedulable() bool {
+	// Fail closed until the four gateway protocols and their final admission
+	// checks are implemented together. Manual switches cannot bypass this gate.
+	if a.IsGateway() || a.Platform == PlatformGateway {
+		return false
+	}
 	if !a.IsActive() || !a.Schedulable || a.PerformancePaused {
 		return false
 	}
@@ -550,6 +602,9 @@ func (a *Account) GetTempUnschedulableRules() []TempUnschedulableRule {
 			DurationMinutes: parseTempUnschedInt(entry["duration_minutes"]),
 			Description:     parseTempUnschedString(entry["description"]),
 			Scope:           normalizeTempUnschedScope(entry["scope"]),
+			StreamTiming:    normalizeTempUnschedStreamTiming(entry["stream_timing"]),
+			TriggerCount:    parseTempUnschedInt(entry["trigger_count"]),
+			TriggerWindow:   parseTempUnschedInt(entry["trigger_window_minutes"]),
 		}
 
 		if rule.ErrorCode <= 0 || rule.DurationMinutes <= 0 || len(rule.Keywords) == 0 {
@@ -569,6 +624,19 @@ func normalizeTempUnschedScope(raw any) string {
 		return TempUnschedScopeAccount
 	case TempUnschedScopeModel:
 		return TempUnschedScopeModel
+	default:
+		return ""
+	}
+}
+
+// normalizeTempUnschedStreamTiming 只认 before_stream / after_stream。
+// 缺省和无法识别的值都视为旧规则（空字符串），以保留历史中途匹配行为。
+func normalizeTempUnschedStreamTiming(raw any) string {
+	switch strings.ToLower(strings.TrimSpace(parseTempUnschedString(raw))) {
+	case TempUnschedStreamBefore:
+		return TempUnschedStreamBefore
+	case TempUnschedStreamAfter:
+		return TempUnschedStreamAfter
 	default:
 		return ""
 	}
@@ -1799,6 +1867,9 @@ func (a *Account) GetAPIProtocol() string {
 	if a == nil || !a.IsMultiProtocolAPIKey() {
 		return APIProtocolChatCompletions
 	}
+	if a.QwenSessionCacheEnabled() {
+		return APIProtocolResponses
+	}
 	switch strings.TrimSpace(a.GetCredential("api_protocol")) {
 	case APIProtocolAdaptive:
 		return APIProtocolAdaptive
@@ -2180,13 +2251,17 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if a == nil {
 		return false
 	}
+	if capability == OpenAIEndpointCapabilityVideos && a.Platform == PlatformQwen {
+		mode := a.GetCredential("qwen_video_protocol")
+		return a.Type == AccountTypeAPIKey && (mode == "dashscope" || mode == "openai" || mode == "fixed_duration") && a.GetCredential("base_url") != ""
+	}
 	if capability == OpenAIEndpointCapabilityMiniMaxH3 {
 		return a.Platform == PlatformMiniMax && a.Type == AccountTypeAPIKey && !a.IsCodingPlan() &&
 			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
-	if capability == OpenAIEndpointCapabilitySeedance {
+	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityVideos {
 		configured, _ := a.openAIEndpointCapabilitySet()
-		return configured["seedance"] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
+		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
 			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == "" {
@@ -2238,6 +2313,10 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 			return false
 		}
 		capability = OpenAIEndpointCapabilityChatCompletions
+	case OpenAIEndpointCapabilityDeepseekTools:
+		// 支持状态由 accounts.extra 的探测标记 / 强制覆盖决定，未探测时按
+		// base_url host 兜底（官方支持、第三方默认不支持）。
+		return a.supportsDeepseekTools()
 	case OpenAIEndpointCapabilityAlphaSearch:
 		// alpha/search 的转发按账号类型分流：OAuth/PAT 走
 		// chatgpt.com/backend-api/codex/alpha/search，API key 走
@@ -2985,6 +3064,20 @@ func validateCreditUnitPriceFromExtra(extra map[string]any, key string) error {
 	}
 	extra[key] = value
 	return nil
+}
+
+const cacheTTLBillingFromRequestExtraKey = "cache_ttl_billing_from_request"
+
+// IsCacheTTLBillingFromRequestEnabled 返回 Anthropic API Key 账号是否按客户端请求的缓存 TTL 计费。
+// 字段：accounts.extra.cache_ttl_billing_from_request。
+// 用于二级中转：上游强制改写缓存 TTL 并按其它档位结算时，缓存写入改按客户端请求里的
+// cache_control.ttl 归类；客户端未显式请求 1h 时一律按 5m 计费。
+func (a *Account) IsCacheTTLBillingFromRequestEnabled() bool {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+		return false
+	}
+	enabled, ok := a.Extra[cacheTTLBillingFromRequestExtraKey].(bool)
+	return ok && enabled
 }
 
 const anthropicStripClaudeCodeIdentityExtraKey = "anthropic_strip_claude_code_identity"

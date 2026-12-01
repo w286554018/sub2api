@@ -25,6 +25,8 @@ type UserWithConcurrency struct {
 	dto.AdminUser
 	AutoCreditOutstanding string `json:"auto_credit_outstanding"`
 	CurrentConcurrency    int    `json:"current_concurrency"`
+	ConcurrencyAvailable  bool   `json:"concurrency_available"`
+	CurrentRPM            *int   `json:"current_rpm"`
 }
 
 // UserHandler handles admin user management
@@ -197,7 +199,11 @@ func (h *UserHandler) List(c *gin.Context) {
 				MaxConcurrency: users[i].Concurrency,
 			}
 		}
-		loadInfo, _ = h.concurrencyService.GetUsersLoadBatch(c.Request.Context(), usersConcurrency)
+		var loadErr error
+		loadInfo, loadErr = h.concurrencyService.GetUsersLoadBatch(c.Request.Context(), usersConcurrency)
+		if loadErr != nil {
+			loadInfo = nil // Discard partial results: an error is not a measured zero.
+		}
 	}
 
 	// Build response with concurrency info
@@ -218,9 +224,11 @@ func (h *UserHandler) List(c *gin.Context) {
 		out[i] = UserWithConcurrency{
 			AdminUser:             *dto.UserFromServiceAdmin(&users[i]),
 			AutoCreditOutstanding: debt[users[i].ID],
+			CurrentRPM:            users[i].CurrentRPM,
 		}
 		if info := loadInfo[users[i].ID]; info != nil {
 			out[i].CurrentConcurrency = info.CurrentConcurrency
+			out[i].ConcurrencyAvailable = true
 		}
 	}
 
@@ -528,7 +536,7 @@ func (h *UserHandler) GetUserUsage(c *gin.Context) {
 // GetBalanceHistory handles getting user's balance/concurrency change history
 // GET /api/v1/admin/users/:id/balance-history
 // Query params:
-//   - type: filter by record type (balance, affiliate_balance, admin_balance, concurrency, admin_concurrency, subscription)
+//   - type: filter by record type (balance, affiliate_balance, admin_balance, auto_credit, concurrency, admin_concurrency, subscription)
 func (h *UserHandler) GetBalanceHistory(c *gin.Context) {
 	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {

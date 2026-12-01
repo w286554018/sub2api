@@ -543,6 +543,7 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsPartitionedInvalidatesRet
 		WillReturnRows(sqlmock.NewRows([]string{"min"}).AddRow(nil))
 	mock.ExpectExec(`DROP TABLE IF EXISTS "usage_logs_202604"`).
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`INSERT INTO account_usage_financial_pending`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	// 6 月分区含保留下界之后的记录：删除后按其中最早时刻失效。
 	mock.ExpectBegin()
@@ -554,6 +555,7 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsPartitionedInvalidatesRet
 		WillReturnRows(sqlmock.NewRows([]string{"min"}).AddRow(retainedInJunePartition))
 	mock.ExpectExec(`DROP TABLE IF EXISTS "usage_logs_202606"`).
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`INSERT INTO account_usage_financial_pending`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(groupRollupInvalidateSQL).
 		WithArgs(retainedInJunePartition, "UTC").
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -675,4 +677,21 @@ func TestDashboardAggregationRepositoryCleanupUsageLogsPartitionFailureRollsBack
 func setGroupUsageRollupTestTimezone(t *testing.T) configuredTimezone {
 	t.Helper()
 	return useGroupUsageRepositoryTestTimezone(t, "Asia/Shanghai")
+}
+
+func TestDashboardAggregationRepositoryCleanupUsageLogsMidnightDSTGap(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo.configuredTimezone = useGroupUsageRepositoryTestTimezone(t, "America/Santiago")
+	// Local 00:00 is skipped: September 6 starts at 01:00 -03, not September 5 23:00 -04.
+	cutoff := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	alignedCutoff := time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC)
+	repo.clock = func() time.Time { return time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC) }
+	mock.ExpectExec(groupRollupExpireExec).WithArgs(alignedCutoff).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT EXISTS`).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectExec(`(?s)SELECT tableoid, ctid.*DELETE FROM usage_logs`).
+		WithArgs(alignedCutoff, usageLogsCleanupBatchSize).WillReturnResult(sqlmock.NewResult(0, 1))
+	expectGroupRollupPrecheck(mock, "2026-09-08", "America/Santiago", true)
+	require.NoError(t, repo.CleanupUsageLogs(context.Background(), cutoff))
+	require.NoError(t, mock.ExpectationsWereMet())
 }

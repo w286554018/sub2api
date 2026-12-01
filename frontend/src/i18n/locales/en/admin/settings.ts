@@ -17,13 +17,19 @@ export default {
         payment: 'Payment',
       },
       features: {
+        apiKeyMultiGroup: {
+          title: 'API key multi-group routing',
+          description: 'Enabled by default. When disabled, keys select and route through their primary group only. Existing additional bindings are preserved and resume when enabled again. Historical usage stays unchanged.',
+          enabled: 'Allow API keys to use multiple groups',
+        },
+
         smartOpsSidebar: {
           title: 'Smart operations sidebar',
           description: 'Choose which smart operations entries appear in the sidebar. Saving applies to all administrators. Hiding a menu does not stop background jobs, change feature settings, or block direct page access.',
           showAll: 'Show all',
           hideAll: 'Hide all',
           count: '{visible} / {total} entries selected',
-          hint: 'The sidebar group disappears when all entries are hidden. Existing feature requirements, such as request capture being enabled, still apply.'
+          hint: 'Hide all applies to the entries listed here. Existing feature requirements, such as request capture being enabled, still apply.'
         },
         excelBpsImages: {
           mode: 'Image transport',
@@ -124,6 +130,13 @@ export default {
           enabledHint: 'When enabled, an entry appears in the header and the page is reachable at /model-plaza.',
           requireAuth: 'Require sign-in to access',
           requireAuthHint: 'When on, anonymous visitors are redirected to the login page; when off, the page is public and anonymous visitors only see non-exclusive groups.',
+          currencyHelp: 'These settings affect plaza display only. The default is 1 wallet credit = 1 USD, preserving existing USD price cards. Configure your own reference value; recharge and billing are unchanged.',
+          customerCurrency: 'Discounted customer price currency', officialCurrency: 'Default official reference currency',
+          walletValue: 'Reference value of 1 wallet credit', walletCurrency: 'Wallet reference currency',
+          overrides: 'Official reference currency overrides', overridesHelp: 'Exact model rules take priority over platform rules, then the default currency. IDs are case-insensitive exact matches. No country or provider list is preset.',
+          scope: 'Match scope', platform: 'Platform', model: 'Model', target: 'Platform or model ID', ruleCurrency: 'Reference currency', addRule: 'Add override', invalidRules: 'Enter nonempty, unique platform or model IDs.',
+          displayExchangeRate: 'Plaza USD/CNY display rate',
+          displayExchangeRateHint: 'CNY per USD, default 7.00. A fixed reference for plaza display only; recharge, subscriptions, channel prices and billing are unchanged.',
           priceDescription: 'Pricing notes (Markdown)',
           priceDescriptionHint: 'Rendered at the top of the plaza page. Use it for billing rules, exchange rates, promotions, etc.',
         },
@@ -611,6 +624,10 @@ export default {
         saveFailed: 'Failed to save OpenCode Go usage refresh settings'
       },
       gatewayForwarding: {
+        omitEncryptedHistory409: 'Omit encrypted content on 409',
+        omitEncryptedHistory409Hint: 'Off by default. HTTP Responses and WebSocket turns proven unsent can automatically continue on an eligible account from the available readable task and completed tool results, starting a new upstream conversation when needed. Old opaque history may be lost; no confirmation or new client session is required. When enabled, successfully delivered tasks may retain readable context in the internal shared store for up to 30 minutes, limited to eight records and 512 KiB per user/API key, solely for the same task. Context bodies are not logged. Requests with no readable clues, uncertain delivery or store failures remain protected. Already-sent generations and completed tools are not automatically replayed; upstream acceptance is not guaranteed.',
+        omitEncryptedHistory400: 'Lossy encrypted history recovery on 400',
+        omitEncryptedHistory400Hint: 'Off by default. After an explicit encrypted-content HTTP 400 on native Responses, if normal recovery cannot succeed, allow one additional same-account attempt, no later than upstream send 3. Omit ciphertext before the current readable task, preserving readable text and tool relationships. Omitted context is lost and continuation is not guaranteed. Eligible requests following 409 omission are supported. Excludes current encrypted tasks, compaction, server-side pointers, WebSockets, HTTP 200 stream errors, existing output and uncertain delivery.',
         title: 'Request Forwarding',
         description: 'Control how requests are forwarded to upstream OAuth accounts',
         grokDefaultTextModel: 'Default Grok text model',
@@ -919,7 +936,20 @@ export default {
           'CNY charged per 1 USD of plan price on CNY channels (e.g. 7.15). 0 or empty = disabled, plan price is charged as-is. When enabled, all plan prices must be set in USD',
         subscriptionUsdToCnyRateDisabled: 'Disabled (price charged as-is)',
         rechargeFeeRate: 'Recharge Fee Rate',
-        rechargeFeeRateHint: 'Percentage of service fee charged on top of recharge amount, 0 means no fee',
+        rechargeFeeRateHint: 'Global default fee for recharge and subscription payments. Zero means no fee; provider and payment-method overrides take precedence.',
+        providerFeeTitle: 'Provider fees',
+        providerFeeHint: 'A payment-method override takes precedence over the provider default, which takes precedence over the global setting. Zero means no fee; select inheritance to clear an override. Disabling a method preserves its rate; deleting a custom method removes its rate. Applies to recharge and subscription payments.',
+        providerDefaultFee: 'Provider default fee (%)',
+        feeInheritGlobal: 'Inherit global setting',
+        feeInheritProvider: 'Inherit provider default',
+        feeCustom: 'Custom rate',
+        feeEffectiveDefault: 'Current effective default: {rate}%. Global inheritance uses the saved setting.',
+        feeEffectiveUnknown: 'Effective rate unavailable; check the global setting or enter a valid custom rate.',
+        methodFeeLabel: '{method} fee (%)',
+        feeValidation: 'Enter a fee from 0 to 100 with at most two decimal places. Enter 0 for no fee.',
+        feeGlobalSummary: 'Fee: global {rate}%',
+        feeCustomSummary: 'Fee: custom {rate}%',
+        feeMethodOverrides: '{count} payment methods use custom fees',
         rechargeFeePreview: 'Preview: Recharge 100, fee {fee}',
         rechargeBonus: {
           label: 'Recharge Promotion Tiers',
@@ -1182,8 +1212,16 @@ export default {
         enabledHint: 'When enabled, the system sends reminders 7, 3, and 1 day before expiry.'
       },
       smtp: {
-        title: 'SMTP Settings',
-        description: 'Configure email sending for verification codes',
+        title: 'Email Delivery Settings',
+        description: 'Configure the service used to send account and notification emails',
+        provider: 'Email Provider',
+        smtpHint: 'Use your existing SMTP server. SMTP remains the default provider.',
+        resendHint: 'Send mail with Resend. Create an API key and verify the sender domain in Resend.',
+        resendAPIKey: 'Resend API Key',
+        resendKeyPlaceholder: 're_…',
+        resendKeyConfiguredPlaceholder: '********',
+        resendKeyHint: 'The key is encrypted on the server. It is never returned by the API.',
+        resendKeyConfiguredHint: 'API key configured. Leave empty to keep the current key.',
         testConnection: 'Test Connection',
         testing: 'Testing...',
         host: 'SMTP Host',

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import AdminAccessKeysSettings from '../AdminAccessKeysSettings.vue'
 import en from '@/i18n/locales/en'
@@ -13,7 +14,10 @@ const catalogSource = readFileSync(resolve(process.cwd(), '../backend/internal/p
 const catalog = [...catalogSource.matchAll(/Permission\{"([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)"\}/g)].map(([, id, label, category, scope]) => ({ id, label, category, scope }))
 const mocks = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), deleteRecord: vi.fn() }))
 vi.mock('@/api/admin/adminAccessKeys', () => mocks)
-vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: vi.fn().mockResolvedValue([{ id: 7, name: 'Example group' }]) }))
+vi.mock('@/api/admin/groups', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/admin/groups')>(),
+  getAllIncludingInactive: vi.fn().mockResolvedValue([{ id: 7, name: 'Example group' }]),
+}))
 vi.mock('@/components/auth/TotpStepUpDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/composables/useStepUp', () => ({ useStepUp: () => ({ run: (fn: () => unknown) => fn() }), isStepUpCancelled: () => false }))
 const wrappers: ReturnType<typeof mount>[] = []
@@ -25,7 +29,7 @@ beforeEach(() => {
 })
 function setup(locale: 'en' | 'zh' = 'en') {
   const i18n = createI18n({ legacy: false, locale, fallbackLocale: 'en', messages: { en, zh } })
-  const wrapper = mount(AdminAccessKeysSettings, { global: { plugins: [i18n], stubs: { teleport: true } } })
+  const wrapper = mount(AdminAccessKeysSettings, { global: { plugins: [i18n, createPinia()], stubs: { teleport: true } } })
   wrappers.push(wrapper)
   return { wrapper, i18n }
 }

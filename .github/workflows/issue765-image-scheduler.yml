@@ -1,8 +1,7 @@
 name: Issue 765 image scheduler authorization
 
 on:
-  push:
-    branches: [fix/issue765-image-scheduler-20261110]
+  workflow_dispatch:
   pull_request:
     branches: [production]
     paths:
@@ -18,6 +17,29 @@ jobs:
   regression:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:18.1-alpine3.23
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sub2api_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sub2api_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:8.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       CI: 'true'
       EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -44,7 +66,7 @@ jobs:
           git -C candidate diff --exit-code
           git -C candidate diff --check
           go version | tee evidence/toolchain.txt
-          grep -F 'go1.27.3' evidence/toolchain.txt
+          grep -F 'go1.27.4' evidence/toolchain.txt
           sha256sum candidate/backend/internal/repository/scheduler_cache_image_authorization*test.go > evidence/tests.sha256
           test -z "$(gofmt -l candidate/backend/internal/repository/scheduler_cache_image_authorization*test.go candidate/backend/internal/service/openai_images_allowlist_test.go)"
       - name: RED - identical regressions on isolated original projection
@@ -87,6 +109,9 @@ jobs:
           test -z "$(git -C candidate status --porcelain)"
           (cd candidate/backend && go test -race -json -tags=unit ./internal/repository ./internal/service -run '^(TestIssue765|TestExtraImageModels)' -count=1 -timeout=10m) > evidence/green-unit.jsonl 2> evidence/green-unit.stderr
       - name: GREEN - real Redis publication, memo refresh and revocation
+        env:
+          SUB2API_TEST_POSTGRES_DSN: 'postgres://postgres:postgres@127.0.0.1:5432/sub2api_test?sslmode=disable&TimeZone=UTC'
+          SUB2API_TEST_REDIS_URL: 'redis://127.0.0.1:6379/0'
         shell: bash
         run: |
           set -euo pipefail
@@ -136,7 +161,7 @@ jobs:
           test -z "$(git status --porcelain)"
           git rev-parse HEAD | tee "$ISSUE765_WS_EVIDENCE/head.txt"
           go version | tee "$ISSUE765_WS_EVIDENCE/toolchain.txt"
-          grep -F 'go1.27.3' "$ISSUE765_WS_EVIDENCE/toolchain.txt"
+          grep -F 'go1.27.4' "$ISSUE765_WS_EVIDENCE/toolchain.txt"
           test -z "$(gofmt -l backend/internal/handler/openai_gateway_handler_test.go)"
           (cd backend && go test -race -shuffle=on -json -tags=unit ./internal/handler -run '^TestOpenAIResponsesWebSocket_(DisconnectBeforeFirstMessageIsInfo|RequestCanceledBeforeFirstMessageIsInfo|FirstMessageTimeoutUsesConfig)$' -count=20 -timeout=5m) > "$ISSUE765_WS_EVIDENCE/ws-first-frame.jsonl" 2> "$ISSUE765_WS_EVIDENCE/ws-first-frame.stderr"
           python3 - <<'PY'

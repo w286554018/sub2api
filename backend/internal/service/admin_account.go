@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/accounttimer"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -124,6 +125,7 @@ var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	// Provider observations, capability probes, and transient scheduling state.
 	"model_rate_limits":                      {},
 	QualityModelIsolationKey:                 {},
+	OAuth429ModelBlocksKey:                   {},
 	"session_window_utilization":             {},
 	"passive_usage_7d_utilization":           {},
 	"passive_usage_7d_reset":                 {},
@@ -438,13 +440,22 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, input *Updat
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if err := ValidateGatewayAccountIdentity(input.Platform, input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
+	if err := ValidateAccountProbePenaltyExtra(accountExtra); err != nil {
+		return nil, err
+	}
 	if err := ValidateOpenAIRequestTimezoneExtra(input.Platform, accountExtra); err != nil {
 		return nil, err
 	}
 	accountExtra = MergeOpenAICodexTicketExtra(accountExtra, nil)
 	delete(accountExtra, OAuthDegradationActionExtraKey)
-	if (input.Platform == PlatformTypeSafe || input.Platform == PlatformMistral) && input.Type != AccountTypeAPIKey {
+	if (input.Platform == PlatformTypeSafe || input.Platform == PlatformMistral || input.Platform == PlatformQwen) && input.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("%s accounts only support apikey credentials", input.Platform)
+	}
+	if err := validateQwenCacheCredentials(input.Credentials); err != nil {
+		return nil, err
 	}
 	// Probe/session state is system-managed. Only explicit account settings can enable it.
 	delete(accountExtra, UpstreamBillingProbeEnabledExtraKey)
@@ -459,19 +470,20 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	delete(accountExtra, OpenCodeGoUsageSnapshotExtraKey)
 	accountExtra = prepareCodexFingerprintExtraForCreate(input.Platform, input.Type, accountExtra)
 	account := &Account{
-		InitialQualityPlan:   input.InitialQualityPlan,
-		InitialAdmissionPlan: input.InitialAdmissionPlan,
-		Name:                 input.Name,
-		Notes:                normalizeAccountNotes(input.Notes),
-		Platform:             input.Platform,
-		Type:                 input.Type,
-		Credentials:          input.Credentials,
-		Extra:                accountExtra,
-		ProxyID:              input.ProxyID,
-		Concurrency:          normalizeAccountConcurrency(input.Platform, input.Type, input.Concurrency),
-		Priority:             input.Priority,
-		Status:               StatusActive,
-		Schedulable:          input.InitialAdmissionPlan == nil,
+		InitialAPIKeyDisposition: input.InitialAPIKeyDisposition,
+		InitialQualityPlan:       input.InitialQualityPlan,
+		InitialAdmissionPlan:     input.InitialAdmissionPlan,
+		Name:                     input.Name,
+		Notes:                    normalizeAccountNotes(input.Notes),
+		Platform:                 input.Platform,
+		Type:                     input.Type,
+		Credentials:              input.Credentials,
+		Extra:                    accountExtra,
+		ProxyID:                  input.ProxyID,
+		Concurrency:              normalizeAccountConcurrency(input.Platform, input.Type, input.Concurrency),
+		Priority:                 input.Priority,
+		Status:                   StatusActive,
+		Schedulable:              (input.initialAutoSchedule == nil || *input.initialAutoSchedule) && input.InitialAdmissionPlan == nil && input.Type != AccountTypeGateway,
 	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
@@ -546,7 +558,19 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if input == nil {
+		return nil, ErrAccountNilInput
+	}
+	if err := ValidateGatewayAccountIdentity(input.Platform, input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
+	if err := validateGatewayAccountGroups(ctx, &Account{Platform: input.Platform, Type: input.Type}, s.groupRepo, input.GroupIDs); err != nil {
+		return nil, err
+	}
 	if err := ValidateAccountCostMultiplierExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := ValidateAccountProbePenaltyExtra(input.Extra); err != nil {
 		return nil, err
 	}
 	if err := s.ApplyOAuthAutoConfig(ctx, input); err != nil {
@@ -580,7 +604,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	// 绑定分组
 	groupIDs := input.GroupIDs
 	// 如果没有指定分组,自动绑定对应平台的默认分组
-	if len(groupIDs) == 0 && !input.SkipDefaultGroupBind {
+	if len(groupIDs) == 0 && !input.SkipDefaultGroupBind && input.Type != AccountTypeGateway {
 		defaultGroupName := input.Platform + "-default"
 		groups, err := s.groupRepo.ListActiveByPlatform(ctx, input.Platform)
 		if err == nil {
@@ -620,6 +644,10 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err != nil {
 		return nil, err
 	}
+	account.GroupIDs = append([]int64(nil), groupIDs...)
+	if err := s.validateExcelBPSProxySettings(ctx, account); err != nil {
+		return nil, err
+	}
 	if err := s.validateExcelBPS403GroupSettings(ctx, account); err != nil {
 		return nil, err
 	}
@@ -629,21 +657,25 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
 	}
-	if account.InitialAdmissionPlan != nil && s.accountDuplicateRepo != nil {
+	atomicCreator := s.accountDuplicateRepo
+	if account.IsGateway() && atomicCreator == nil {
+		atomicCreator, _ = s.accountRepo.(AccountDuplicateRepository)
+	}
+	if (input.initialAutoSchedule != nil || account.IsGateway() || account.InitialAdmissionPlan != nil || account.InitialAPIKeyDisposition != nil) && atomicCreator != nil {
 		// Publish the initially blocked account, its groups and both background
 		// plans atomically; the worker cannot race a partially bound import.
 		groups := make([]AccountGroup, 0, len(groupIDs))
 		for _, id := range groupIDs {
 			groups = append(groups, AccountGroup{GroupID: id, Priority: 50})
 		}
-		if err := s.accountDuplicateRepo.CreateWithAccountGroups(ctx, account, groups); err != nil {
+		if err := atomicCreator.CreateWithAccountGroups(ctx, account, groups); err != nil {
 			return nil, err
 		}
 	} else {
 		if err := s.accountRepo.Create(ctx, account); err != nil {
 			return nil, err
 		}
-		if len(groupIDs) > 0 {
+		if len(groupIDs) > 0 && account.InitialAPIKeyDisposition == nil {
 			if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
 				return nil, err
 			}
@@ -683,6 +715,11 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if input.Platform != "" && input.Platform != PlatformGateway && s.entClient != nil && dbent.TxFromContext(ctx) == nil {
+		return s.scopedAdminTransaction(ctx, id, false, func(txctx context.Context) (*Account, error) {
+			return s.UpdateAccount(txctx, id, input)
+		})
+	}
 	// This DTO edits account settings, not the scheduling permission. Dedicated
 	// single/bulk switch APIs carry manual intent; an ordinary edit must neither
 	// overwrite a concurrently executed timer nor cancel plans via inherited intent.
@@ -690,7 +727,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// An omitted status does not own authentication state. Explicit status edits
 	// override any inherited preservation marker just as scheduling intent does.
 	ctx = withAccountStatusPreservation(ctx, input.Status == "")
+	ctx = withAccountExtraUpdateFields(ctx, input.Extra)
 	if err := ValidateAccountCostMultiplierExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := ValidateAccountProbePenaltyExtra(input.Extra); err != nil {
 		return nil, err
 	}
 	if err := ValidateGroupAllowedModels(input.GroupAllowedModels); err != nil {
@@ -700,9 +741,62 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
-	if (account.Platform == PlatformTypeSafe || account.Platform == PlatformMistral) && input.Type != "" && input.Type != AccountTypeAPIKey {
+	var expectedUpdatedAt *time.Time
+	if input.UpstreamGroupGuard != nil {
+		current, err := NewUpstreamGroupSyncGuard(account)
+		if err != nil || current.Source != input.UpstreamGroupGuard.Source {
+			return nil, ErrAccountUpdateConflict
+		}
+		// The preview owns only fields that still match its original snapshot.
+		// Copy the input so a skipped field cannot mutate the caller's request.
+		guarded := *input
+		if account.Name != input.UpstreamGroupGuard.Name {
+			guarded.Name = ""
+		}
+		if !reflect.DeepEqual(account.Notes, input.UpstreamGroupGuard.Notes) {
+			guarded.Notes = nil
+		}
+		input = &guarded
+		version := account.UpdatedAt
+		expectedUpdatedAt = &version
+	}
+	if err := validateGatewayAccountUpdate(account, input); err != nil {
+		return nil, err
+	}
+	gatewayGroupIDs := account.GroupIDs
+	if input.GroupIDs != nil {
+		gatewayGroupIDs = *input.GroupIDs
+	}
+	if err := validateGatewayAccountGroups(ctx, account, s.groupRepo, gatewayGroupIDs); err != nil {
+		return nil, err
+	}
+	if account.IsGateway() && !gatewayAccountTransactionActive(ctx) {
+		var updated *Account
+		err := withinGatewayAccountTransaction(ctx, s.accountRepo, id, gatewayGroupIDs, func(txctx context.Context) error {
+			var err error
+			updated, err = s.UpdateAccount(txctx, id, input)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return updated, err
+	}
+	if err := prepareVertexAuthModeUpdate(account, input); err != nil {
+		return nil, err
+	}
+	if input.Platform != "" && input.Platform != account.Platform {
+		account, err = s.prepareAccountPlatformChange(ctx, account, input)
+		if err != nil {
+			return nil, err
+		}
+		ctx = WithAccountPlatformChange(ctx)
+	}
+	if (account.Platform == PlatformTypeSafe || account.Platform == PlatformMistral || account.Platform == PlatformQwen) && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("%s accounts only support apikey credentials", account.Platform)
 	}
+	previousBPSProxySettings := *account
+	previousBPSProxySettings.Extra = maps.Clone(account.Extra)
 	var normalizedExtra map[string]any
 	if input.Extra != nil {
 		normalizedExtra, err = normalizeOpenAILongContextBillingUpdateExtra(account, input)
@@ -792,7 +886,14 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	} else if len(input.Credentials) > 0 {
 		// 敏感子键采用"incoming 没提供就保留"的合并语义：前端响应已脱敏，
 		// 全对象 PUT 编辑时不会再带回 token，避免覆盖时清空已有凭证。
-		account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		if account.IsGateway() {
+			account.Credentials = mergeGatewayCredentials(account.Credentials, input.Credentials)
+		} else {
+			account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		}
+		if err := validateQwenCacheCredentials(account.Credentials); err != nil {
+			return nil, err
+		}
 		if err := ValidateModelMappingMode(account.Credentials); err != nil {
 			return nil, err
 		}
@@ -884,6 +985,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 				normalizedExtra[key] = value
 			}
 		}
+		normalizedExtra = preserveExcelBPSProxyExtra(account.Extra, normalizedExtra)
 		normalizedExtra = MergeOpenAICodexTicketExtra(normalizedExtra, account.Extra)
 		normalizedExtra = prepareCodexFingerprintExtraForUpdate(account, normalizedExtra)
 		account.Extra = normalizedExtra
@@ -1075,6 +1177,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 
+	if err := s.validateExcelBPSProxySettingsChange(ctx, &previousBPSProxySettings, account); err != nil {
+		return nil, err
+	}
 	if err := s.validateExcelBPS403GroupSettings(ctx, account); err != nil {
 		return nil, err
 	}
@@ -1089,7 +1194,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if updater != nil {
 		if err := updater.UpdateWithAccountBillingSettings(
 			ctx, account, AccountBillingSettingsUpdate{
-				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
+				ExpectedUpdatedAt: expectedUpdatedAt,
+				ProbeEnabled:      requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
 				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
 				SetName: input.Name != "", SetNotes: input.Notes != nil,
 			},
@@ -1099,6 +1205,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		billingSettingsAppliedAtomically = true
 	}
 	if !billingSettingsAppliedAtomically {
+		if expectedUpdatedAt != nil {
+			// A repository without atomic version checking must not silently
+			// downgrade a conditional update to an unconditional write.
+			return nil, ErrAccountUpdateConflict
+		}
 		if err := s.accountRepo.Update(ctx, account); err != nil {
 			return nil, err
 		}
@@ -1161,6 +1272,18 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if err := ValidateAccountCostMultiplierExtra(updates); err != nil {
 		return err
 	}
+	if err := ValidateAccountProbePenaltyExtra(updates); err != nil {
+		return err
+	}
+	if hasExcelBPSProxyUpdates(updates) {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.validateExcelBPSProxyUpdates(ctx, account, updates); err != nil {
+			return err
+		}
+	}
 	_, moveChanged := updates[ExcelBPSAutoMoveOn403Key]
 	_, targetChanged := updates[ExcelBPS403TargetGroupIDKey]
 	_, bpsChanged := updates["openai_excel_bps"]
@@ -1213,6 +1336,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
 	if err := ValidateAccountCostMultiplierExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := ValidateAccountProbePenaltyExtra(input.Extra); err != nil {
 		return nil, err
 	}
 	// Managed probe/session state may only enter through dedicated typed endpoints.
@@ -1293,12 +1419,25 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || input.Schedulable != nil {
+	if len(input.Credentials) > 0 || input.ProxyID != nil || input.GroupIDs != nil || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || input.Schedulable != nil || hasExcelBPSProxyUpdates(input.Extra) {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
 		}
 		cachedTargets = loaded
+	}
+	for _, account := range cachedTargets {
+		if account == nil || (!account.IsGateway() && account.Platform != PlatformGateway) {
+			continue
+		}
+		if err := ValidateGatewayAccountIdentity(account.Platform, account.Type, mergeGatewayCredentials(account.Credentials, input.Credentials)); err != nil {
+			return nil, err
+		}
+		if input.GroupIDs != nil {
+			if err := validateGatewayAccountGroups(ctx, account, s.groupRepo, *input.GroupIDs); err != nil {
+				return nil, err
+			}
+		}
 	}
 	targetsByID := make(map[int64]*Account, len(cachedTargets))
 	for _, account := range cachedTargets {
@@ -1312,6 +1451,28 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			return nil, err
 		}
 		result.LongContextInheritedCount = inheritedCount
+	}
+	if hasExcelBPSProxyUpdates(input.Extra) || len(input.Credentials) > 0 {
+		for _, accountID := range input.AccountIDs {
+			account := targetsByID[accountID]
+			if account == nil {
+				return nil, ErrAccountNotFound
+			}
+			merged := *account
+			merged.Credentials = maps.Clone(account.Credentials)
+			if merged.Credentials == nil {
+				merged.Credentials = make(map[string]any)
+			}
+			maps.Copy(merged.Credentials, input.Credentials)
+			merged.Extra = maps.Clone(account.Extra)
+			if merged.Extra == nil {
+				merged.Extra = make(map[string]any)
+			}
+			maps.Copy(merged.Extra, input.Extra)
+			if err := s.validateExcelBPSProxySettingsChange(ctx, account, &merged); err != nil {
+				return nil, err
+			}
+		}
 	}
 	_, moveChanged := input.Extra[ExcelBPSAutoMoveOn403Key]
 	_, targetChanged := input.Extra[ExcelBPS403TargetGroupIDKey]
@@ -1520,21 +1681,37 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if s.excelOAuthReauth != nil && bpsChanged {
 		repoUpdates.ExcelBPSAuthorizationPending = pendingByAccount
 	}
-	if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
-		return nil, err
+	// A failed gateway binding must roll back its metadata too. Keep legacy
+	// accounts on the existing batch path; each gateway with a membership edit
+	// commits its own fields+groups atomically and reports its own result.
+	legacyIDs := make([]int64, 0, len(input.AccountIDs))
+	gatewayIDs := make(map[int64]bool)
+	for _, id := range input.AccountIDs {
+		if input.GroupIDs != nil && targetsByID[id] != nil && targetsByID[id].IsGateway() {
+			gatewayIDs[id] = true
+		} else {
+			legacyIDs = append(legacyIDs, id)
+		}
+	}
+	if len(legacyIDs) > 0 {
+		if _, err := s.accountRepo.BulkUpdate(ctx, legacyIDs, repoUpdates); err != nil {
+			return nil, err
+		}
 	}
 
+	gatewayWriteCtx := ctx
 	ctx = accounttimer.WithoutManualIntent(ctx)
-	// 批量切换调度与单个切换一样视为人工接管：降智检测不再恢复或计入此前的答错轮次。
-	if input.Schedulable != nil {
-		for _, account := range cachedTargets {
-			if account == nil {
-				continue
-			}
-			if err := ReleaseIQCheckScheduling(ctx, s.accountRepo, account); err != nil {
-				logger.LegacyPrintf("service.admin_account", "release iq check scheduling failed: account=%d err=%v", account.ID, err)
-			}
+	// Release scheduling only after the associated manual update commits.
+	releaseIQCheck := func(accountID int64) {
+		if input.Schedulable == nil {
+			return
 		}
+		if err := ReleaseIQCheckScheduling(ctx, s.accountRepo, targetsByID[accountID]); err != nil {
+			logger.LegacyPrintf("service.admin_account", "release iq check scheduling failed: account=%d err=%v", accountID, err)
+		}
+	}
+	for _, accountID := range legacyIDs {
+		releaseIQCheck(accountID)
 	}
 
 	// 将 proxy 变更传播到每个目标账号的 spark 影子账号
@@ -1543,7 +1720,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		if *repoUpdates.ProxyID != 0 {
 			effectiveProxyID = repoUpdates.ProxyID
 		}
-		for _, accountID := range input.AccountIDs {
+		for _, accountID := range legacyIDs {
 			if err := s.propagateProxyToShadows(ctx, accountID, effectiveProxyID); err != nil {
 				return nil, err
 			}
@@ -1554,15 +1731,27 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	for _, accountID := range input.AccountIDs {
 		entry := BulkUpdateAccountResult{AccountID: accountID}
 
-		if input.GroupIDs != nil {
-			if err := s.accountRepo.BindGroups(ctx, accountID, *input.GroupIDs); err != nil {
-				entry.Success = false
-				entry.Error = err.Error()
-				result.Failed++
-				result.FailedIDs = append(result.FailedIDs, accountID)
-				result.Results = append(result.Results, entry)
-				continue
-			}
+		var bindingErr error
+		if gatewayIDs[accountID] {
+			bindingErr = withinGatewayAccountTransaction(gatewayWriteCtx, s.accountRepo, accountID, *input.GroupIDs, func(txctx context.Context) error {
+				if _, err := s.accountRepo.BulkUpdate(txctx, []int64{accountID}, repoUpdates); err != nil {
+					return err
+				}
+				return s.accountRepo.BindGroups(accounttimer.WithoutManualIntent(txctx), accountID, *input.GroupIDs)
+			})
+		} else if input.GroupIDs != nil {
+			bindingErr = s.accountRepo.BindGroups(ctx, accountID, *input.GroupIDs)
+		}
+		if bindingErr != nil {
+			entry.Success = false
+			entry.Error = bindingErr.Error()
+			result.Failed++
+			result.FailedIDs = append(result.FailedIDs, accountID)
+			result.Results = append(result.Results, entry)
+			continue
+		}
+		if gatewayIDs[accountID] {
+			releaseIQCheck(accountID)
 		}
 
 		entry.Success = true
@@ -1575,7 +1764,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 }
 
 func updatesUpstreamBillingProbeIdentity(credentials map[string]any) bool {
-	for _, key := range []string{"api_key", "base_url", credKeyHeaderOverrideEnabled, credKeyHeaderOverrides} {
+	for _, key := range []string{"api_key", "base_url", GatewayUpstreamKindCredentialKey, credKeyHeaderOverrideEnabled, credKeyHeaderOverrides} {
 		if _, ok := credentials[key]; ok {
 			return true
 		}
@@ -1591,7 +1780,7 @@ func upstreamBillingProbeIdentity(account *Account) map[string]any {
 	if account.ProxyID != nil {
 		identity["proxy_id"] = *account.ProxyID
 	}
-	for _, key := range []string{"api_key", "base_url", credKeyHeaderOverrideEnabled, credKeyHeaderOverrides} {
+	for _, key := range []string{"api_key", "base_url", GatewayUpstreamKindCredentialKey, credKeyHeaderOverrideEnabled, credKeyHeaderOverrides} {
 		if value, ok := account.Credentials[key]; ok {
 			identity[key] = value
 		}

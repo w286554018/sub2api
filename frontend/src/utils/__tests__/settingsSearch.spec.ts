@@ -38,13 +38,14 @@ describe('settings feature search', () => {
       if (node.type !== 1) return
       const show = node.props.find(prop => prop.type === 7 && prop.name === 'show')
       if (show?.type === 7 && show.exp?.type === 4) tab = show.exp.content.match(/activeTab === '([^']+)'/)?.[1] ?? tab
-      if (node.tag === 'SmartOpsSidebarSettings') {
-        for (const child of parse(smartOpsSource).descriptor.template!.ast!.children) visit(child, tab)
-      }
       const id = node.props.find(prop => prop.type === 6 && prop.name === 'id')
       if (id?.type === 6 && id.value?.content.startsWith('settings-section-')) {
         expect(anchors.has(id.value.content)).toBe(false)
         anchors.set(id.value.content, tab)
+      }
+      if (node.tag === 'SmartOpsSidebarSettings') {
+        const childRoot = parse(smartOpsSource).descriptor.template!.ast!
+        for (const child of childRoot.children) visit(child, tab)
       }
       for (const child of node.children) visit(child, tab)
     }

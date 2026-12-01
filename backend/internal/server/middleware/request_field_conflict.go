@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -70,22 +71,25 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 }
 
 // writeGatewayInvalidRequest 按入口协议输出 invalid_request_error：
-// Gemini 原生（/v1beta、/antigravity/v1beta）用 Google 格式，Messages 入口用
-// Anthropic 格式，其余用 OpenAI 格式。协议划分与 groupModelAllowlistErrorWriter
-// 相同；不复用它，是因为现有的 Anthropic / OpenAI 写入器把非 404/403 的状态写成
-// api_error / model_not_found。
+// Gemini 原生（/v1beta、/antigravity/v1beta）用 Google 格式，Messages 和
+// Anthropic Files 入口用 Anthropic 格式，其余用 OpenAI 格式。
 func writeGatewayInvalidRequest(c *gin.Context, status int, message string) {
 	path := ""
 	if c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path
 	}
+	anthropicFiles := path == "/v1/files" && service.IsDeepseekFilesAnthropicRequest(c)
 	switch {
 	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
 		GoogleErrorWriter(c, status, message)
-	case strings.Contains(path, "/messages"):
+	case strings.Contains(path, "/messages"), anthropicFiles:
+		errType := "invalid_request_error"
+		if anthropicFiles && status == http.StatusRequestEntityTooLarge {
+			errType = "request_too_large"
+		}
 		c.JSON(status, gin.H{
 			"type":  "error",
-			"error": gin.H{"type": "invalid_request_error", "message": message},
+			"error": gin.H{"type": errType, "message": message},
 		})
 	default:
 		c.JSON(status, gin.H{

@@ -144,7 +144,7 @@ func groupModelAllowlistModelsFromBody(c *gin.Context) ([]string, bool) {
 }
 
 // readAdmissionRequestBody 供准入中间件读取请求体：读完用 PrereadBody 回填，后续 handler
-// 零拷贝重读。读取失败按合成中间件的方式返回 400/413 并 Abort（第二个返回值为 false）。
+// 零拷贝重读。读取失败按合成中间件的方式响应并 Abort（第二个返回值为 false）。
 func readAdmissionRequestBody(c *gin.Context) ([]byte, bool) {
 	body, err := httputil.ReadRequestBodyWithPrealloc(c.Request)
 	if err != nil {
@@ -187,7 +187,7 @@ func groupModelAllowlistErrorWriter(c *gin.Context) GatewayErrorWriter {
 	switch {
 	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
 		return GoogleErrorWriter
-	case strings.Contains(path, "/messages"):
+	case strings.Contains(path, "/messages"), path == "/v1/files" && service.IsDeepseekFilesAnthropicRequest(c):
 		return AnthropicErrorWriter
 	default:
 		return OpenAIErrorWriter

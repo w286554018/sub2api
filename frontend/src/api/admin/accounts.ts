@@ -15,6 +15,7 @@ import type {
   IQCheckDrawing,
   CreateAccountRequest,
   UpdateAccountRequest,
+  UpstreamGroupSyncGuard,
   PaginatedResponse,
   AccountUsageInfo,
   WindowStats,
@@ -378,9 +379,9 @@ export async function applyOAuthCredentials(
  * @param days - Number of days (default: 30)
  * @returns Account usage statistics with history, summary, and models
  */
-export async function getStats(id: number, days: number = 30): Promise<AccountUsageStatsResponse> {
+export async function getStats(id: number, days: number = 30, options?: { signal?: AbortSignal }): Promise<AccountUsageStatsResponse> {
   const { data } = await apiClient.get<AccountUsageStatsResponse>(`/admin/accounts/${id}/stats`, {
-    params: { days }
+    params: { days }, signal: options?.signal
   })
   return data
 }
@@ -489,9 +490,9 @@ export async function resetTempUnschedulable(id: number): Promise<{ message: str
  */
 export async function generateAuthUrl(
   endpoint: string,
-  config: { proxy_id?: number }
-): Promise<{ auth_url: string; session_id: string }> {
-  const { data } = await apiClient.post<{ auth_url: string; session_id: string }>(endpoint, config)
+  config: { proxy_id?: number; proxy_mode?: 'single' | 'request'; proxy_ids?: number[] }
+): Promise<{ auth_url: string; session_id: string; proxy_mode?: 'single' | 'request'; proxy_id?: number }> {
+  const { data } = await apiClient.post<{ auth_url: string; session_id: string; proxy_mode?: 'single' | 'request'; proxy_id?: number }>(endpoint, config)
   return data
 }
 
@@ -503,7 +504,7 @@ export async function generateAuthUrl(
  */
 export async function exchangeCode(
   endpoint: string,
-  exchangeData: { session_id: string; code: string; state?: string; proxy_id?: number }
+  exchangeData: { session_id: string; code: string; state?: string; proxy_id?: number; proxy_mode?: 'single' | 'request'; proxy_ids?: number[] }
 ): Promise<Record<string, unknown>> {
   const { data } = await apiClient.post<Record<string, unknown>>(endpoint, exchangeData)
   return data
@@ -602,10 +603,10 @@ export interface BatchTodayStatsResponse {
  * @param accountIds - 账号 ID 列表
  * @returns 以账号 ID（字符串）为键的统计映射
  */
-export async function getBatchTodayStats(accountIds: number[]): Promise<BatchTodayStatsResponse> {
+export async function getBatchTodayStats(accountIds: number[], options?: { signal?: AbortSignal }): Promise<BatchTodayStatsResponse> {
   const { data } = await apiClient.post<BatchTodayStatsResponse>('/admin/accounts/today-stats/batch', {
     account_ids: accountIds
-  })
+  }, { signal: options?.signal })
   return data
 }
 
@@ -668,6 +669,7 @@ export interface SyncUpstreamModelsResult {
 }
 
 export interface SyncUpstreamModelsOptions {
+  whitelist_only?: boolean
   apply?: boolean
   automatic?: boolean
 }
@@ -698,7 +700,7 @@ export interface UpstreamModelMetadata {
 export async function syncUpstreamModels(
   id: number,
   options?: SyncUpstreamModelsOptions,
-  request?: { signal?: AbortSignal }
+  request?: { signal?: AbortSignal; timeout?: number }
 ): Promise<SyncUpstreamModelsResult> {
   const { data } = await apiClient.post<SyncUpstreamModelsResult>(`/admin/accounts/${id}/models/sync-upstream`, options, request)
   return data
@@ -707,6 +709,8 @@ export async function syncUpstreamModels(
 export interface SyncUpstreamPreviewParams {
   platform: string
   type: string
+  upstream_kind?: 'sub2api' | 'new_api'
+  account_id?: number
   base_url?: string
   api_key: string
   proxy_id?: number
@@ -830,9 +834,10 @@ export async function importData(payload: {
   return data
 }
 
-export async function importCodexSession(payload: CodexSessionImportRequest): Promise<CodexSessionImportResult> {
+export async function importCodexSession(payload: CodexSessionImportRequest, options?: { signal?: AbortSignal }): Promise<CodexSessionImportResult> {
   const { data } = await apiClient.post<CodexSessionImportResult>('/admin/accounts/import/codex-session', payload, {
-    timeout: 120000 // 120s timeout for large session imports
+    timeout: 120000, // 120s timeout for large session imports
+    signal: options?.signal
   })
   return data
 }
@@ -1136,7 +1141,9 @@ export async function setUpstreamBillingProbeEnabled(id: number, enabled: boolea
 }
 
 export async function probeUpstreamBilling(id: number): Promise<UpstreamBillingProbeResult> {
-  const { data } = await apiClient.post<UpstreamBillingProbeResult>(`/admin/accounts/${id}/upstream-billing-probe`)
+  const { data } = await apiClient.post<UpstreamBillingProbeResult>(
+    `/admin/accounts/${id}/upstream-billing-probe`, undefined, { timeout: 45_000 }
+  )
   return data
 }
 
@@ -1148,19 +1155,22 @@ export type UpstreamGroupSource = { account_id: number } | {
 }
 
 export async function previewUpstreamGroup(source: UpstreamGroupSource, signal?: AbortSignal) {
-  const { data } = await apiClient.post<{ group_name?: string; group_description?: string }>(
+  const { data } = await apiClient.post<{ group_name?: string; group_description?: string; sync_guard?: UpstreamGroupSyncGuard }>(
     '/admin/accounts/upstream-billing-probe/group-preview', source, { signal }
   )
-  const fields: { name?: string; notes?: string } = {}
+  const fields: { name?: string; notes?: string; upstream_group_guard?: UpstreamGroupSyncGuard } = {}
   if (data.group_name?.trim()) fields.name = data.group_name
   if (data.group_description?.trim()) fields.notes = data.group_description
+  if (data.sync_guard) fields.upstream_group_guard = data.sync_guard
   return fields
 }
 
 export async function probeUpstreamBillingBatch(accountIds: number[]): Promise<UpstreamBillingProbeResult[]> {
   const { data } = await apiClient.post<{ results: UpstreamBillingProbeResult[] }>(
     '/admin/accounts/upstream-billing-probe/batch',
-    { account_ids: accountIds }
+    { account_ids: accountIds },
+    // Up to five waves of four accounts, each doing a rate and a balance GET.
+    { timeout: 225_000 }
   )
   return data.results
 }

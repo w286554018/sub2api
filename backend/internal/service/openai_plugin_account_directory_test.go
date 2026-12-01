@@ -92,7 +92,7 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	// = relational graphs with back-references that would cycle under encoding/json.
 	// InitialQualityPlan = internal creation-only policy, not readable plugin metadata.
 	stripped := map[string]struct{}{
-		"Credentials": {}, "Groups": {}, "AccountGroups": {}, "InitialQualityPlan": {}, "InitialAdmissionPlan": {},
+		"Credentials": {}, "Groups": {}, "AccountGroups": {}, "InitialQualityPlan": {}, "InitialAdmissionPlan": {}, "InitialAPIKeyDisposition": {},
 	}
 	// Fields intentionally exposed as readable metadata (incl. Extra and Proxy —
 	// the proxy password is already handed out via ResolveOutboundIdentity's URL).
@@ -130,13 +130,14 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	// The raw Credentials blob must never serialize; Extra and the proxy ARE released.
 	acct := &Account{
 		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
-		PerformancePaused:  true,
-		InitialQualityPlan: &ScheduledTestPlan{PelicanConfig: &PelicanTestConfig{Prompt: "PRIVATE-INITIAL-QUALITY-PROMPT"}},
-		Credentials:        map[string]any{"access_token": "AT", "refresh_token": "LEAK-REFRESH"},
-		Extra:              map[string]any{"opaque": "extra-released", "codex_turn_ticket:gpt-6-astra": map[string]any{"state": "private-ticket-state"}},
-		Proxy:              &Proxy{Host: "host", Port: 1, Username: "user", Password: "pw-released"},
-		KiroQuotaState:     kiroQuotaStateCreditsExhausted,
-		KiroRuntimeReason:  "quota metadata released",
+		PerformancePaused:        true,
+		KiroQuotaState:           kiroQuotaStateCreditsExhausted,
+		KiroRuntimeReason:        "quota metadata released",
+		InitialAPIKeyDisposition: &OAuthAPIKeyDispositionConfig{AccountIDs: []int64{71}},
+		InitialQualityPlan:       &ScheduledTestPlan{PelicanConfig: &PelicanTestConfig{Prompt: "PRIVATE-INITIAL-QUALITY-PROMPT"}},
+		Credentials:              map[string]any{"access_token": "AT", "refresh_token": "LEAK-REFRESH"},
+		Extra:                    map[string]any{"opaque": "extra-released", "codex_turn_ticket:gpt-6-astra": map[string]any{"state": "private-ticket-state"}},
+		Proxy:                    &Proxy{Host: "host", Port: 1, Username: "user", Password: "pw-released"},
 	}
 	snap := accountReadableSnapshotJSON(acct)
 	require.NotNil(t, snap)
@@ -149,6 +150,8 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	assert.Contains(t, string(snap), kiroQuotaStateCreditsExhausted, "Kiro quota state is readable metadata")
 	assert.Contains(t, string(snap), "quota metadata released", "Kiro runtime reason is readable metadata")
 	assert.NotContains(t, string(snap), "private-ticket-state")
+	assert.NotContains(t, m, "InitialAPIKeyDisposition")
+	require.Equal(t, []int64{71}, acct.InitialAPIKeyDisposition.AccountIDs, "snapshot must not mutate creation-only policy")
 	assert.NotContains(t, m, "InitialQualityPlan")
 	assert.NotContains(t, string(snap), "PRIVATE-INITIAL-QUALITY-PROMPT")
 	require.NotNil(t, acct.InitialQualityPlan, "snapshot must not mutate creation-only policy")

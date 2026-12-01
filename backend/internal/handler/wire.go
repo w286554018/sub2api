@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	ratelimit "github.com/Wei-Shaw/sub2api/internal/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -50,6 +51,7 @@ func ProvideAdminHandlers(
 	controlledExperimentHandler *admin.ControlledExperimentHandler,
 	accountOpsHandler *admin.AccountOpsHandler,
 	accountTokenGuardHandler *admin.AccountTokenGuardHandler,
+	openAIReloginHandler *admin.OpenAIReloginHandler,
 	accountTokenGuardV2Handler *admin.AccountTokenGuardV2Handler,
 	channelHandler *admin.ChannelHandler,
 	channelMonitorHandler *admin.ChannelMonitorHandler,
@@ -113,6 +115,7 @@ func ProvideAdminHandlers(
 		APIKey:                 apiKeyHandler,
 		AccountOps:             accountOpsHandler,
 		AccountTokenGuard:      accountTokenGuardHandler,
+		OpenAIRelogin:          openAIReloginHandler,
 		AccountTokenGuardV2:    accountTokenGuardV2Handler,
 		ScheduledTest:          scheduledTestHandler,
 		IntelligentTest:        intelligentTestHandler,
@@ -229,14 +232,26 @@ func ProvideAdminSettingHandler(settingService *service.SettingService, emailSer
 	return h
 }
 
+// ProvideUserHandler wires the read-only customer auto-credit view.
+func ProvideUserHandler(userService *service.UserService, authService *service.AuthService,
+	emailService *service.EmailService, emailCache service.EmailCache,
+	affiliateService *service.AffiliateService, quotas service.UserPlatformQuotaRepository,
+	autoCredit service.AutoCreditRepository) *UserHandler {
+	h := NewUserHandler(userService, authService, emailService, emailCache, affiliateService, quotas)
+	h.autoCredit = autoCredit
+	return h
+}
+
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	qqBotHandler *QQBotHandler,
 	lotteryHandler *LotteryHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
 	mcpOAuthHandler *MCPOAuthHandler,
 	apiKeyHandler *APIKeyHandler,
 	usageHandler *UsageHandler,
+	usageRecordsHandler *UsageRecordsHandler,
 	redeemHandler *RedeemHandler,
 	subscriptionHandler *SubscriptionHandler,
 	announcementHandler *AnnouncementHandler,
@@ -262,12 +277,14 @@ func ProvideHandlers(
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
 	return &Handlers{
+		QQBot:            qqBotHandler,
 		Lottery:          lotteryHandler,
 		Auth:             authHandler,
 		User:             userHandler,
 		MCPOAuth:         mcpOAuthHandler,
 		APIKey:           apiKeyHandler,
 		Usage:            usageHandler,
+		UsageRecords:     usageRecordsHandler,
 		Redeem:           redeemHandler,
 		Subscription:     subscriptionHandler,
 		Announcement:     announcementHandler,
@@ -293,13 +310,16 @@ func ProvideHandlers(
 
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
+	NewQQBotHandler,
 	// Top-level handlers
 	NewLotteryHandler,
 	NewAuthHandler,
-	NewUserHandler,
+	ProvideUserHandler,
 	NewMCPOAuthHandler,
 	NewAPIKeyHandler,
 	NewUsageHandler,
+	ratelimit.NewRateLimiter,
+	NewUsageRecordsHandler,
 	NewRedeemHandler,
 	NewSubscriptionHandler,
 	NewAnnouncementHandler,
@@ -358,8 +378,9 @@ var ProviderSet = wire.NewSet(
 	admin.NewControlledExperimentHandler,
 	admin.NewAccountOpsHandler,
 	admin.NewAccountTokenGuardHandler,
+	admin.NewOpenAIReloginHandler,
 	admin.NewAccountTokenGuardV2Handler,
-	admin.NewChannelHandler,
+	admin.ProvideMatureChannelHandler,
 	admin.NewChannelMonitorHandler,
 	admin.NewChannelMonitorRequestTemplateHandler,
 	admin.NewContentModerationHandlerWithSafetyPrompt,

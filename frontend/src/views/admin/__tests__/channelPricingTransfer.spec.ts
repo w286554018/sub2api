@@ -6,11 +6,11 @@ import { MAX_PRICING_FILE_BYTES, parseChannelPricing, serializeChannelPricing } 
 const t = (key: string) => key
 const pricing = (): PricingFormEntry => ({
   models: ['example-model'], billing_mode: 'token',
-  input_price: 2, output_price: 8, cache_write_price: 2.5, cache_write_1h_price: 4,
+  input_price: 2, output_price: 8, cache_write_price: 2.5, cache_write_1h_price: 4, cache_write_12h_price: 5,
   cache_read_price: 0.2, image_input_price: 5, image_output_price: 10, per_request_price: 0.04,
-  fast_multiplier: 2, flex_multiplier: 0.5, reasoning_effort_multipliers: { high: 1.5 },
+  fast_multiplier: 2, flex_multiplier: 0.5, ultrafast_multiplier: 1.25, reasoning_effort_multipliers: { high: 1.5 },
   intervals: [{ min_tokens: 1000, max_tokens: null, tier_label: 'long', input_price: 4,
-    output_price: 16, cache_write_price: 5, cache_write_1h_price: 8, cache_read_price: 0.4,
+    output_price: 16, cache_write_price: 5, cache_write_1h_price: 8, cache_write_12h_price: 10, cache_read_price: 0.4,
     input_multiplier: 2, output_multiplier: 1.5, cache_write_multiplier: null,
     cache_read_multiplier: null, per_request_price: 0.1, sort_order: 0 }],
   time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: true,
@@ -45,7 +45,10 @@ describe('channel pricing transfer', () => {
     expect(original).toEqual(snapshot)
   })
   it('keeps older files without optional 12h cache prices unchanged', () => {
-    const [imported] = parseChannelPricing(serializeChannelPricing('openai', [pricing()], t), 'openai', t)
+    const legacy = pricing()
+    delete legacy.cache_write_12h_price
+    delete legacy.intervals[0].cache_write_12h_price
+    const [imported] = parseChannelPricing(serializeChannelPricing('openai', [legacy], t), 'openai', t)
     expect(imported).not.toHaveProperty('cache_write_12h_price')
     expect(imported.intervals[0]).not.toHaveProperty('cache_write_12h_price')
   })
@@ -63,6 +66,8 @@ describe('channel pricing transfer', () => {
     (f: ReturnType<typeof file>) => { f.model_pricing[0].intervals[0].cache_write_12h_price = 'Infinity' },
     (f: ReturnType<typeof file>) => { f.model_pricing[0].intervals[0].cache_write_12h_price = true },
     (f: ReturnType<typeof file>) => { f.model_pricing[0].fast_multiplier = 0 },
+    (f: ReturnType<typeof file>) => { f.model_pricing[0].ultrafast_multiplier = 0 },
+    (f: ReturnType<typeof file>) => { f.model_pricing[0].ultrafast_multiplier = -1 },
     (f: ReturnType<typeof file>) => { f.model_pricing[0].models = [] },
     (f: ReturnType<typeof file>) => { f.model_pricing[0].models = ['example-*', 'example-model'] },
     (f: ReturnType<typeof file>) => { f.model_pricing[0].billing_mode = 'unknown' },

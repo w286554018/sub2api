@@ -266,6 +266,7 @@ func loadCodexGroupCatalogAccounts(ctx context.Context, repo AccountRepository, 
 			PlatformOpenCodeGo,
 			PlatformCommandCode,
 			PlatformMistral,
+			PlatformQwen,
 		},
 		false,
 	)
@@ -544,7 +545,7 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.ServiceTiers = configuredCodexServiceTiersForModel(modelID)
 		if isOpenAICodexReasoningGPTModel(modelID) {
 			defaultReasoningLevel := "medium"
-			if getNormalizedCodexModel(modelID) == "gpt-5.6-sol" || openai.IsGPT61SolModelSpelling(modelID) {
+			if getNormalizedCodexModel(modelID) == "gpt-5.6-sol" || openai.IsGPT61SolModelSpelling(modelID) || normalizeOpenAIGPT62Model(modelID) == "gpt-6.2-sol" {
 				defaultReasoningLevel = "low"
 			}
 			descriptor.DefaultReasoningLevel = &defaultReasoningLevel
@@ -701,7 +702,7 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 		{Effort: "xhigh", Description: "Extra-high reasoning depth for difficult tasks"},
 	}
 	normalized := getNormalizedCodexModel(modelID)
-	if isOpenAIGPT56Model(modelID) || isOpenAIGPT6Model(modelID) {
+	if isOpenAIGPT56Model(modelID) || isOpenAIGPT6Model(modelID) || normalizeOpenAIGPT62Model(modelID) != "" {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "max",
 			Description: "Maximum reasoning depth for complex tasks",
@@ -767,7 +768,7 @@ func isOpenAICodexGPTModel(modelID string) bool {
 
 func isOpenAICodexReasoningGPTModel(modelID string) bool {
 	normalized := canonicalizeOpenAIModelAliasSpelling(modelID)
-	return isOpenAIGPT6Model(normalized) || strings.HasPrefix(normalized, "gpt-5")
+	return isOpenAIGPT6Model(normalized) || normalizeOpenAIGPT62Model(normalized) != "" || strings.HasPrefix(normalized, "gpt-5")
 }
 
 func isOpenAICodexImageInputModel(modelID string) bool {
@@ -1234,7 +1235,7 @@ func groupCodexModelSupportsImageInput(
 		}
 	}
 	switch platform {
-	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral:
+	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen:
 	default:
 		return false
 	}
@@ -1397,7 +1398,7 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		return false
 	}
 	switch account.Platform {
-	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral:
+	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformMistral, PlatformQwen, PlatformCommandCode:
 		if accountDeclaresImageInputModel(account, upstreamModel) {
 			return true
 		}
@@ -1731,6 +1732,7 @@ type openAIModelsRequest struct {
 	accountConcurrency  int
 	useAPIKeyUpstream   bool
 	forceHTTP2          bool
+	requestProxy        bool
 	// Cached bodies have already been converted to their requested format.
 	standardModelsList bool
 }
@@ -1843,9 +1845,17 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 }
 
 func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Context, account *Account, clientVersion, ifNoneMatch string) (*OpenAIModelsResponse, error) {
-	request, credAccount, err := s.buildCodexModelsManifestRequest(ctx, account, clientVersion)
+	return s.fetchNativeCodexModelsManifestWithPolicy(ctx, account, clientVersion, ifNoneMatch, openAIModelsReadDefault)
+}
+
+func (s *OpenAIGatewayService) fetchNativeCodexModelsManifestWithPolicy(ctx context.Context, account *Account, clientVersion, ifNoneMatch string, policy openAIModelsReadPolicy) (*OpenAIModelsResponse, error) {
+	request, credAccount, err := s.buildCodexModelsManifestRequest(ctx, account, clientVersion, policy)
 	if err != nil {
 		return nil, err
+	}
+	if policy == openAIModelsReadWhitelist {
+		request.headers.Set("Cache-Control", "no-cache")
+		return s.fetchCodexModelsManifestUpstream(ctx, request, "")
 	}
 	if isFreshOpenAICredentialProbe(ctx) {
 		request.headers.Set("Cache-Control", "no-cache")
@@ -1866,7 +1876,7 @@ func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Contex
 // or updating the catalog cache or sending a conditional ETag. The caller owns
 // probe failure state; cached discovery retains its forwarding recovery policy.
 func (s *OpenAIGatewayService) ProbeCodexModelsManifest(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
-	request, credAccount, err := s.buildCodexModelsManifestRequest(ctx, account, "")
+	request, credAccount, err := s.buildCodexModelsManifestRequest(ctx, account, "", openAIModelsReadDefault)
 	if err != nil {
 		return nil, err
 	}
@@ -1878,7 +1888,7 @@ func (s *OpenAIGatewayService) ProbeCodexModelsManifest(ctx context.Context, acc
 	return s.codexModelsOAuthFetch(request, account, credAccount, false)(ctx, "")
 }
 
-func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Context, account *Account, clientVersion string) (openAIModelsRequest, *Account, error) {
+func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Context, account *Account, clientVersion string, policy openAIModelsReadPolicy) (openAIModelsRequest, *Account, error) {
 	if account == nil {
 		return openAIModelsRequest{}, nil, infraerrors.New(http.StatusInternalServerError, "OPENAI_CODEX_MODELS_ACCOUNT_REQUIRED", "account is required")
 	}
@@ -1888,6 +1898,11 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 	}
 	if credAccount.IsBPSOAuth() || credAccount.IsExcelOAuth() {
 		return openAIModelsRequest{}, nil, errExcelOAuthRouteUnavailable
+	}
+	if policy == openAIModelsReadWhitelist && credAccount.IsOpenAIAgentIdentity() {
+		// Even building these headers can create/persist a task. Whitelist
+		// discovery never owns the agent identity task lifecycle.
+		return openAIModelsRequest{}, nil, infraerrors.BadRequest("OPENAI_MODELS_READ_ONLY_ACCOUNT_UNSUPPORTED", "Read-only model discovery does not support agent identity accounts")
 	}
 	clientVersion = strings.TrimSpace(clientVersion)
 	if clientVersion == "" {
@@ -1934,7 +1949,7 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 	if useAPIKeyUpstream {
 		headers.Set("Authorization", "Bearer "+authToken)
 		// 清单按请求头分桶缓存并跨用户共享：不携带用户身份。
-		credAccount.ApplyHeaderOverrides(withoutHeaderOverrideRequestScope(ctx), headers)
+		credAccount.ApplyHeaderOverridesWithContext(withoutHeaderOverrideRequestScope(ctx), headers)
 	} else {
 		authHeaders, authErr := s.buildOpenAIAuthenticationHeaders(ctx, credAccount, authToken)
 		if authErr != nil {
@@ -1969,7 +1984,13 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 	headers.Set("Version", headerVersion)
 
 	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
+	requestProxy := account.OpenAIRequestProxyEnabled()
+	if requestProxy {
+		proxyURL, err = resolveOpenAIMaintenanceProxy(ctx, account, s.proxyRepo)
+		if err != nil {
+			return openAIModelsRequest{}, nil, err
+		}
+	} else if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
 
@@ -1983,6 +2004,7 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 		accountConcurrency:  account.Concurrency,
 		useAPIKeyUpstream:   useAPIKeyUpstream,
 		forceHTTP2:          deviceWireProfile,
+		requestProxy:        requestProxy,
 	}
 	return request, credAccount, nil
 }
@@ -2166,7 +2188,9 @@ func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, re
 		resp, err = s.httpUpstream.Do(req, request.proxyURL, request.accountID, request.accountConcurrency)
 	} else {
 		handled := false
-		if s.pluginManager != nil {
+		// Account-selected proxies own this egress; external plugins can supply
+		// their own transport and cannot enforce membership in the saved group.
+		if s.pluginManager != nil && !request.requestProxy {
 			resp, handled, err = s.pluginManager.RoundTripOpenAIOAuth(reqCtx, req, request.proxyURL, request.credentialAccount)
 		}
 		if !handled {
@@ -2832,7 +2856,7 @@ func validateCodexModelsManifestEnvelope(body []byte) error {
 
 func buildOpenAIModelsCacheKey(request openAIModelsRequest) string {
 	hasher := sha256.New()
-	_, _ = fmt.Fprintf(hasher, "%d\n%d\n%t\n%t\n%s\n%s\n", request.accountID, request.credentialAccountID, request.standardModelsList, request.forceHTTP2, request.proxyURL, request.url)
+	_, _ = fmt.Fprintf(hasher, "%d\n%d\n%t\n%t\n%t\n%s\n%s\n", request.accountID, request.credentialAccountID, request.standardModelsList, request.forceHTTP2, request.requestProxy, request.proxyURL, request.url)
 	headerNames := make([]string, 0, len(request.headers))
 	for name := range request.headers {
 		headerNames = append(headerNames, name)

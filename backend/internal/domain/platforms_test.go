@@ -6,10 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fork 重构前的平台列表与组合定价顺序，作为平台清单派生结果的等价基准；
-// 新登记的 Command Code、Cline 追加在末尾，保留 Kiro、Adobe 与 OpenAI 优先级。
-// 重构前各处手写的平台列表，作为平台清单派生结果的等价基准；重构后新登记的平台
-// （Command Code、Cline、Leonardo、Fish）按同类平台的位置补入。
+// Guard existing platform order and append new providers without changing pricing precedence.
 var (
 	legacyDisplayOrder = []string{
 		PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformKiro, PlatformGrok, PlatformAdobe,
@@ -19,6 +16,7 @@ var (
 		PlatformLeonardo,
 		PlatformFish,
 		PlatformMistral,
+		PlatformQwen,
 	}
 	legacyCompositePrecedence = []string{
 		PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformKiro, PlatformGrok, PlatformAdobe,
@@ -28,6 +26,7 @@ var (
 		PlatformLeonardo,
 		PlatformFish,
 		PlatformMistral,
+		PlatformQwen,
 	}
 	legacyOpenAIGateway = []string{
 		PlatformOpenAI, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo,
@@ -35,6 +34,7 @@ var (
 		PlatformCline,
 		PlatformFish,
 		PlatformMistral,
+		PlatformQwen,
 	}
 	legacyCNProviders    = []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax}
 	legacyLiteLLMByPlatf = map[string]string{
@@ -45,6 +45,7 @@ var (
 		PlatformAdobe: "", PlatformLeonardo: "",
 		PlatformFish:    "",
 		PlatformMistral: "mistral",
+		PlatformQwen:    "dashscope",
 	}
 )
 

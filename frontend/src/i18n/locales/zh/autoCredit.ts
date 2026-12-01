@@ -1,6 +1,16 @@
 export default {
+  customerOutstanding: '待付款',
+  customerHistory: '垫付充值记录',
+  customerPending: '垫付充值（待付）',
+  customerSettled: '垫付充值（已付）',
+  customerEmpty: '暂无垫付充值记录',
+  customerHelp: '垫付款已计入账户余额，付款后由管理员登记结清。',
+  customerLoadError: '待付款信息加载失败，请重试。',
+
   title: 'VIP 自动垫付',
   enabled: '为此用户启用',
+  notifyEmail: '自动垫付成功后邮件通知此 VIP 用户',
+  notifyEmailHelp: '默认关闭。每笔新增垫付成功后，通知此 VIP 账号的邮箱；保存设置不会发送邮件。',
   threshold: '余额触发阈值（美元）',
   amount: '固定单笔金额（美元）',
   cap: '未收款上限（美元）',

@@ -72,9 +72,10 @@ type APIKey struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 
-	ModelMapping     map[string]string `json:"model_mapping"`
-	ReasoningEffort  string            `json:"reasoning_effort"`
-	AllowLongContext bool              `json:"allow_long_context"`
+	ModelMapping      map[string]string `json:"model_mapping"`
+	ReasoningEffort   string            `json:"reasoning_effort"`
+	ContextTokenLimit int               `json:"context_token_limit"`
+	AllowLongContext  bool              `json:"allow_long_context"`
 
 	// CurrentConcurrency is the real-time active request count for this API key.
 	CurrentConcurrency int `json:"current_concurrency"`
@@ -190,10 +191,11 @@ type Group struct {
 type AdminGroup struct {
 	Group
 	// ForceOpenAIFast 是管理端请求策略，用户侧分组 DTO 无需暴露。
-	ForceOpenAIFast      bool `json:"force_openai_fast"`
 	ForceOpenAIUltrafast bool `json:"force_openai_ultrafast"`
-	// FreeOpenAIFast 是管理端计费策略，用户侧分组 DTO 无需暴露。
-	FreeOpenAIFast bool `json:"free_openai_fast"`
+	ForceOpenAIFast      bool `json:"force_openai_fast"`
+	// FreeOpenAIFast/FreeOpenAIUltrafast 是独立的管理端计费策略，用户侧分组 DTO 无需暴露。
+	FreeOpenAIFast      bool `json:"free_openai_fast"`
+	FreeOpenAIUltrafast bool `json:"free_openai_ultrafast"`
 	// StreamOnly 是管理端请求策略（只接受流式的对话生成请求），用户侧分组 DTO 无需暴露。
 	StreamOnly     bool `json:"stream_only"`
 	CodexCLIOnly   bool `json:"codex_cli_only"`
@@ -579,7 +581,8 @@ type RedeemCode struct {
 type AdminRedeemCode struct {
 	RedeemCode
 
-	Notes string `json:"notes"`
+	Notes      string                            `json:"notes"`
+	AutoCredit *service.AutoCreditBalanceHistory `json:"auto_credit,omitempty"`
 }
 
 type NullableTimeField struct {
@@ -637,12 +640,13 @@ type BatchUpdateRedeemCodesRequest struct {
 
 // UsageLog 是普通用户接口使用的 usage log DTO（不包含管理员字段）。
 type UsageLog struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	APIKeyID  int64  `json:"api_key_id"`
-	AccountID int64  `json:"account_id"`
-	RequestID string `json:"request_id"`
-	Model     string `json:"model"`
+	CustomerCostDetails *service.CustomerCostDetails `json:"customer_cost_details,omitempty"`
+	ID                  int64                        `json:"id"`
+	UserID              int64                        `json:"user_id"`
+	APIKeyID            int64                        `json:"api_key_id"`
+	AccountID           int64                        `json:"account_id"`
+	RequestID           string                       `json:"request_id"`
+	Model               string                       `json:"model"`
 	// ResponseModel is the final model that actually answered the request. It is
 	// only populated for regular users when the record's channel enables
 	// features_config.expose_response_model and it differs from Model. The
@@ -767,6 +771,8 @@ type AdminUsageLog struct {
 	UpstreamCredits *float64 `json:"upstream_credits,omitempty"`
 	// UpstreamCreditCost 按账号当前积分单价估算的上游成本（USD）；未设单价时为 nil。
 	UpstreamCreditCost *float64 `json:"upstream_credit_cost,omitempty"`
+	// ProcurementCostSnapshot follows existing admin/authorized observer cost scope.
+	ProcurementCostSnapshot *service.ProcurementCostSnapshot `json:"procurement_cost_snapshot,omitempty"`
 
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`

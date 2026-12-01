@@ -352,7 +352,7 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		assert.True(t, strings.HasSuffix(etag, `"`))
 	})
 
-	t.Run("returns_304_for_matching_etag_without_nonce", func(t *testing.T) {
+	t.Run("returns_304_only_when_no_nonce_is_present", func(t *testing.T) {
 		provider := &mockSettingsProvider{
 			settings: map[string]string{"test": "value"},
 		}
@@ -405,6 +405,7 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		require.Contains(t, w1.Body.String(), `nonce="first-nonce"`)
 		etag := w1.Header().Get("ETag")
 		require.NotEmpty(t, etag)
+		assert.Contains(t, w1.Body.String(), `nonce="first-nonce"`)
 
 		// The document embeds the request nonce, so a matching ETag must not
 		// turn this into a 304 that reuses the previous nonce.

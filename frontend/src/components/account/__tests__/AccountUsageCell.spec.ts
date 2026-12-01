@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import AccountUsageCell from '../AccountUsageCell.vue'
+import usageChain from './fixtures/issue1100-usage-chain.json'
 import type { Account, AccountUsageInfo } from '@/types'
 
 const { getUsage } = vi.hoisted(() => ({
@@ -175,6 +176,26 @@ describe('AccountUsageCell', () => {
     expect(wrapper.text()).toContain('0 req')
     expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.00')
     expect(wrapper.find('[title="usage.userBilled"]').exists()).toBe(false)
+  })
+
+  it('shows the standard API key usage row for a DeepSeek key', async () => {
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ platform: 'deepseek', type: 'apikey', credentials: { base_url: 'https://relay.example.invalid' }, extra: {} }),
+        todayStatsLoading: true
+      },
+      global: { stubs: cnUsageCellStubs }
+    })
+
+    expect(wrapper.find('.animate-pulse').exists()).toBe(true)
+    await wrapper.setProps({
+      todayStatsLoading: false,
+      todayStats: { requests: 1200, tokens: 75_100_000, cost: 67.83, standard_cost: 67.83, user_cost: 15.63 }
+    })
+    expect(wrapper.findAll('span').map(badge => badge.text())).toEqual([
+      '1.2K req', '75.1M', 'A $67.83', 'U $15.63'
+    ])
+    expect(wrapper.find('[data-test="cn-balance-cell"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -295,6 +316,53 @@ describe('AccountUsageCell', () => {
     }
   })
 
+  it('shows Antigravity local usage and separate account/user costs when the upstream query fails', async () => {
+    getUsage.mockRejectedValue(new Error('upstream quota unavailable'))
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id: 6401 }),
+        todayStats: { requests: 56, tokens: 5715898, cost: 2.6253228, user_cost: 0.003426 }
+      },
+      global: { stubs: { AccountQuotaInfo: true } }
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('56 req')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.63')
+    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.00')
+    wrapper.unmount()
+  })
+
+  it('renders zero local usage without inventing a user cost', async () => {
+    getUsage.mockResolvedValue({})
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id: 6402 }),
+        todayStats: { requests: 0, tokens: 0, cost: 0 }
+      },
+      global: { stubs: { AccountQuotaInfo: true } }
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('0 req')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.00')
+    expect(wrapper.find('[title="usage.userBilled"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows small nonzero Antigravity quota usage', async () => {
+    getUsage.mockResolvedValue({
+      antigravity_quota: {
+        'claude-sonnet-4-5': { utilization: 0.021136, reset_time: '2026-10-21T01:00:00Z' }
+      }
+    })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ id: 6401 }) },
+      global: { stubs: { AccountQuotaInfo: true } }
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('0.02%')
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     getUsage.mockReset()
     Object.defineProperty(window, 'matchMedia', {
@@ -360,10 +428,11 @@ describe('AccountUsageCell', () => {
     expect(wrapper.get('[data-test="quota"]').text()).toBe('21')
     expect(wrapper.get('[data-test="quota"]').element).toBe(quota)
     expect(wrapper.find('.animate-pulse').exists()).toBe(false)
-    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('[aria-busy="true"]').element.contains(quota)).toBe(true)
     await wrapper.setProps({ batchedUsage: { five_hour: { utilization: 44 } }, batchedUsageLoading: false })
     expect(wrapper.get('[data-test="quota"]').text()).toBe('44')
     expect(wrapper.get('[data-test="quota"]').element).toBe(quota)
+    expect(wrapper.get('[aria-busy="false"]').element.contains(quota)).toBe(true)
     wrapper.unmount()
   })
 
@@ -850,6 +919,38 @@ describe('AccountUsageCell', () => {
     // An active query that bypasses the cache (an upgrade or reset shows at once).
     expect(getUsage).toHaveBeenLastCalledWith(1006, 'active', true)
     expect(wrapper.find('.usage-bar').text()).toContain('|0|2026-11-14T21:22:49Z')
+  })
+
+  it.each([
+    { id: 9801, reset: '', initial: null, reopened: null },
+    { id: 9802, reset: '2026-10-18T11:00:00Z', initial: '3h 0m', reopened: '2h 0m' }
+  ])('Antigravity 重新进入页面不生成满额倒计时，保留不足 1% 用量的真实时间 ($id)', async ({ id, reset, initial, reopened }) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-18T08:00:00Z'))
+    getUsage.mockResolvedValue({
+      antigravity_quota: { 'gemini-3-flash': { utilization: 0, reset_time: reset } }
+    })
+    const open = () => mount(AccountUsageCell, {
+      props: { account: makeAccount({ id }) },
+      global: { stubs: { AccountQuotaInfo: true } }
+    })
+    let wrapper = open()
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toContain('0%')
+      if (initial) expect(wrapper.text()).toContain(initial)
+      else expect(wrapper.text()).not.toMatch(/\d+h \d+m/)
+      wrapper.unmount()
+      vi.setSystemTime(new Date('2026-10-18T09:00:00Z'))
+      wrapper = open()
+      await flushPromises()
+      expect(getUsage).toHaveBeenCalledTimes(2)
+      if (reopened) expect(wrapper.text()).toContain(reopened)
+      else expect(wrapper.text()).not.toMatch(/\d+h \d+m/)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('Antigravity 会显示 AI Credits 余额信息', async () => {
@@ -1961,6 +2062,27 @@ describe('AccountUsageCell', () => {
 
     await flushPromises()
     expect(forbiddenWrapper.text()).toContain('admin.accounts.forbidden')
+  })
+
+  it('issue1100: persisted OpenAI Key contract completes loading and displays account charges', async () => {
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account: makeAccount({ id: 1100, platform: 'openai', type: 'apikey' }),
+        todayStats: null,
+        todayStatsLoading: true
+      },
+      global: { stubs: { UsageProgressBar: true, AccountQuotaInfo: true } }
+    })
+    expect(wrapper.find('.animate-pulse').exists()).toBe(true)
+    // Go validates this same contract against migrated PostgreSQL and handlers.
+    await wrapper.setProps({ todayStats: usageChain.today, todayStatsLoading: false })
+    await flushPromises()
+    expect(wrapper.find('.animate-pulse').exists()).toBe(false)
+    expect(wrapper.text()).toContain('100')
+    expect(wrapper.text()).toContain('A $2.00')
+    expect(wrapper.text()).toContain('U $3.00')
+    expect(getUsage).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('Key 账号会展示 today stats 徽章并带 A/U 提示', async () => {

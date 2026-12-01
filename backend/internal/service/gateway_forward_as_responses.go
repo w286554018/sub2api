@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -35,6 +35,14 @@ func (s *GatewayService) ForwardAsResponses(
 	body []byte,
 	parsed *ParsedRequest,
 ) (*ForwardResult, error) {
+	if !accountAllowedByAPIKeyGroup(ctx, account) {
+		return nil, ErrAPIKeyPrimaryGroupRequired
+	}
+	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
+		return nil, err
+	}
+
+	body = filterDeepSeekRequest(body, account)
 	startTime := time.Now()
 
 	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
@@ -85,9 +93,10 @@ func (s *GatewayService) ForwardAsResponses(
 		return nil, err
 	}
 	responsesReq.Model = mappedModel
-	anthropicReq, err := apicompat.ResponsesToAnthropicRequest(&responsesReq)
+	anthropicReq, err := apicompat.ResponsesToAnthropicRequestWithOptions(&responsesReq, apicompat.ResponsesToAnthropicOptions{StrictMedia: true})
 	if err != nil {
-		if isClaude55SignedThinkingModel(mappedModel) {
+		var mediaErr *apicompat.AnthropicMediaError
+		if errors.As(err, &mediaErr) || isClaude55SignedThinkingModel(mappedModel) {
 			writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		}
 		return nil, fmt.Errorf("convert responses to anthropic: %w", err)
@@ -213,6 +222,7 @@ func (s *GatewayService) ForwardAsResponses(
 				return nil, fmt.Errorf("build upstream request: %w", err)
 			}
 			resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+			s.rateLimitService.observeQualityResponse(upstreamReq.Context(), account, resp, err)
 			if err != nil {
 				if resp != nil && resp.Body != nil {
 					_ = resp.Body.Close()
@@ -327,23 +337,32 @@ func (s *GatewayService) ForwardAsResponses(
 		switch {
 		case errors.As(handleErr, &sseErr):
 			outputStarted := c.Writer.Size() != writerSizeBeforeStream
-			if kiroResult, handled, kiroErr := s.handleKiroStreamErrorEvent(ctx, c, account, resp, anthropicBody, originalModel, mappedModel, mappedModel, startTime, sseErr.RawData, outputStarted, writeKiroResponsesError); handled {
+			if kiroResult, handled, kiroErr := s.handleKiroStreamErrorEvent(ctx, c, account, resp, anthropicBody, originalModel, mappedModel, mappedModel, startTime, sseErr.RawData, outputStarted || result != nil, writeKiroResponsesError); handled {
+				if kiroResult == nil {
+					kiroResult = result
+				}
 				return kiroResult, kiroErr
 			}
-			return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, outputStarted)
+			if result != nil || outputStarted {
+				return result, handleErr
+			}
+			return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, false)
 		case errors.Is(handleErr, errAnthropicNativeStreamIdle) && s.rateLimitService != nil:
 			s.rateLimitService.HandleStreamTimeout(ctx, account, originalModel)
 		}
 	} else {
 		writerSizeBeforeBody := c.Writer.Size()
 		result, handleErr = s.handleResponsesBufferedStreamingResponse(resp, c, originalModel, mappedModel, reasoningEffort, startTime, clientToolMapping)
-		if exc := kiroUpstreamExceptionFromError(handleErr); exc != nil {
+		if exc := kiroUpstreamExceptionFromError(handleErr); exc != nil && result == nil && c.Writer.Size() == writerSizeBeforeBody {
 			// 非流式客户端还没收到任何字节：与 /v1/messages 非流式一致，按 Kiro HTTP 错误处理。
 			return nil, s.handleKiroUpstreamException(ctx, c, account, mappedModel, anthropicBody, exc, resp.Header, writeKiroResponsesError)
 		}
 		var sseErr *sseStreamErrorEventError
 		if errors.As(handleErr, &sseErr) {
-			return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, c.Writer.Size() != writerSizeBeforeBody)
+			if result != nil || c.Writer.Size() != writerSizeBeforeBody {
+				return result, handleErr
+			}
+			return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, false)
 		}
 	}
 
@@ -592,17 +611,6 @@ func normalizeAnthropicEventUsageForResponses(event *apicompat.AnthropicStreamEv
 	}
 }
 
-// parseAnthropicSSEField parses an SSE field line in the form "field:value" or "field: value".
-// According to the SSE spec (https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation),
-// the space after the colon is optional. This function handles both formats.
-func parseAnthropicSSEField(line, field string) (string, bool) {
-	prefix := field + ":"
-	if !strings.HasPrefix(line, prefix) {
-		return "", false
-	}
-	return strings.TrimSpace(strings.TrimPrefix(line, prefix)), true
-}
-
 // handleResponsesBufferedStreamingResponse reads all Anthropic SSE events from
 // the upstream streaming response, assembles them into a complete Anthropic
 // response, converts to Responses API JSON format, and writes it to the client.
@@ -617,32 +625,44 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 ) (*ForwardResult, error) {
 	observer := beginUpstreamResponseModelObservation(c)
 	requestID := resp.Header.Get("x-request-id")
-	finalResp, usage, err := s.collectAnthropicResponseFromSSE(resp.Body, requestID, nil, observer)
+	finalResp, usage, err := s.collectAnthropicResponseFromSSE(resp.Body, requestID, nil, observer, c)
 	if err != nil {
+		var result *ForwardResult
+		if usage.hasObservedTokens() {
+			result = &ForwardResult{
+				RequestID:                   requestID,
+				UpstreamHeaders:             resp.Header,
+				Usage:                       usage,
+				Model:                       originalModel,
+				UpstreamModel:               mappedModel,
+				ReasoningEffort:             reasoningEffort,
+				UpstreamResponseServiceTier: observer.ServiceTier(),
+				Duration:                    time.Since(startTime),
+			}
+			applyObservedGatewayResponseModel(c, result)
+		}
 		var rejection *anthropicSafetyRejectionError
 		if errors.As(err, &rejection) {
 			writeResponsesError(c, http.StatusForbidden, "permission_error", rejection.Message)
-			MarkResponseCommitted(c)
-			return nil, err
+			return result, err
 		}
 		var streamErr *sseStreamErrorEventError
-		if errors.As(err, &streamErr) {
-			_ = resp.Body.Close()
+		isStreamError := errors.As(err, &streamErr)
+		if result == nil && isStreamError {
 			return nil, err
 		}
-		_ = resp.Body.Close()
-		if kiroUpstreamExceptionFromError(err) != nil {
-			return nil, err
+		errType := "server_error"
+		message := sanitizeUpstreamErrorMessage(err.Error())
+		if isStreamError {
+			errType = firstNonEmpty(gjson.Get(streamErr.RawData, "error.type").String(), "upstream_error")
+			message = firstNonEmpty(sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage([]byte(streamErr.RawData))), "upstream stream error")
 		}
-		writeResponsesError(c, http.StatusBadGateway, "server_error", err.Error())
-		return &ForwardResult{
-			UpstreamResponseModel:         observer.Model(),
-			UpstreamResponseModelConflict: observer.Conflict(),
-			UpstreamResponseServiceTier:   observer.ServiceTier(),
-			RequestID:                     requestID, UpstreamHeaders: resp.Header, Usage: usage,
-			Model: originalModel, UpstreamModel: mappedModel, ReasoningEffort: reasoningEffort,
-			Duration: time.Since(startTime),
-		}, err
+		if c.Request == nil || c.Request.Context().Err() == nil {
+			writeResponsesError(c, http.StatusBadGateway, errType, message)
+		} else if result != nil {
+			result.ClientDisconnect = true
+		}
+		return result, err
 	}
 
 	if finalResp == nil {
@@ -663,64 +683,34 @@ func (s *GatewayService) collectAnthropicResponseFromSSE(
 	requestID string,
 	onEvent func(),
 	observer *upstreamResponseModelObserver,
+	contexts ...*gin.Context,
 ) (*apicompat.AnthropicResponse, ClaudeUsage, error) {
-	scanner := bufio.NewScanner(body)
-	maxLineSize := defaultMaxLineSize
-	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
-		maxLineSize = s.cfg.Gateway.MaxLineSize
+	c := &gin.Context{}
+	if len(contexts) > 0 && contexts[0] != nil {
+		c = contexts[0]
 	}
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
-	scanner.Split(newBoundedSSESplit(s.cfg, maxLineSize, nil))
+	streamStatus := newAnthropicCompatStream(s.cfg, c, &http.Response{Body: body}, "forward_as_responses buffered", requestID)
+	defer streamStatus.stop()
 
 	// Accumulate the final Anthropic response from streaming events
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
-	streamStatus := &anthropicCompatStream{body: body}
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		eventType, ok := parseAnthropicSSEField(line, "event")
+	for {
+		event, payload, ok := streamStatus.nextEvent()
 		if !ok {
-			continue
-		}
-
-		// Read the data line
-		if !scanner.Scan() {
 			break
 		}
-		dataLine := scanner.Text()
-		payload, ok := parseAnthropicSSEField(dataLine, "data")
-		if !ok {
-			continue
-		}
-
 		if observer != nil {
 			observer.ObserveAnthropic([]byte(payload))
 		}
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			logger.L().Warn("forward_as_responses buffered: failed to parse event",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-				zap.String("event_type", eventType),
-			)
-			continue
-		}
+		usage.observeAntiDistillationEvent([]byte(payload))
+		mergeKiroCreditsFromAnthropicPayload(&usage, payload)
+		streamStatus.observe(&event, payload)
 		if onEvent != nil {
 			onEvent()
 		}
-
-		// Stop queued success events after a terminal safety rejection.
-		if event.Type == "error" && isAnthropicCompatSafetyRejection([]byte(payload)) {
-			message := sanitizeUpstreamErrorMessage(gjson.Get(payload, "error.message").String())
-			return nil, usage, &anthropicSafetyRejectionError{Message: message}
-		}
 		if event.Type == "error" {
-			return nil, usage, &sseStreamErrorEventError{RawData: payload}
-		}
-
-		streamStatus.observe(&event, payload)
-		if streamStatus.upstreamErrType != "" {
 			break
 		}
 
@@ -735,7 +725,6 @@ func (s *GatewayService) collectAnthropicResponseFromSSE(
 			if event.Usage != nil {
 				mergeAnthropicUsage(&usage, *event.Usage)
 			}
-			mergeKiroCreditsFromAnthropicPayload(&usage, payload)
 			if event.Delta != nil && event.Delta.StopReason != "" && finalResp != nil {
 				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
 			}
@@ -762,17 +751,11 @@ func (s *GatewayService) collectAnthropicResponseFromSSE(
 		}
 	}
 
-	streamStatus.readErr = scanner.Err()
-	if err := scanner.Err(); err != nil {
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			logger.L().Warn("forward_as_responses buffered: read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
-		}
-	}
 	if failure := streamStatus.failure(); failure != nil {
-		return finalResp, usage, failure.err
+		if isAnthropicCompatSafetyRejection([]byte(extractCompatFailurePayload(failure.err))) {
+			return nil, usage, &anthropicSafetyRejectionError{Message: failure.message}
+		}
+		return nil, usage, failure.err
 	}
 	return finalResp, usage, nil
 }
@@ -819,6 +802,7 @@ func (s *GatewayService) writeResponsesBufferedResult(
 	// 无法覆盖已存在的 SSE 头。这里显式 Set 强制改回 JSON，避免下游中间层
 	// （如 new-api）按 Content-Type 误判为流式。
 	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	renderErrorsBefore := len(c.Errors)
 	if respBytes, err := json.Marshal(responsesResp); err == nil {
 		respBytes = reverseToolNamesIfPresent(c, respBytes)
 		respBytes, _, err = apicompat.RestoreResponsesClientToolPayload(respBytes, clientToolMapping)
@@ -831,7 +815,7 @@ func (s *GatewayService) writeResponsesBufferedResult(
 		c.JSON(http.StatusOK, responsesResp)
 	}
 
-	return &ForwardResult{
+	result := &ForwardResult{
 		UpstreamResponseModel:         observer.Model(),
 		UpstreamResponseModelConflict: observer.Conflict(),
 		UpstreamResponseServiceTier:   observer.ServiceTier(),
@@ -843,7 +827,12 @@ func (s *GatewayService) writeResponsesBufferedResult(
 		ReasoningEffort:               reasoningEffort,
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
-	}, nil
+	}
+	if err := anthropicBufferedWriteFailure(c, nil, renderErrorsBefore); err != nil {
+		result.ClientDisconnect = true
+		return result, err
+	}
+	return result, nil
 }
 
 // handleResponsesStreamingResponse reads Anthropic SSE events from upstream,
@@ -885,16 +874,17 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 
 	resultWithUsage := func() *ForwardResult {
 		result := &ForwardResult{
-			RequestID:        requestID,
-			UpstreamHeaders:  resp.Header,
-			Usage:            usage,
-			Model:            originalModel,
-			UpstreamModel:    mappedModel,
-			ReasoningEffort:  reasoningEffort,
-			Stream:           true,
-			Duration:         time.Since(startTime),
-			FirstTokenMs:     firstTokenMs,
-			ClientDisconnect: stream.clientDisconnected,
+			UpstreamResponseServiceTier: observer.ServiceTier(),
+			RequestID:                   requestID,
+			UpstreamHeaders:             resp.Header,
+			Usage:                       usage,
+			Model:                       originalModel,
+			UpstreamModel:               mappedModel,
+			ReasoningEffort:             reasoningEffort,
+			Stream:                      true,
+			Duration:                    time.Since(startTime),
+			FirstTokenMs:                firstTokenMs,
+			ClientDisconnect:            stream.clientDisconnected,
 		}
 		applyObservedGatewayResponseModel(c, result)
 		return result
@@ -958,7 +948,9 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			}
 		}
 		if len(events) > 0 {
-			c.Writer.Flush()
+			if err := FlushGatewayResponse(c.Writer); err != nil {
+				stream.markClientDisconnected()
+			}
 		}
 	}
 
@@ -973,73 +965,66 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 		if finalEvents := apicompat.FinalizeAnthropicResponsesStream(state); len(finalEvents) > 0 {
 			for _, evt := range finalEvents {
-				data, err := json.Marshal(evt)
+				payload, err := json.Marshal(evt)
 				if err != nil {
-					continue
+					return resultWithUsage(), err
 				}
-				if isResponsesTerminalEvent(evt.Type) {
-					data = withResponsesUpstreamCredits(c, data, "response.usage", usage.KiroCredits)
+				payload = reverseToolNamesIfPresent(c, payload)
+				payloads, _, err := clientToolRestorer.RestoreEvent(payload)
+				if err != nil {
+					return resultWithUsage(), err
 				}
-				data = reverseToolNamesIfPresent(c, data)
-				fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", evt.Type, data) //nolint:errcheck
+				for _, restored := range payloads {
+					eventType := gjson.GetBytes(restored, "type").String()
+					if isResponsesTerminalEvent(eventType) {
+						restored = withResponsesUpstreamCredits(c, restored, "response.usage", usage.KiroCredits)
+					}
+					if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", eventType, restored); err != nil {
+						stream.markClientDisconnected()
+						return resultWithUsage(), stream.failure().err
+					}
+				}
 			}
-			c.Writer.Flush()
+			if err := FlushGatewayResponse(c.Writer); err != nil {
+				stream.markClientDisconnected()
+			}
+		}
+		if stream.clientDisconnected {
+			return resultWithUsage(), stream.failure().err
 		}
 		return resultWithUsage(), nil
 	}
 
 	// Read Anthropic SSE events
 	for {
-		line, ok := stream.nextLine()
+		event, payload, ok := stream.nextEvent()
 		if !ok {
 			break
 		}
-		eventType, ok := parseAnthropicSSEField(line, "event")
-		if !ok {
+		observeAnthropicUpstreamResponseModel(c, []byte(payload))
+
+		observer.ObserveAnthropic([]byte(payload))
+		stream.observe(&event, payload)
+		mergeKiroCreditsFromAnthropicPayload(&usage, payload)
+		if event.Type == "message_stop" {
 			continue
-		}
-
-		// Read data line
-		dataLine, ok := stream.nextLine()
-		if !ok {
-			break
-		}
-		payload, ok := parseAnthropicSSEField(dataLine, "data")
-		if !ok {
-			continue
-		}
-
-		var restored [2][]byte
-		n := 1
-		if toolNameRestorer == nil {
-			restored[0] = streamEventBytes(payload)
-		} else {
-			n = toolNameRestorer.restoreInto(streamEventBytes(payload), &restored)
-		}
-		for _, payload := range restored[:n] {
-			var event apicompat.AnthropicStreamEvent
-			if err := json.Unmarshal(payload, &event); err != nil {
-				logger.L().Warn("forward_as_responses stream: failed to parse event",
-					zap.Error(err),
-					zap.String("request_id", requestID),
-					zap.String("event_type", eventType),
-				)
-				continue
-			}
-
-			mergeKiroCreditsFromAnthropicPayload(&usage, string(payload))
-			observer.ObserveAnthropic(payload)
-			stream.observe(&event, string(payload))
-			if stream.upstreamErrType != "" {
-				break
-			}
-			processEvent(&event)
 		}
 		if stream.upstreamErrType != "" {
 			break
 		}
+		if toolNameRestorer == nil {
+			processEvent(&event)
+		} else {
+			var restored [2][]byte
+			n := toolNameRestorer.restoreInto(streamEventBytes(payload), &restored)
+			for _, data := range restored[:n] {
+				var restoredEvent apicompat.AnthropicStreamEvent
+				if json.Unmarshal(data, &restoredEvent) == nil {
+					processEvent(&restoredEvent)
+				}
+			}
+		}
 	}
-
 	flushToolNameCarry(c, c.Writer.Size() != writerSizeBeforeStream, toolNameRestorer, processEvent)
 	return finalizeStream()
 }
@@ -1083,7 +1068,32 @@ func isEmptyJSONObject(raw json.RawMessage) bool {
 }
 
 // writeResponsesError writes an error response in OpenAI Responses API format.
+func gatewayErrorStreamStarted(c *gin.Context) bool {
+	return c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")
+}
+
+func writeResponsesStreamError(c *gin.Context, statusCode int, code, message string) bool {
+	if !gatewayErrorStreamStarted(c) {
+		return false
+	}
+	MarkResponseCommitted(c)
+	MarkOpsStreamError(c, code, message, statusCode)
+	model := ""
+	if c.Request != nil {
+		ctx := c.Request.Context()
+		model, _ = ctx.Value(ctxkey.Model).(string)
+		model = compositeClientModel(ctx, model)
+	}
+	source, _ := json.Marshal(gin.H{"error": gin.H{"code": code, "message": message}})
+	_, _ = fmt.Fprint(c.Writer, buildOpenAIResponseFailedSSE("", model, 0, source, message))
+	c.Writer.Flush()
+	return true
+}
+
 func writeResponsesError(c *gin.Context, statusCode int, code, message string) {
+	if writeResponsesStreamError(c, statusCode, code, message) {
+		return
+	}
 	MarkResponseCommitted(c)
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{

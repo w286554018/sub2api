@@ -21,6 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adobe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -53,6 +54,7 @@ func NewOAuthHandler(oauthService *service.OAuthService) *OAuthHandler {
 // AccountHandler handles admin account management
 type AccountHandler struct {
 	claudeResetCredits      claudeResetReader
+	providerCatalog         *ChannelHandler
 	performance             *service.AccountPerformanceService
 	upstreamChannels        *service.ChannelService
 	adminService            service.AdminService
@@ -152,12 +154,14 @@ func NewAccountHandler(
 
 // CreateAccountRequest represents create account request
 type CreateAccountRequest struct {
+	ProviderID              int64          `json:"provider_id"`
+	ProviderKeyID           string         `json:"provider_key_id"`
 	UpstreamChannelID       int64          `json:"upstream_channel_id"`
 	ConfirmUpstreamChannel  bool           `json:"confirm_upstream_channel_binding"`
 	Name                    string         `json:"name" binding:"required"`
 	Notes                   *string        `json:"notes"`
 	Platform                string         `json:"platform" binding:"required"`
-	Type                    string         `json:"type" binding:"required,oneof=oauth setup-token apikey upstream bedrock service_account bps-oauth"`
+	Type                    string         `json:"type" binding:"required,oneof=oauth setup-token apikey upstream bedrock service_account bps-oauth gateway"`
 	Credentials             map[string]any `json:"credentials" binding:"required"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
@@ -177,9 +181,12 @@ type CreateAccountRequest struct {
 // UpdateAccountRequest represents update account request
 // 使用指针类型来区分"未提供"和"设置为0"
 type UpdateAccountRequest struct {
+	UpstreamGroupGuard *service.UpstreamGroupSyncGuard `json:"upstream_group_guard"`
+
+	Platform            string         `json:"platform"`
 	Name                string         `json:"name"`
 	Notes               *string        `json:"notes"`
-	Type                string         `json:"type" binding:"omitempty,oneof=oauth setup-token apikey upstream bedrock service_account"`
+	Type                string         `json:"type" binding:"omitempty,oneof=oauth setup-token apikey upstream bedrock service_account gateway"`
 	Credentials         map[string]any `json:"credentials"`
 	Extra               map[string]any `json:"extra"`
 	ProxyID             *int64         `json:"proxy_id"`
@@ -239,9 +246,10 @@ type CheckMixedChannelRequest struct {
 
 // AccountWithConcurrency extends Account with real-time concurrency info
 type AccountWithConcurrency struct {
+	ModerationScopeEligible bool `json:"moderation_scope_eligible"`
 	*dto.Account
 	simpleMode         bool                         `json:"-"`
-	CurrentConcurrency int                          `json:"current_concurrency"`
+	CurrentConcurrency *int                         `json:"current_concurrency"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	// 以下字段仅在对应账号启用运行时容量控制时返回；OpenAI OAuth 仅使用 RPM 字段
@@ -256,8 +264,9 @@ type AccountWithConcurrency struct {
 // for lite=1. It embeds dto.AccountListItem instead of the full dto.Account,
 // so groups/account_groups never appear in the list payload.
 type AccountListItemWithConcurrency struct {
+	ModerationScopeEligible bool `json:"moderation_scope_eligible"`
 	*dto.AccountListItem
-	CurrentConcurrency int                          `json:"current_concurrency"`
+	CurrentConcurrency *int                         `json:"current_concurrency"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	CurrentWindowCost  *float64                     `json:"current_window_cost,omitempty"`
@@ -426,24 +435,36 @@ func (h *AccountHandler) isSimpleMode() bool {
 	return h != nil && h.cfg != nil && h.cfg.RunMode == config.RunModeSimple
 }
 
+// Runtime display reads must not turn an unavailable or incomplete snapshot into
+// idle accounts. Keep the legacy detached, bounded read without its zero fallback.
+func (h *AccountHandler) accountConcurrencyForDisplay(ctx context.Context, ids []int64) map[int64]int {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	counts, _ := h.concurrencyService.GetAccountConcurrencySnapshot(readCtx, ids)
+	return counts
+}
+
+func accountConcurrencyValue(counts map[int64]int, id int64) *int {
+	if count, ok := counts[id]; ok && count >= 0 {
+		return &count
+	}
+	return nil
+}
+
 func (h *AccountHandler) buildAccountResponseWithRuntime(ctx context.Context, account *service.Account) AccountWithConcurrency {
 	if h.accountUsageService != nil {
 		h.accountUsageService.EnrichAccountWithKiroRuntimeState(ctx, account)
 	}
 	item := AccountWithConcurrency{
-		Account:            dto.AccountForObserver(ctx, h.accountResponseFromService(account)),
-		simpleMode:         h.isSimpleMode(),
-		CurrentConcurrency: 0,
+		Account:                 dto.AccountForObserver(ctx, h.accountResponseFromService(account)),
+		ModerationScopeEligible: service.ModerationUpstreamAccountEligible(account),
+		simpleMode:              h.isSimpleMode(),
 	}
 	if account == nil {
 		return item
 	}
 
-	if h.concurrencyService != nil {
-		if counts, err := h.concurrencyService.GetAccountConcurrencyBatch(ctx, []int64{account.ID}); err == nil {
-			item.CurrentConcurrency = counts[account.ID]
-		}
-	}
+	item.CurrentConcurrency = accountConcurrencyValue(h.accountConcurrencyForDisplay(ctx, []int64{account.ID}), account.ID)
 
 	if account.SupportsRPMLimit() {
 		if account.IsAnthropicOAuthOrSetupToken() && h.accountUsageService != nil && account.GetWindowCostLimit() > 0 {
@@ -809,11 +830,9 @@ func (h *AccountHandler) List(c *gin.Context) {
 		schedulerScores, schedulerGroupScores = h.buildOpenAIAccountSchedulerScores(c.Request.Context(), accounts, schedulerFilterPool)
 	}
 
-	// 始终获取并发数（Redis ZCARD，极低开销）
-	if concurrencyCounts == nil && h.concurrencyService != nil {
-		if cc, ccErr := h.concurrencyService.GetAccountConcurrencyBatch(c.Request.Context(), accountIDs); ccErr == nil && cc != nil {
-			concurrencyCounts = cc
-		}
+	// A failed observation is unknown (null), never a fabricated zero.
+	if concurrencyCounts == nil {
+		concurrencyCounts = h.accountConcurrencyForDisplay(c.Request.Context(), accountIDs)
 	}
 
 	// 识别需要查询窗口费用、会话数和 RPM 的账号；窗口/会话仅属于 Anthropic，RPM 也支持 OpenAI OAuth
@@ -900,11 +919,12 @@ func (h *AccountHandler) List(c *gin.Context) {
 			}
 		}
 		item := AccountWithConcurrency{
-			Account:            accountResponse,
-			simpleMode:         h.isSimpleMode(),
-			CurrentConcurrency: concurrencyCounts[acc.ID],
-			SchedulerScore:     schedulerScores[acc.ID],
-			SchedulerScores:    schedulerGroupScores[acc.ID],
+			Account:                 accountResponse,
+			ModerationScopeEligible: service.ModerationUpstreamAccountEligible(acc),
+			simpleMode:              h.isSimpleMode(),
+			CurrentConcurrency:      accountConcurrencyValue(concurrencyCounts, acc.ID),
+			SchedulerScore:          schedulerScores[acc.ID],
+			SchedulerScores:         schedulerGroupScores[acc.ID],
 		}
 
 		// 添加窗口费用（仅当启用时）
@@ -951,15 +971,16 @@ func (h *AccountHandler) List(c *gin.Context) {
 		for i := range result {
 			item := result[i]
 			compact[i] = AccountListItemWithConcurrency{
-				AccountListItem:    dto.AccountListItemFromAccount(item.Account),
-				CurrentConcurrency: item.CurrentConcurrency,
-				SchedulerScore:     item.SchedulerScore,
-				SchedulerScores:    item.SchedulerScores,
-				CurrentWindowCost:  item.CurrentWindowCost,
-				ActiveSessions:     item.ActiveSessions,
-				CurrentRPM:         item.CurrentRPM,
-				RPMPaused:          item.RPMPaused,
-				RPMResetAt:         item.RPMResetAt,
+				AccountListItem:         dto.AccountListItemFromAccount(item.Account),
+				ModerationScopeEligible: item.ModerationScopeEligible,
+				CurrentConcurrency:      item.CurrentConcurrency,
+				SchedulerScore:          item.SchedulerScore,
+				SchedulerScores:         item.SchedulerScores,
+				CurrentWindowCost:       item.CurrentWindowCost,
+				ActiveSessions:          item.ActiveSessions,
+				CurrentRPM:              item.CurrentRPM,
+				RPMPaused:               item.RPMPaused,
+				RPMResetAt:              item.RPMResetAt,
 			}
 		}
 		etag := buildAccountsListETag(compact, total, page, pageSize, platform, accountType, status, search, true)
@@ -1149,6 +1170,18 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	providerImport := req.ProviderID != 0 || req.ProviderKeyID != ""
+	if providerImport {
+		if _, observer := service.ObserverGroupIDs(c.Request.Context()); observer || adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+			response.Forbidden(c, "Provider imports require an unrestricted administrator")
+			return
+		}
+		manual, _ := req.Credentials["api_key"].(string)
+		if req.ProviderID < 1 || !validProviderKeyID(req.ProviderKeyID) || req.Type != service.AccountTypeAPIKey || strings.TrimSpace(manual) != "" {
+			response.BadRequest(c, "Choose a provider key without a manual credential")
+			return
+		}
+	}
 	if _, observer := service.ObserverGroupIDs(c.Request.Context()); observer && req.UpstreamChannelID > 0 {
 		response.ErrorFrom(c, service.ErrObserverScope)
 		return
@@ -1184,6 +1217,29 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	var createdAccount *service.Account
 
 	result, err := executeAdminIdempotent(c, "admin.accounts.create", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
+		if providerImport {
+			if h.providerCatalog == nil {
+				return nil, infraerrors.ServiceUnavailable("PROVIDER_UNAVAILABLE", "Provider catalog unavailable")
+			}
+			credentials, binding, e := h.providerCatalog.resolveMatureProviderKey(ctx, req.ProviderID, req.ProviderKeyID, req.Platform)
+			if e != nil {
+				return nil, providerKeyError(e)
+			}
+			if req.Credentials == nil {
+				req.Credentials = map[string]any{}
+			}
+			for k, v := range credentials {
+				req.Credentials[k] = v
+			}
+			if req.Extra == nil {
+				req.Extra = map[string]any{}
+			}
+			req.Extra[providerKeyBindingExtraKey] = binding
+			// Import is metadata-only; activation must not initiate an implicit
+			// generation or account capability probe.
+			probe := false
+			req.ProbeEnabled = &probe
+		}
 		if req.UpstreamChannelID > 0 {
 			ctx = service.WithInitialUpstreamChannel(ctx, req.UpstreamChannelID)
 		}
@@ -1241,8 +1297,10 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	}
 	// OpenAI APIKey 账号创建后异步探测上游 /v1/responses 能力。
 	// 探测失败不影响账号创建响应。
-	h.scheduleOpenAIResponsesProbe(createdAccount)
-	h.scheduleGrokImportProbe(createdAccount)
+	if !providerImport {
+		h.scheduleOpenAIResponsesProbe(createdAccount)
+		h.scheduleGrokImportProbe(createdAccount)
+	}
 	response.Success(c, result.Data)
 }
 
@@ -1326,6 +1384,8 @@ func (h *AccountHandler) Update(c *gin.Context) {
 	skipCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
 
 	account, err := h.adminService.UpdateAccount(c.Request.Context(), accountID, &service.UpdateAccountInput{
+		UpstreamGroupGuard:    req.UpstreamGroupGuard,
+		Platform:              req.Platform,
 		Name:                  req.Name,
 		Notes:                 req.Notes,
 		Type:                  req.Type,
@@ -1379,14 +1439,25 @@ func (h *AccountHandler) Update(c *gin.Context) {
 // 当前请求。探测错误仅记录日志，不向上下文传播：探测失败时标记保持缺失，
 // 网关会按"现状即证据"默认走 Responses。
 func (h *AccountHandler) scheduleOpenAIResponsesProbe(account *service.Account) {
-	if account == nil || account.Type != service.AccountTypeAPIKey ||
-		(account.Platform != service.PlatformOpenAI && !account.RoutesProtocolByInbound()) {
-		return
-	}
-	if h.accountTestService == nil {
+	if account == nil || account.Type != service.AccountTypeAPIKey || h.accountTestService == nil {
 		return
 	}
 	accountID := account.ID
+	// DeepSeek 独立工具接口能力探测（/v1/tools/*、/v1/files*）：官方与第三方
+	// 中转的支持情况不同，探测结果写入 extra 供调度过滤使用。
+	if account.Platform == service.PlatformDeepseek {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("deepseek_tools_probe_panic", "account_id", accountID, "recover", r)
+				}
+			}()
+			h.accountTestService.ProbeDeepseekToolsSupport(context.Background(), accountID)
+		}()
+	}
+	if account.Platform != service.PlatformOpenAI && !account.RoutesProtocolByInbound() {
+		return
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -1417,9 +1488,11 @@ func (h *AccountHandler) Delete(c *gin.Context) {
 
 // TestAccountRequest represents the request body for testing an account
 type TestAccountRequest struct {
-	ModelID string `json:"model_id"`
-	Prompt  string `json:"prompt"`
-	Mode    string `json:"mode"`
+	ModelID  string `json:"model_id"`
+	Prompt   string `json:"prompt"`
+	Mode     string `json:"mode"`
+	GroupID  int64  `json:"group_id"`
+	Platform string `json:"platform"`
 	// Optional media for Grok (and future) real generation tests.
 	// ImageDataURL / AudioDataURL are data:<mime>;base64,... payloads.
 	ImageDataURL string `json:"image_data_url"`
@@ -1427,9 +1500,11 @@ type TestAccountRequest struct {
 }
 
 type PelicanTestRequest struct {
-	ModelID         string `json:"model_id"`
-	Prompt          string `json:"prompt"`
-	ReasoningEffort string `json:"reasoning_effort"`
+	PromptMode      string                   `json:"prompt_mode"`
+	PelicanQuestion *service.PelicanQuestion `json:"pelican_question"`
+	ModelID         string                   `json:"model_id"`
+	Prompt          string                   `json:"prompt"`
+	ReasoningEffort string                   `json:"reasoning_effort"`
 }
 
 type SyncFromCRSRequest struct {
@@ -1463,6 +1538,8 @@ func (h *AccountHandler) Test(c *gin.Context) {
 	opts := service.AccountTestOptions{
 		ImageDataURL: req.ImageDataURL,
 		AudioDataURL: req.AudioDataURL,
+		GroupID:      req.GroupID,
+		Platform:     req.Platform,
 	}
 
 	// Use AccountTestService to test the account with SSE streaming
@@ -1471,11 +1548,21 @@ func (h *AccountHandler) Test(c *gin.Context) {
 		return
 	}
 
-	if h.rateLimitService != nil {
+	if h.rateLimitService != nil && !service.IsGatewayAccountTest(c.Request.Context()) {
 		if _, err := h.rateLimitService.RecoverAccountAfterSuccessfulTest(c.Request.Context(), accountID, service.AccountTestCredentialsOnly(c)); err != nil {
 			_ = c.Error(err)
 		}
 	}
+}
+
+// PreparePelicanQuestion allocates a comparison round without contacting an upstream.
+func (h *AccountHandler) PreparePelicanQuestion(c *gin.Context) {
+	cfg, err := service.NewPelicanQuestion()
+	if err != nil {
+		response.InternalError(c, "Unable to prepare pelican question")
+		return
+	}
+	response.Success(c, cfg)
 }
 
 // PelicanTest handles the dedicated Pelican HTML-generation test stream.
@@ -1490,6 +1577,37 @@ func (h *AccountHandler) PelicanTest(c *gin.Context) {
 	var req PelicanTestRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if req.PromptMode == "ciallo" {
+		model := strings.TrimSpace(req.ModelID)
+		if model == "" || len(model) > 100 || accountID <= 0 {
+			response.BadRequest(c, "Invalid account or model")
+			return
+		}
+		switch req.ReasoningEffort {
+		case "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		default:
+			response.BadRequest(c, "Invalid reasoning effort")
+			return
+		}
+		result, err := h.accountTestService.RunCiallo(c.Request.Context(), accountID, model, req.ReasoningEffort)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, result)
+		return
+	}
+	if req.PromptMode == service.PelicanPromptModeRandom {
+		cfg, err := service.ResolveManualPelicanQuestion(req.PelicanQuestion)
+		if err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		req.Prompt = cfg.ActualPrompt
+	} else if req.PromptMode != "" && req.PromptMode != "custom" {
+		response.BadRequest(c, "Invalid pelican prompt mode")
 		return
 	}
 	if err := h.accountTestService.TestPelicanAccountConnection(c, accountID, req.ModelID, req.Prompt, req.ReasoningEffort); err != nil {
@@ -2359,6 +2477,7 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 			skipCheck := item.ConfirmMixedChannelRisk != nil && *item.ConfirmMixedChannelRisk
 
 			account, err := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
+				OAuthImportSource:     service.OAuthImportJSON,
 				Name:                  item.Name,
 				Notes:                 item.Notes,
 				Platform:              item.Platform,
@@ -2938,35 +3057,31 @@ func (h *AccountHandler) GetBatchTodayStats(c *gin.Context) {
 		return
 	}
 
-	cacheKey := buildAccountTodayStatsBatchCacheKey(accountIDs)
-	if cached, ok := accountTodayStatsBatchCache.Get(cacheKey); ok {
-		if cached.ETag != "" {
-			c.Header("ETag", cached.ETag)
-			c.Header("Vary", "If-None-Match")
-			if ifNoneMatchMatched(c.GetHeader("If-None-Match"), cached.ETag) {
-				c.Status(http.StatusNotModified)
-				return
-			}
+	cacheKey := timezone.Today().Format(time.RFC3339) + ":" + buildAccountTodayStatsBatchCacheKey(accountIDs)
+	cached, hit := accountTodayStatsBatchCache.Get(cacheKey)
+	if !hit {
+		// The service coalesces reads while preserving each waiter's cancellation.
+		stats, err := h.accountUsageService.GetTodayStatsBatch(c.Request.Context(), accountIDs)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
+		cached = accountTodayStatsBatchCache.Set(cacheKey, gin.H{"stats": stats})
+	}
+	if hit {
 		c.Header("X-Snapshot-Cache", "hit")
-		response.Success(c, cached.Payload)
-		return
+	} else {
+		c.Header("X-Snapshot-Cache", "miss")
 	}
-
-	stats, err := h.accountUsageService.GetTodayStatsBatch(c.Request.Context(), accountIDs)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	payload := gin.H{"stats": stats}
-	cached := accountTodayStatsBatchCache.Set(cacheKey, payload)
 	if cached.ETag != "" {
 		c.Header("ETag", cached.ETag)
 		c.Header("Vary", "If-None-Match")
+		if ifNoneMatchMatched(c.GetHeader("If-None-Match"), cached.ETag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
 	}
-	c.Header("X-Snapshot-Cache", "miss")
-	response.Success(c, payload)
+	response.Success(c, cached.Payload)
 }
 
 // GetBatchUsage 批量获取多个账号的 current usage。
@@ -3503,8 +3618,8 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 		response.BadRequest(c, "Invalid upstream model sync options")
 		return
 	}
-	if options.Automatic && !options.Apply {
-		response.BadRequest(c, "Automatic model sync requires apply=true")
+	if err := options.Validate(); err != nil {
+		response.BadRequest(c, err.Error())
 		return
 	}
 	if _, observer := service.ObserverGroupIDs(c.Request.Context()); observer && options.Apply {
@@ -3512,7 +3627,7 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 		return
 	}
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || accountID <= 0 {
 		response.BadRequest(c, "Invalid account ID")
 		return
 	}
@@ -3548,7 +3663,7 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 		response.Error(c, http.StatusBadGateway, "Failed to sync upstream models from upstream")
 		return
 	}
-	if catalog != nil && account != nil && account.IsGrok() && account.ID > 0 && h.accountTestService != nil {
+	if !options.WhitelistOnly && catalog != nil && account != nil && account.IsGrok() && account.ID > 0 && h.accountTestService != nil {
 		if latest, readErr := h.adminService.GetAccount(c.Request.Context(), account.ID); readErr == nil && latest != nil {
 			catalog.GrokModelDiagnostics = h.accountTestService.GetGrokModelDiagnostics(c.Request.Context(), latest)
 		}
@@ -3564,12 +3679,34 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 		Platform     string            `json:"platform" binding:"required"`
 		Type         string            `json:"type" binding:"required"`
 		BaseURL      string            `json:"base_url"`
-		APIKey       string            `json:"api_key" binding:"required"`
+		APIKey       string            `json:"api_key"`
+		AccountID    *int64            `json:"account_id" binding:"omitempty,gt=0"`
 		ProxyID      *int64            `json:"proxy_id" binding:"omitempty,gte=0"`
 		ModelMapping map[string]string `json:"model_mapping"`
+		UpstreamKind string            `json:"upstream_kind"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	// Gateway edits may preview a draft URL/proxy without returning the saved
+	// calling key to the browser. Resolve only an accessible gateway account.
+	if req.AccountID != nil {
+		if _, observer := service.ObserverGroupIDs(c.Request.Context()); observer {
+			response.ErrorFrom(c, service.ErrObserverScope)
+			return
+		}
+		account, err := h.adminService.GetAccount(c.Request.Context(), *req.AccountID)
+		if err != nil || account == nil || !account.IsGateway() || req.Platform != service.PlatformGateway || req.Type != service.AccountTypeGateway {
+			response.BadRequest(c, "Invalid gateway preview account")
+			return
+		}
+		if strings.TrimSpace(req.APIKey) == "" {
+			req.APIKey = account.GetCredential("api_key")
+		}
+	}
+	if strings.TrimSpace(req.APIKey) == "" {
+		response.BadRequest(c, "API key is required")
 		return
 	}
 	modelMapping := make(map[string]any, len(req.ModelMapping))
@@ -3581,6 +3718,7 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 		Platform: req.Platform,
 		Type:     req.Type,
 		Credentials: map[string]any{
+			"upstream_kind": req.UpstreamKind,
 			"api_key":       req.APIKey,
 			"base_url":      req.BaseURL,
 			"model_mapping": modelMapping,

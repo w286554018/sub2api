@@ -122,17 +122,20 @@ func TestAdminFullAccessKeepsIdentityAndJWTBoundary(t *testing.T) {
 	settings.SetScopedAdminKeyRepository(repo)
 	key, _, err := settings.CreateScopedAdminKey(context.Background(), service.ScopedAdminKeyInput{Name: "兼容", Enabled: true, ConfirmFullAccess: true, Policy: adminaccess.Policy{FullAccess: true}}, 9)
 	require.NoError(t, err)
+	role := service.RoleSuperAdmin
 	users := service.NewUserService(&stubUserRepo{getByID: func(context.Context, int64) (*service.User, error) {
-		return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive}, nil
+		return &service.User{ID: 9, Role: role, Status: service.StatusActive}, nil
 	}}, nil, nil, nil)
 	r := gin.New()
 	r.Use(gin.HandlerFunc(NewAdminAuthMiddleware(nil, users, settings, nil)))
-	r.GET("/api/v1/admin/future", func(c *gin.Context) {
+	authorized := func(c *gin.Context) {
 		require.NotNil(t, adminaccess.FromContext(c.Request.Context()))
 		require.Nil(t, adminaccess.RestrictedFromContext(c.Request.Context()))
 		require.Equal(t, service.AuditAuthMethodAdminAPIKey, c.GetString("auth_method"))
 		c.Status(204)
-	})
+	}
+	r.GET("/api/v1/admin/future", authorized)
+	r.GET("/api/v1/admin/openai/accounts/:id/quota", authorized)
 	r.POST("/api/v1/admin/settings/admin-api-keys", func(c *gin.Context) { t.Fatal("全权key不能管理密钥") })
 	r.GET("/api/v1/admin/interactive", func(c *gin.Context) {
 		require.False(t, enforceStepUp(c, nil, nil, nil))
@@ -140,11 +143,22 @@ func TestAdminFullAccessKeepsIdentityAndJWTBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		status       int
-	}{{"GET", "/api/v1/admin/future", 204}, {"POST", "/api/v1/admin/settings/admin-api-keys", 403}, {"GET", "/api/v1/admin/interactive", 403}} {
+	}{
+		{"GET", "/api/v1/admin/future", 204},
+		{"GET", "/api/v1/admin/openai/accounts/1/quota", 204},
+		{"POST", "/api/v1/admin/settings/admin-api-keys", 403},
+		{"GET", "/api/v1/admin/interactive", 403},
+	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		req.Header.Set("x-api-key", key)
 		r.ServeHTTP(w, req)
 		require.Equal(t, tc.status, w.Code, w.Body.String())
 	}
+	role = service.RoleObserver
+	req := httptest.NewRequest("GET", "/api/v1/admin/openai/accounts/1/quota", nil)
+	req.Header.Set("x-api-key", key)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, 401, w.Code, "the key cannot retain admin access after its owner loses the role")
 }

@@ -324,6 +324,8 @@ func NeutralizeSystemIdentity(text string) string {
 	return text
 }
 
+func neutralizeClaudeIdentity(text string) string { return NeutralizeSystemIdentity(text) }
+
 func stripClaudeAttribution(text string) string {
 	trimmed := strings.TrimLeft(text, " \t\r\n")
 	if !strings.HasPrefix(trimmed, "x-anthropic-billing-header:") {
@@ -538,6 +540,10 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 			parts = append(parts, part)
 
 		case "image", "document":
+			if block.Type == "document" && block.Source != nil && block.Source.Type == "text" && block.Source.MediaType == "text/plain" {
+				parts = append(parts, GeminiPart{Text: block.Source.Data})
+				continue
+			}
 			if block.Source != nil && block.Source.Type == "base64" && strings.TrimSpace(block.Source.Data) != "" {
 				parts = append(parts, GeminiPart{
 					InlineData: &GeminiInlineData{
@@ -635,6 +641,13 @@ func parseToolResultContent(content json.RawMessage, isError bool) string {
 		for _, item := range arr {
 			if text, ok := item["text"].(string); ok {
 				texts = append(texts, text)
+			}
+			if item["type"] == "document" {
+				if source, ok := item["source"].(map[string]any); ok && source["type"] == "text" && source["media_type"] == "text/plain" {
+					if text, ok := source["data"].(string); ok {
+						texts = append(texts, text)
+					}
+				}
 			}
 		}
 		result := strings.Join(texts, "\n")

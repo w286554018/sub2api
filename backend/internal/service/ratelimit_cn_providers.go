@@ -78,7 +78,7 @@ func (s *RateLimitService) handleCNProviderQuotaExhausted403(
 	account *Account,
 	upstreamMsg string,
 ) {
-	if s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, cnQuotaExhaustedReasonPrefix, "cn_quota_exhausted_rate_limited") != nil {
+	if s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, cnQuotaExhaustedReasonPrefix, "cn_quota_exhausted_rate_limited", time.Now()) != nil {
 		return
 	}
 
@@ -122,7 +122,7 @@ func cnProviderResponseIndicatesInsufficientBalance(body []byte) bool {
 }
 
 // cnFrequencyLimitQuotaGuardPercent 是「频率型 429」降级前必须通过的额度护栏：
-// 快照里任一窗口用量达到该百分比，就不再按频控处理，仍冷却到窗口重置点。
+// 快照里任一未确认过期的窗口用量达到该百分比，就不再按频控处理，仍冷却到窗口重置点。
 // 快照最多滞后一个额度探测周期（默认 10 分钟），因此真实耗尽在极端情况下可能
 // 被短暂降级成秒级冷却；5 秒后重试仍会拿到 429，下一轮探测刷新快照后自动纠正。
 const cnFrequencyLimitQuotaGuardPercent = 90
@@ -183,9 +183,10 @@ func cnProviderResponseIndicatesFrequencyLimit(body []byte) bool {
 }
 
 // cnProviderQuotaSnapshotNearExhausted 判断 Coding Plan 账号的滚动窗口用量快照
-// 是否已接近耗尽（任一窗口 >= percent）。快照缺失或数值无效（额度探测还没跑过或
-// 解析失败）时返回 true：此时无法证明 429 与额度无关，保守沿用窗口冷却。
-func cnProviderQuotaSnapshotNearExhausted(account *Account, percent float64) bool {
+// 是否已接近耗尽（任一未确认过期的窗口 >= percent）。用量缺失或数值无效时返回
+// true；快照时间或重置时间缺失及无效也做同样处理。只有已确认重置的窗口
+// 才忽略该窗口的旧用量。
+func cnProviderQuotaSnapshotNearExhausted(account *Account, percent float64, now time.Time) bool {
 	if account == nil || len(account.Extra) == 0 {
 		return true
 	}
@@ -199,7 +200,7 @@ func cnProviderQuotaSnapshotNearExhausted(account *Account, percent float64) boo
 	}
 	updatedAtRaw, ok := account.Extra[cnExtraKey(provider, cnExtraSuffixUsageUpdated)]
 	updatedAt := parseSchedulingResetAt(updatedAtRaw)
-	if !ok || updatedAt == nil || updatedAt.After(time.Now()) {
+	if !ok || updatedAt == nil || updatedAt.After(now) {
 		return true
 	}
 	for _, window := range windows {
@@ -207,15 +208,21 @@ func cnProviderQuotaSnapshotNearExhausted(account *Account, percent float64) boo
 		if !ok {
 			return true
 		}
-		resetRaw, ok := account.Extra[cnExtraKey(provider, window[1])]
-		if !ok || parseSchedulingResetAt(resetRaw) == nil {
+		reset := parseSchedulingResetAt(account.Extra[cnExtraKey(provider, window[1])])
+		if reset == nil {
 			return true
 		}
 		// The scheduling display helper maps malformed values to zero. Zero
 		// cannot prove quota headroom here: unknown/partial snapshots must keep
 		// the existing quota-window cooldown rather than permit rapid retries.
 		used, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(usedRaw)), 64)
-		if err != nil || math.IsNaN(used) || math.IsInf(used, 0) || used < 0 || used >= percent {
+		if err != nil || math.IsNaN(used) || math.IsInf(used, 0) || used < 0 {
+			return true
+		}
+		if !reset.After(now) {
+			continue
+		}
+		if used >= percent {
 			return true
 		}
 	}
@@ -319,8 +326,8 @@ func cnProviderQuotaSnapshotReset(account *Account, now time.Time) *time.Time {
 // Coding Plan）与配额耗尽 403 共用。仅在冷却成功持久化后返回非 nil；
 // 无快照或写库失败时返回 nil，由调用方落入各自的兜底逻辑（避免写库失败
 // 时账号完全失去持久冷却）。
-func (s *RateLimitService) cooldownCNProviderToQuotaSnapshotReset(ctx context.Context, account *Account, reason, logEvent string) *time.Time {
-	until := cnProviderQuotaSnapshotReset(account, time.Now())
+func (s *RateLimitService) cooldownCNProviderToQuotaSnapshotReset(ctx context.Context, account *Account, reason, logEvent string, now time.Time) *time.Time {
+	until := cnProviderQuotaSnapshotReset(account, now)
 	if until == nil {
 		return nil
 	}
@@ -362,7 +369,7 @@ func (s *RateLimitService) applyCNProviderReactive429(
 	responseBody []byte,
 ) bool {
 	if account.IsOpenCodeGo() {
-		if s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, "429", "opencode_go_rate_limited") != nil {
+		if s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, "429", "opencode_go_rate_limited", time.Now()) != nil {
 			return true
 		}
 		if resetAt := parseOpenAIRateLimitResetTime(responseBody); resetAt != nil {
@@ -389,6 +396,8 @@ func (s *RateLimitService) applyCNProviderReactive429(
 		s.handleCNProviderInsufficientBalance(ctx, account, extractUpstreamErrorMessage(responseBody))
 		return true
 	}
+	// 护栏和重置点选择共用同一时刻，避免两次判断之间窗口刚好到期。
+	now := time.Now()
 	// 2) 频率型 429（"速率限制"/"请求频率"）：与滚动窗口额度无关，交给默认 429
 	// 兜底使用秒级冷却（管理端可配，默认 5s）。否则一次并发突发会把账号冷却到
 	// 5h 窗口结束（实测 1.5~4.8 小时），把「限频」误伤成「额度耗尽」。
@@ -396,7 +405,7 @@ func (s *RateLimitService) applyCNProviderReactive429(
 	// cnProviderQuotaSnapshotNearExhausted）。
 	if account.IsCodingPlan() &&
 		cnProviderResponseIndicatesFrequencyLimit(responseBody) &&
-		!cnProviderQuotaSnapshotNearExhausted(account, cnFrequencyLimitQuotaGuardPercent) {
+		!cnProviderQuotaSnapshotNearExhausted(account, cnFrequencyLimitQuotaGuardPercent, now) {
 		slog.Info("cn_coding_plan_frequency_429",
 			"account_id", account.ID,
 			"platform", account.Platform,
@@ -407,7 +416,7 @@ func (s *RateLimitService) applyCNProviderReactive429(
 	// 3) Coding Plan 窗口耗尽：冷却到快照中最早的窗口重置点（见
 	// cnProviderQuotaSnapshotReset：429 多由 5h 窗口触发，取较早点避免过度停调）。
 	if account.IsCodingPlan() &&
-		s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, "429", "cn_coding_plan_rate_limited") != nil {
+		s.cooldownCNProviderToQuotaSnapshotReset(ctx, account, "429", "cn_coding_plan_rate_limited", now) != nil {
 		return true
 	}
 	return false

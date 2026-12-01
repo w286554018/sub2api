@@ -32,7 +32,8 @@ const concretePlatforms = [
   'cline',
   'leonardo',
   'fish',
-  'mistral'
+  'mistral',
+  'qwen'
 ]
 
 describe('platform option catalogs', () => {
@@ -65,11 +66,11 @@ describe('platform catalog with a newly registered platform', () => {
     expect(listPlatformIds()).toEqual(concretePlatforms)
     expect(compositePrecedencePlatformIds()).toEqual([
       'anthropic', 'openai', 'gemini', 'antigravity', 'kiro', 'grok', 'adobe',
-      'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'leonardo', 'fish', 'mistral'
+      'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'leonardo', 'fish', 'mistral', 'qwen'
     ])
     expect(CONCRETE_PLATFORM_OPTIONS.map((option) => option.label)).toEqual([
       'Anthropic', 'OpenAI', 'Gemini', 'Antigravity', 'Kiro', 'Grok', 'Adobe',
-      'Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax', 'OpenCode', 'TypeSafe / Jev', 'Command Code', 'Cline', 'Leonardo', 'Fish Audio', 'Mistral'
+      'Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax', 'OpenCode', 'TypeSafe / Jev', 'Command Code', 'Cline', 'Leonardo', 'Fish Audio', 'Mistral', 'Qwen'
     ])
     expect(platformLabel('zhipu')).toBe('Zhipu GLM')
     expect(platformLabel('composite')).toBe('Composite')

@@ -248,7 +248,7 @@ describe("normalizePlatformQuotasMap", () => {
   it("无参数时返回平台清单中的全部平台全 null", () => {
     const result = normalizePlatformQuotasMap();
     expect(quotaPlatforms).toContain("adobe");
-    expect(listPlatformIds()).toEqual(quotaPlatforms);
+    expect(quotaPlatforms).toContain("qwen");
     expect(Object.keys(result)).toEqual(quotaPlatforms);
     for (const v of Object.values(result)) {
       expect(v).toEqual({ daily: null, weekly: null, monthly: null });

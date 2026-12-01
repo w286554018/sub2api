@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,7 +38,9 @@ func TestPriorityAnalysisPostgresScopeWindowAndCompletePool(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Now()
 	add := func(model string, g *int64, at time.Time, ms int) {
-		_, err := usage.Create(ctx, &service.UsageLog{UserID: user.ID, APIKeyID: key.ID, AccountID: first.ID, RequestID: fmt.Sprintf("analysis-%d", time.Now().UnixNano()), Model: model, RequestedModel: model, GroupID: g, Stream: true, FirstTokenMs: &ms, InputTokens: 10, ActualCost: 1, TotalCost: 2, CreatedAt: at})
+		duration := 10000
+		row := &service.UsageLog{UserID: user.ID, APIKeyID: key.ID, AccountID: first.ID, RequestID: fmt.Sprintf("analysis-%d", time.Now().UnixNano()), Model: model, RequestedModel: model, GroupID: g, Stream: true, FirstTokenMs: &ms, DurationMs: &duration, InputTokens: 10, OutputTokens: 10, ActualCost: 1, TotalCost: 2, CreatedAt: at}
+		_, err := usage.Create(ctx, row)
 		require.NoError(t, err)
 	}
 	add("non-latest-model", &group.ID, now.Add(-time.Minute), 100)
@@ -50,7 +53,7 @@ func TestPriorityAnalysisPostgresScopeWindowAndCompletePool(t *testing.T) {
 	got, err := service.ReadPriorityAnalysis(ctx, accounts, usage, cfg, q)
 	require.NoError(t, err)
 	require.Len(t, got.Snapshot.Candidates, 105, "full configured pool must exceed the old 100-row snapshot limit")
-	require.Len(t, got.Latency.Accounts, 105)
+	require.Empty(t, got.Latency.Accounts, "shared performance replaces the parallel latency series")
 	for _, row := range got.Snapshot.Candidates {
 		require.NotEqual(t, excluded.ID, row.AccountID)
 		require.NotEqual(t, blocked.ID, row.AccountID)
@@ -64,18 +67,23 @@ func TestPriorityAnalysisPostgresScopeWindowAndCompletePool(t *testing.T) {
 		t.Fatal("missing first account")
 		return service.PrioritySchedulingScore{}
 	}
-	require.Equal(t, 1, find(got).Samples)
-	require.InDelta(t, 100, find(got).P90TTFTMs, .01)
+	require.Equal(t, 1, find(got).ProfitSamples)
+	require.Equal(t, 4, find(got).Samples)
+	require.NotNil(t, find(got).SelectedTTFTMs)
+	require.InDelta(t, 5274.5, *find(got).SelectedTTFTMs, .01)
 	q.Minutes = 60
 	wide, err := service.ReadPriorityAnalysis(ctx, accounts, usage, cfg, q)
 	require.NoError(t, err)
-	require.Equal(t, 2, find(wide).Samples)
+	require.Equal(t, 2, find(wide).ProfitSamples)
+	require.Equal(t, find(got).Samples, find(wide).Samples)
+	require.Equal(t, find(got).SelectedTTFTMs, find(wide).SelectedTTFTMs)
 	require.Equal(t, got.Snapshot.ConfigRevision, wide.Snapshot.ConfigRevision, "display window is not a saved configuration mutation")
 	q.Model = "no-samples"
 	empty, err := service.ReadPriorityAnalysis(ctx, accounts, usage, cfg, q)
 	require.NoError(t, err)
 	require.Equal(t, "ready", empty.Snapshot.HistoryStatus)
-	require.Zero(t, find(empty).Samples)
+	require.Zero(t, find(empty).ProfitSamples)
+	require.Equal(t, find(got).Samples, find(empty).Samples, "changing the financial model must not erase shared account evidence")
 	// Enforce a true read-only PostgreSQL session after fixture setup. No data
 	// mutator can hide behind a successful GET implementation in this assertion.
 	_, err = tx.ExecContext(ctx, `SET LOCAL transaction_read_only = on`)
@@ -112,7 +120,9 @@ func TestPriorityAnalysisPostgresPublicAliasAndRouteQuality(t *testing.T) {
 	usage := newUsageLogRepositoryWithSQL(client, tx)
 	now := time.Now().Add(-time.Minute)
 	ms := 1234
-	_, err := usage.Create(ctx, &service.UsageLog{UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, RequestID: fmt.Sprintf("analysis-alias-%d", time.Now().UnixNano()), Model: "route-model", RequestedModel: "public-alias", GroupID: &group.ID, Stream: true, FirstTokenMs: &ms, InputTokens: 1, CreatedAt: now})
+	duration := 2000
+	row := &service.UsageLog{UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, RequestID: fmt.Sprintf("analysis-alias-%d", time.Now().UnixNano()), Model: "route-model", RequestedModel: "public-alias", GroupID: &group.ID, Stream: true, FirstTokenMs: &ms, DurationMs: &duration, InputTokens: 1, OutputTokens: 2, CreatedAt: now}
+	_, err := usage.Create(ctx, row)
 	require.NoError(t, err)
 	rows, err := tx.QueryContext(ctx, `INSERT INTO scheduled_test_plans(account_id,model_id,cron_expression,enabled,pelican_config,updated_at) VALUES($1,'route-model','*/30 * * * *',true,'{"quality":{},"parallel_count":1}',NOW()-INTERVAL '1 hour') RETURNING id`, account.ID)
 	require.NoError(t, err)

@@ -17,13 +17,19 @@ export default {
         payment: '支付设置',
       },
       features: {
+        apiKeyMultiGroup: {
+          title: 'API Key 多分组',
+          description: '默认开启。关闭后，新建和编辑 Key 只选择主分组，网关只使用主分组。已有额外绑定会保留，重新开启后恢复；历史用量不变。',
+          enabled: '允许 API Key 同时使用多个分组',
+        },
+
         smartOpsSidebar: {
           title: '智能运维侧边栏',
           description: '选择侧边栏中展示的智能运维入口。保存后对所有管理员生效；仅隐藏菜单，不会停止后台任务、修改功能配置或禁止直接访问页面。',
           showAll: '全部显示',
           hideAll: '全部隐藏',
           count: '已选择 {visible} / {total} 个入口',
-          hint: '全部隐藏后，侧边栏将收起智能运维分组。请求采集等入口仍受原有功能启用条件控制。'
+          hint: '全部隐藏会隐藏上述入口。请求采集等入口仍受原有功能启用条件控制。'
         },
         excelBpsImages: {
           mode: '图片传输方式',
@@ -124,6 +130,13 @@ export default {
           enabledHint: '开启后顶栏显示入口，页面可通过 /model-plaza 独立访问。',
           requireAuth: '需要登录才可访问',
           requireAuthHint: '开启后未登录访问将跳转登录页；关闭则公开可见，匿名访客仅展示非专属分组。',
+          currencyHelp: '以下仅控制广场展示。默认按 1 站内额度 = 1 USD 展示，适用于原有美元价卡；请按本站经营口径设置，不会改变充值或计费。',
+          customerCurrency: '客户折后价币种', officialCurrency: '官方参考价默认币种',
+          walletValue: '1 站内额度的参考价值', walletCurrency: '额度参考价值币种',
+          overrides: '官方参考价币种覆盖', overridesHelp: '模型规则优先于平台规则，其余使用默认币种。平台 ID 和模型 ID 完整匹配，忽略大小写；不预设地区或供应商名单。',
+          scope: '匹配范围', platform: '平台', model: '模型', target: '平台或模型 ID', ruleCurrency: '参考价币种', addRule: '添加覆盖规则', invalidRules: '请填写完整且不重复的平台或模型 ID。',
+          displayExchangeRate: '广场美元／人民币展示汇率',
+          displayExchangeRateHint: '1 USD 对应的 CNY，默认 7.00。固定参考值，仅供广场币种切换；不修改充值、订阅、渠道价或扣费。',
           priceDescription: '价格说明（Markdown）',
           priceDescriptionHint: '展示在模型广场页面顶部，可用于说明计费规则、汇率、优惠活动等。',
         },
@@ -604,6 +617,10 @@ export default {
         saveFailed: '保存 OpenCode Go 用量刷新设置失败'
       },
       gatewayForwarding: {
+        omitEncryptedHistory409: '409 省略加密内容',
+        omitEncryptedHistory409Hint: '默认关闭。HTTP Responses 和已确认当前轮尚未发送的 WebSocket 可基于现存可读任务及已完成工具结果，自动选择合格账号并在需要时建立新的上游会话；旧不可读历史可能丢失，无需确认或重开客户端会话。启用后，成功交付的任务可在内部共享存储保留最多 30 分钟的可读上下文，每个用户/API Key 最多八条、合计 512 KiB，仅供同一任务恢复，不写正文日志。无可读线索、交付未确认和存储故障仍受保护。不会自动重放已发送的生成或已完成工具，不能保证上游接受。',
+        omitEncryptedHistory400: '400 加密历史有损恢复',
+        omitEncryptedHistory400Hint: '默认关闭。原生 HTTP Responses 明确返回加密内容无效的 400、常规恢复未成功时，最多增加一次同账号恢复，且本次恢复不得超过第 3 次上游发送。省略当前可读任务之前的旧密文，保留可读文本和工具关系；被省略的上下文将丢失，不保证续接成功。支持 409 省略后的合格请求。当前加密任务、压缩状态、服务端会话指针、WebSocket、200 流内错误、已有输出和交付不确定不适用。',
         title: '请求转发行为',
         description: '控制请求转发到上游 OAuth 账号时的行为',
         grokDefaultTextModel: '默认 Grok 文本模型',
@@ -914,7 +931,20 @@ export default {
           'CNY 支付通道下，套餐每 1 USD 价格收取多少 CNY（如 7.15）。0 或留空 = 不换算，订阅按 price 数值直接收款。启用后所有套餐 price 必须按 USD 定价',
         subscriptionUsdToCnyRateDisabled: '未启用（按 price 直付）',
         rechargeFeeRate: '充值手续费率',
-        rechargeFeeRateHint: '用户充值时额外收取的手续费百分比，0 表示不收取手续费',
+        rechargeFeeRateHint: '充值和订阅支付的全站默认手续费百分比，0 表示不收取；服务商及其支付方式的自定义费率优先',
+        providerFeeTitle: '服务商手续费',
+        providerFeeHint: '支付方式自定义费率优先于服务商默认费率，服务商默认费率优先于全站设置。0 表示免手续费；选择继承可清除覆盖。禁用方式保留费率，删除自定义方式则清除其费率。适用于充值和订阅支付。',
+        providerDefaultFee: '服务商默认手续费率（%）',
+        feeInheritGlobal: '继承全站设置',
+        feeInheritProvider: '继承服务商默认费率',
+        feeCustom: '自定义费率',
+        feeEffectiveDefault: '当前默认有效费率：{rate}%。继承全站时使用已保存的设置。',
+        feeEffectiveUnknown: '有效费率待确认；请检查全站设置或输入有效的自定义费率。',
+        methodFeeLabel: '{method} 手续费率（%）',
+        feeValidation: '手续费率须为 0–100 的数字，最多两位小数；免手续费请填 0。',
+        feeGlobalSummary: '手续费：继承全站 {rate}%',
+        feeCustomSummary: '手续费：自定义 {rate}%',
+        feeMethodOverrides: '{count} 种支付方式使用自定义费率',
         rechargeFeePreview: '预览：充值 100 元，手续费 {fee} 元',
         rechargeBonus: {
           label: '充值优惠阶梯',
@@ -1177,8 +1207,16 @@ export default {
         enabledHint: '开启后，系统会在订阅到期前 7 天、3 天、1 天各发送一次提醒。'
       },
       smtp: {
-        title: 'SMTP 设置',
-        description: '配置用于发送验证码的邮件服务',
+        title: '邮件发送设置',
+        description: '配置用于发送账户邮件和通知邮件的服务',
+        provider: '邮件服务商',
+        smtpHint: '使用现有 SMTP 服务器。默认服务商仍为 SMTP。',
+        resendHint: '使用 Resend 发送邮件。请先创建 API Key 并在 Resend 验证发件域名。',
+        resendAPIKey: 'Resend API Key',
+        resendKeyPlaceholder: 're_…',
+        resendKeyConfiguredPlaceholder: '********',
+        resendKeyHint: '密钥在服务端加密保存，API 不会返回密钥内容。',
+        resendKeyConfiguredHint: 'API Key 已配置。留空即可保留现有密钥。',
         testConnection: '测试连接',
         testing: '测试中...',
         host: 'SMTP 主机',

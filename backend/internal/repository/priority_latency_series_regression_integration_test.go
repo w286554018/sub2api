@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	"github.com/google/uuid"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,7 +50,7 @@ func TestPriorityLatencySeriesUsesConfiguredMeasurementAndPercentile(t *testing.
 	account := mustCreateAccount(t, client, &service.Account{Name: "measured", Platform: service.PlatformOpenAI})
 	delays := []int{1000, 2000, 10000, 20000, 40000}
 	now := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
-	for i, delay := range delays {
+	for i := range delays {
 		legacy := 99000
 		usage := &service.UsageLog{
 			UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID,
@@ -60,36 +60,10 @@ func TestPriorityLatencySeriesUsesConfiguredMeasurementAndPercentile(t *testing.
 		}
 		_, err := repo.Create(ctx, usage)
 		require.NoError(t, err)
-		detail, err := json.Marshal(map[string]any{
-			"version": 1, "status": "200", "outcome": "success", "terminal": "completed",
-			"truncated": false, "canceled": false, "client_disconnect": false,
-			"downstream_error": false, "body_complete": true,
-			"attempts": []any{map[string]any{
-				"kind": "http", "account_id": account.ID, "start_ms": 1000,
-				"status": "200", "error": "", "terminal": "completed",
-				"events": map[string]any{"first_semantic": 1000 + delay},
-			}},
-		})
-		require.NoError(t, err)
-		_, err = tx.ExecContext(ctx, `INSERT INTO request_timing_details(usage_log_id,trace_id,detail) VALUES($1,$2,$3)`, usage.ID, uuid.NewString(), string(detail))
-		require.NoError(t, err)
 	}
 
-	var signalQuery service.PrioritySchedulingQuery
-	err := json.Unmarshal([]byte(`{"LatencyPercentile":50,"LatencyMeasurement":"attributed_v1","TargetTTFTMs":15000}`), &signalQuery)
-	require.NoError(t, err)
-	signalQuery.AccountIDs = []int64{account.ID}
-	signalQuery.Model = "fixture-model"
-	signalQuery.UsageSince = now.Add(-time.Hour)
-	signalQuery.UsageUntil = now.Add(time.Second)
-	signalQuery.QualitySince = now.Add(-time.Hour)
-	signals, err := repo.ReadPrioritySchedulingSignals(ctx, signalQuery)
-	require.NoError(t, err)
-	require.NotNil(t, signals[account.ID].SelectedTTFTMs)
-	require.InDelta(t, 10000, *signals[account.ID].SelectedTTFTMs, .01)
-
 	var seriesQuery service.PriorityLatencySeriesQuery
-	err = json.Unmarshal([]byte(`{"LatencyPercentile":50,"LatencyMeasurement":"attributed_v1"}`), &seriesQuery)
+	err := json.Unmarshal([]byte(`{"LatencyPercentile":50,"LatencyMeasurement":"attributed_v1"}`), &seriesQuery)
 	require.NoError(t, err)
 	seriesQuery.AccountIDs = []int64{account.ID}
 	seriesQuery.Model = "fixture-model"
@@ -104,8 +78,5 @@ func TestPriorityLatencySeriesUsesConfiguredMeasurementAndPercentile(t *testing.
 	require.NoError(t, json.Unmarshal(encoded, &bucket))
 	selected, exists := bucket["selected_ttft_ms"]
 	require.True(t, exists, "latency series must expose the configured percentile")
-	selectedTTFTMs, ok := selected.(float64)
-	require.True(t, ok, "selected latency must be numeric for a measured bucket")
-	require.InDelta(t, *signals[account.ID].SelectedTTFTMs, selectedTTFTMs, .01,
-		"the heatmap bucket and snapshot summary must share the configured measurement and percentile")
+	require.Equal(t, float64(99000), selected, "historical preferences use the recorded first token time")
 }

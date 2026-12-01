@@ -22,7 +22,8 @@ func (r *scheduledTestPlanRepository) ListQualityPlans(ctx context.Context) ([]*
 	return scanPlans(rows, true)
 }
 func (r *scheduledTestPlanRepository) TriggerQuality(ctx context.Context, id int64) error {
-	result, err := r.db.ExecContext(ctx, `UPDATE scheduled_test_plans SET next_run_at=NOW(), updated_at=NOW()
+	result, err := r.db.ExecContext(ctx, `UPDATE scheduled_test_plans SET next_run_at=NOW(), updated_at=NOW(),
+ pelican_config=pelican_config || jsonb_build_object('_manual_quality_run',true,'_manual_quality_run_id',gen_random_uuid()::text)
  WHERE id=$1 AND enabled AND pelican_config->'quality' IS NOT NULL AND (running_until IS NULL OR running_until<NOW())
  AND NOT EXISTS (SELECT 1 FROM account_quality_states rest WHERE rest.plan_id=scheduled_test_plans.id
  AND COALESCE((pelican_config->'quality'->>'retest_rest_minutes')::int,0)>0
@@ -407,6 +408,7 @@ func (r *scheduledTestResultRepository) ListQualityHistory(ctx context.Context, 
 	rows, err := r.db.QueryContext(ctx, `WITH rounds AS (
  SELECT r.*, a.id AS account_id,a.name AS account_name,
  row_number() OVER round_window AS row_in_round,
+ max(CASE r.pelican_config->>'quality_429_streak' WHEN '3' THEN 3 WHEN '2' THEN 2 WHEN '1' THEN 1 ELSE 0 END) OVER round_window AS rate_limit_streak,
  count(*) FILTER (WHERE r.status='success') OVER round_window AS passed_count,
  count(*) FILTER (WHERE r.status='skipped') OVER round_window AS skipped_count,
  GREATEST(count(*) OVER round_window,COALESCE((r.pelican_config->>'parallel_count')::int,0)) AS total_count,
@@ -420,7 +422,7 @@ func (r *scheduledTestResultRepository) ListQualityHistory(ctx context.Context, 
  WINDOW round_window AS (PARTITION BY r.plan_id,COALESCE(NULLIF(r.quality_round_id,''),r.id::text) ORDER BY r.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
  ) SELECT id,plan_id,CASE WHEN all_passed THEN 'success' ELSE 'failed' END,
  CASE WHEN any_wrong THEN 'answer_mismatch' ELSE error_message END,
- latency_ms,round_started_at,round_finished_at,created_at,pelican_config,quality_action,quality_judgment,account_id,account_name,passed_count,total_count,skipped_count,result_ids
+ latency_ms,round_started_at,round_finished_at,created_at,pelican_config,quality_action,quality_judgment,account_id,account_name,passed_count,total_count,skipped_count,result_ids,rate_limit_streak
  FROM rounds WHERE row_in_round=1 AND ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT $2`, beforeID, limit)
 	if err != nil {
 		return nil, err
@@ -430,7 +432,7 @@ func (r *scheduledTestResultRepository) ListQualityHistory(ctx context.Context, 
 	for rows.Next() {
 		item := &service.QualityHistoryResult{}
 		var cfg, judgment []byte
-		if err := rows.Scan(&item.ID, &item.PlanID, &item.Status, &item.ErrorMessage, &item.LatencyMs, &item.StartedAt, &item.FinishedAt, &item.CreatedAt, &cfg, &item.QualityAction, &judgment, &item.AccountID, &item.AccountName, &item.PassedCount, &item.TotalCount, &item.SkippedCount, pq.Array(&item.ResultIDs)); err != nil {
+		if err := rows.Scan(&item.ID, &item.PlanID, &item.Status, &item.ErrorMessage, &item.LatencyMs, &item.StartedAt, &item.FinishedAt, &item.CreatedAt, &cfg, &item.QualityAction, &judgment, &item.AccountID, &item.AccountName, &item.PassedCount, &item.TotalCount, &item.SkippedCount, pq.Array(&item.ResultIDs), &item.Quality429Streak); err != nil {
 			return nil, err
 		}
 		if len(cfg) > 0 {

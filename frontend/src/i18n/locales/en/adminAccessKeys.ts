@@ -5,7 +5,7 @@ export default {
   "secretWarning": "The full key is shown only once. Copy and save it before closing.",
   "copySecret": "Copy key",
   "dismissSecret": "Saved, close",
-  "create": "Create administrator key",
+  "create": "Create admin key",
   "refresh": "Refresh",
   "loading": "Loading keys and permissions…",
   "noDescription": "No description",

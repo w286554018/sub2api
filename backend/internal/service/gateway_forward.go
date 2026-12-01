@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
 
@@ -120,11 +121,43 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 
 // Forward 转发请求到Claude API
 func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) (result *ForwardResult, err error) {
+	defer func() {
+		// Neither native reader may replenish a consumed recovery budget through
+		// an outer same-account retry or account switch.
+		var failoverErr *UpstreamFailoverError
+		if claudeToolRecoveryResent(c) && errors.As(err, &failoverErr) {
+			failoverErr.NextAccountAction = NextAccountStop
+		}
+	}()
+	if !accountAllowedByAPIKeyGroup(ctx, account) {
+		return nil, ErrAPIKeyPrimaryGroupRequired
+	}
+	if account.gatewayProtocolsPending() {
+		if parsed != nil && parsed.GroupID != nil {
+			if group, ok := ctx.Value(ctxkey.Group).(*Group); !ok || group == nil || group.ID != *parsed.GroupID {
+				return nil, ErrGatewayAccountGroup
+			}
+		}
+		view, err := s.gatewayProtocolAccount(ctx, account, "anthropic", gatewayProtocolParsedModel(parsed))
+		if err != nil {
+			return nil, err
+		}
+		account = view
+	}
+	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
+		return nil, err
+	}
+
 	startTime := time.Now()
 	if parsed == nil {
 		return nil, fmt.Errorf("parse request: empty request")
 	}
 	// API-key mappings and OAuth native IDs are resolved before mimicry.
+	if body := filterDeepSeekRequest(parsed.Body.Bytes(), account); !bytes.Equal(body, parsed.Body.Bytes()) {
+		if err := parsed.ReplaceBody(body); err != nil {
+			return nil, err
+		}
+	}
 	validationModel := parsed.Model
 	if account != nil {
 		if account.IsBedrock() {
@@ -135,9 +168,16 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			validationModel = account.GetMappedModel(validationModel)
 		}
 	}
-	if err := validateClaude55RequestForAccount(parsed.Body.Bytes(), account, validationModel); err != nil {
+	prepared, err := prepareClaudeMessagesRequest(account, parsed, validationModel)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
+	}
+	parsed = prepared
+	// 按请求 TTL 计费：在任何请求体改写之前读取客户端原始的 cache_control.ttl。
+	requestedCacheTTL := ""
+	if account.IsCacheTTLBillingFromRequestEnabled() {
+		requestedCacheTTL = requestedAnthropicCacheTTL(parsed.Body.Bytes())
 	}
 	// Anthropic Fast is requested with speed=fast rather than OpenAI's
 	// service_tier. Attach it at this shared boundary so passthrough, OAuth and
@@ -147,6 +187,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			if tier := anthropicSpeedServiceTier(account, parsed.Speed, anthropicSpeedModel(parsed, result)); tier != nil {
 				result.ServiceTier = tier
 			}
+			result.RequestedCacheTTL = requestedCacheTTL
 			attachClaudeCodeMimicInjection(c, account, result)
 		}
 	}()
@@ -391,7 +432,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// (emulation-synthesized server_tool_use / web_search_tool_result always;
 	// genuine ones additionally for passback-required upstreams). See
 	// FilterWebSearchHistoryBlocks. reqModel 此时已是映射后的模型 ID。
-	if err := replaceBody(FilterWebSearchHistoryBlocks(body, reqModel)); err != nil {
+	if err := replaceBody(FilterWebSearchHistoryBlocks(body, reqModel, account)); err != nil {
 		return nil, err
 	}
 	// Pre-filter: remove thinking blocks with missing/invalid signatures before forwarding.
@@ -422,6 +463,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// Detached billing tasks still persist any usage observed before disconnect.
 	// 重试循环
 	var resp *http.Response
+	var recoveryRequest *http.Request
 	lastWireBody := body
 	retryStart := time.Now()
 	retriedRotatedToken := false
@@ -433,6 +475,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		// 记录本次实际发送的 wire body；只有请求成功后才写回 ParsedRequest，避免 400 retry 基于已签名 CCH 再改写。
 		lastWireBody = wireBody
+		recoveryRequest = upstreamReq
 
 		// 发送请求
 		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
@@ -445,15 +488,19 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
 			})
 		}
-
-		if resp.StatusCode >= 400 {
-			errorBody, _ := s.readUpstreamErrorBody(resp)
-			_ = resp.Body.Close()
-			resp.Body = io.NopCloser(bytes.NewReader(errorBody))
-			if isAnthropicCompatSafetyRejection(errorBody) {
-				return nil, writeAnthropicSafetyRejection(c, errorBody)
-			}
+		if isAnthropicRequestTooLarge(account, resp) {
+			return handleAnthropicRequestTooLarge(c, resp)
 		}
+		if err := s.interceptAnthropicSafetyRejection(c, resp); err != nil {
+			return nil, err
+		}
+		if s.interceptAnthropicContextRejection(c, account, resp) {
+			return nil, errGatewayContextRejection
+		}
+		if failure := s.anthropicModelNotFoundFailover(c, account, resp); failure != nil {
+			return nil, failure
+		}
+
 		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken &&
 			attempt < maxRetryAttempts && time.Since(retryStart) < maxRetryElapsed {
 			if rotatedToken := s.rotatedClaudeAccessToken(ctx, account, token); rotatedToken != "" {
@@ -469,6 +516,12 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			respBody, readErr := s.readUpstreamErrorBody(resp)
 			if readErr == nil {
 				_ = resp.Body.Close()
+
+				if aiwanwuThinkingRoute(account, reqModel) {
+					if failure := aiwanwuThinkingFailover(c, account, resp, respBody); failure != nil {
+						return nil, failure
+					}
+				}
 
 				if s.shouldRectifySignatureError(ctx, account, respBody, reqModel) {
 					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
@@ -518,9 +571,13 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						retryResp, retryErr := s.httpUpstream.DoWithTLS(retryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 						s.rateLimitService.observeQualityResponse(retryReq.Context(), account, retryResp, retryErr)
 						if retryErr == nil {
+							if isAnthropicRequestTooLarge(account, retryResp) {
+								return handleAnthropicRequestTooLarge(c, retryResp)
+							}
 							if retryResp.StatusCode < 400 {
 								// 重试请求被上游接受后同步 ParsedRequest，保证 usage/日志看到真实请求体。
 								lastWireBody = retryWireBody
+								recoveryRequest = retryReq
 								if err := replaceBody(retryWireBody); err != nil {
 									_ = retryResp.Body.Close()
 									return nil, err
@@ -532,6 +589,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 							retryRespBody, retryReadErr := s.readUpstreamErrorBody(retryResp)
 							_ = retryResp.Body.Close()
+							if isAnthropicCompatSafetyRejection(retryRespBody) {
+								return nil, writeAnthropicSafetyRejection(c, retryRespBody)
+							}
 							if retryReadErr == nil && retryResp.StatusCode == 400 && s.isSignatureErrorPattern(ctx, account, retryRespBody) {
 								appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 									ProxyID:            opsUpstreamProxyID(account),
@@ -552,7 +612,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									}(),
 								})
 								msg2 := extractUpstreamErrorMessage(retryRespBody)
-								if looksLikeToolSignatureError(msg2) && time.Since(retryStart) < maxRetryElapsed {
+								if looksLikeToolSignatureError(msg2) && time.Since(retryStart) < maxRetryElapsed && newClaudeRecoveryPolicy(account, body) == nil {
 									logger.LegacyPrintf("service.gateway", "Account %d: signature retry still failing and looks tool-related, retrying with tool blocks downgraded", account.ID)
 									filteredBody2 := FilterSignatureSensitiveBlocksForRetry(body, reqModel)
 									retryReq2, retryWireBody2, buildErr2 := s.buildUpstreamRequest(ctx, c, account, filteredBody2, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
@@ -563,6 +623,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 											if retryResp2.StatusCode < 400 {
 												// 二阶段工具块降级成功时也必须更新当前 body。
 												lastWireBody = retryWireBody2
+												recoveryRequest = retryReq2
 												if err := replaceBody(retryWireBody2); err != nil {
 													_ = retryResp2.Body.Close()
 													return nil, err
@@ -645,6 +706,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 								if budgetRetryResp.StatusCode < 400 {
 									// budget 修正请求成功后，ParsedRequest 也要描述被接受的修正版。
 									lastWireBody = budgetWireBody
+									recoveryRequest = budgetRetryReq
 									if err := replaceBody(budgetWireBody); err != nil {
 										_ = budgetRetryResp.Body.Close()
 										return nil, err
@@ -725,20 +787,25 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		break
 	}
+	// A signature/budget repair above can also receive 413. Stop before the
+	// retry-exhausted and account-policy paths, regardless of custom error codes.
+	if isAnthropicRequestTooLarge(account, resp) {
+		return handleAnthropicRequestTooLarge(c, resp)
+	}
+	// Rectification retries can replace the original response inside the loop.
+	if err := s.interceptAnthropicSafetyRejection(c, resp); err != nil {
+		return nil, err
+	}
+	if s.interceptAnthropicContextRejection(c, account, resp) {
+		return nil, errGatewayContextRejection
+	}
+	if failure := s.anthropicModelNotFoundFailover(c, account, resp); failure != nil {
+		return nil, failure
+	}
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("upstream request failed: empty response")
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	// Rectification retries can replace the original response inside the loop.
-	if resp.StatusCode >= 400 {
-		errorBody, _ := s.readUpstreamErrorBody(resp)
-		_ = resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(errorBody))
-		if isAnthropicCompatSafetyRejection(errorBody) {
-			return nil, writeAnthropicSafetyRejection(c, errorBody)
-		}
-	}
 
 	// 处理重试耗尽的情况
 	if resp.StatusCode >= 400 && s.shouldRetryUpstreamError(account, resp.StatusCode) {
@@ -880,12 +947,34 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if reqStream {
+		var recoveryResult *streamingResult
+		var recoveryErr error
+		resp, recoveryResult, recoveryErr = prepareClaudeToolRecovery(ctx, c, account, lastWireBody, resp, s.resendClaudeRecovery(recoveryRequest, account, proxyURL), anthropicNativeStreamInterval(s.cfg))
+		if recoveryErr != nil {
+			return partialStreamUsageResult(c, resp, recoveryResult, originalModel, mappedModel, startTime, recoveryErr), recoveryErr
+		}
 		writerSizeBeforeStream := c.Writer.Size()
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
+		recordClaudeRecoveryFinal(c, account, streamResult)
 		if err != nil {
 			var sseErr *sseStreamErrorEventError
 			if errors.As(err, &sseErr) {
-				return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() != writerSizeBeforeStream)
+				if isAnthropicCompatSafetyRejection([]byte(sseErr.RawData)) {
+					// A safety rejection is terminal even on the first attempt and
+					// when notifying the client failed. Do not apply account policy.
+					return partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, err), err
+				}
+				policyErr := s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() != writerSizeBeforeStream)
+				partial := partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, err)
+				if claudeToolRecoveryResent(c) {
+					// Retain the semantic error (also after a failed notification)
+					// instead of turning the terminal attempt into another failover.
+					return partial, err
+				}
+				if partial != nil || c.Writer.Size() != writerSizeBeforeStream {
+					return partial, errors.New("stream usage incomplete: upstream semantic stream failure")
+				}
+				return nil, policyErr
 			}
 			// 流中断（缺失 terminal 事件、读错误、数据间隔超时等）时保留已观测到的
 			// usage 与错误一起返回，handler 在错误处理完成后照常提交 usage 记录。
@@ -1082,13 +1171,40 @@ func (s *GatewayService) isStickyAccountUpstreamRestricted(ctx context.Context, 
 	return s.isUpstreamModelRestrictedByChannel(ctx, *groupID, account, requestedModel)
 }
 
+// anthropicStreamErrorStatus 把 Claude SSE error.type 映射到临时不可调度规则使用的状态码。
+// 无法识别的类型返回 0，避免用臆造状态码误匹配规则。
+func anthropicStreamErrorStatus(body []byte) int {
+	switch strings.TrimSpace(gjson.GetBytes(body, "error.type").String()) {
+	case "overloaded_error":
+		return 529
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "authentication_error":
+		return http.StatusUnauthorized
+	case "permission_error":
+		return http.StatusForbidden
+	case "api_error":
+		return http.StatusInternalServerError
+	case "timeout_error":
+		return http.StatusGatewayTimeout
+	default:
+		return 0
+	}
+}
+
 // sseStreamErrorEventFailover 把上游 HTTP 200 + SSE 流体内的 event:error 帧转为
 // UpstreamFailoverError：尚未向客户端写出内容且错误类型为 overloaded_error 时按 529
-// 处理并触发账号侧副作用，其余按 403；同时登记 stream_error 运维记录。
+// 处理并触发账号侧副作用。stream_incomplete 按 502 记录到 Ops，其余沿用 403。
+// 客户端已经开始收到内容后，默认不触发临时不可调度；只有 stream_timing=after_stream
+// 的规则可以按上面的语义状态码匹配。
 func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, rawData, model string, outputStarted bool) *UpstreamFailoverError {
 	body := []byte(rawData)
 	semanticStatus := http.StatusForbidden
-	if !outputStarted && gjson.GetBytes(body, "error.type").String() == "overloaded_error" {
+	errorType := gjson.GetBytes(body, "error.type").String()
+	if errorType == "stream_incomplete" {
+		semanticStatus = http.StatusBadGateway
+	}
+	if !outputStarted && errorType == "overloaded_error" {
 		semanticStatus = 529
 		syntheticResp := &http.Response{
 			StatusCode: semanticStatus,
@@ -1096,6 +1212,11 @@ func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin
 			Body:       io.NopCloser(bytes.NewReader(body)),
 		}
 		s.handleFailoverSideEffects(ctx, syntheticResp, account, model)
+	} else if outputStarted && s != nil && s.rateLimitService != nil && account != nil {
+		if status := anthropicStreamErrorStatus(body); status > 0 {
+			phaseCtx := withTempUnschedStreamPhase(ctx, tempUnschedPhaseMidStreamOptIn)
+			_ = s.rateLimitService.attemptTempUnschedulable(phaseCtx, account, status, body, model)
+		}
 	}
 
 	upstreamMsg := sanitizeUpstreamErrorMessage(
@@ -1125,9 +1246,8 @@ func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin
 	})
 
 	logger.LegacyPrintf("service.gateway",
-		"[Forward] SSE error event in stream: Account=%d(%s) RequestID=%s Body=%s",
-		account.ID, account.Name, resp.Header.Get("x-request-id"),
-		truncateString(rawData, 1000),
+		"[Forward] SSE error event in stream: account_id=%d request_id=%s status=%d output_started=%t",
+		account.ID, resp.Header.Get("x-request-id"), semanticStatus, outputStarted,
 	)
 
 	return &UpstreamFailoverError{

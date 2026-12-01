@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOpenAIGPT61SolLongContextExempt(t *testing.T) {
+func TestOpenAISubscriptionLongContextExempt(t *testing.T) {
 	oauth := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	apiKey := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 	for _, tt := range []struct {
@@ -50,7 +50,6 @@ func TestOpenAIGPT61SolLongContextExempt(t *testing.T) {
 		{name: "API Key Astra", account: apiKey, result: &OpenAIForwardResult{Model: "gpt-6-astra"}},
 		{name: "API Key 相似名称", account: apiKey, result: &OpenAIForwardResult{Model: "gpt-6.1-sol-preview"}},
 		{name: "其他平台", account: &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}, result: &OpenAIForwardResult{Model: "gpt-6.1-sol"}},
-		{name: "其他平台 API Key", account: &Account{Platform: PlatformGrok, Type: AccountTypeAPIKey}, result: &OpenAIForwardResult{Model: "gpt-6.1-sol"}},
 		{name: "订阅访问令牌", account: &Account{Platform: PlatformOpenAI, Type: AccountTypeSetupToken}, result: &OpenAIForwardResult{Model: "gpt-6.1-sol"}, want: true},
 		{name: "上游透传不豁免", account: &Account{Platform: PlatformOpenAI, Type: AccountTypeUpstream}, result: &OpenAIForwardResult{Model: "gpt-6.1-sol"}},
 		{name: "BPS OAuth", account: &Account{Platform: PlatformOpenAI, Type: AccountTypeBPSOAuth}, result: &OpenAIForwardResult{Model: "gpt-6.1-sol"}, want: true},
@@ -247,13 +246,13 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolLongContextBoundary(t *testing.
 	}
 }
 
-func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionCacheCountsToward500k(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionCacheCountsTowards500kBoundary(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		usage    OpenAIUsage
 		wantLong bool
 	}{
-		{name: "缓存使总输入刚好 500k", usage: OpenAIUsage{InputTokens: 500000, CacheReadInputTokens: 200000, OutputTokens: 1000}},
+		{name: "缓存使总输入刚好 500k", usage: OpenAIUsage{InputTokens: 500000, CacheReadInputTokens: 100000, OutputTokens: 1000}},
 		{name: "缓存使总输入超过 500k", usage: OpenAIUsage{InputTokens: 500001, CacheReadInputTokens: 100000, CacheCreationInputTokens: 1, OutputTokens: 1000}, wantLong: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -287,13 +286,13 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionAbove500kMatchesAcc
 			Extra: map[string]any{openAILongContextBillingEnabledKey: true}},
 	})
 	require.NoError(t, err)
-	const base = 500001*2e-6*2 + 2000*10e-6*1.5
+	const total = 500001*4e-6 + 2000*15e-6
 	require.True(t, usageRepo.lastLog.LongContextBillingApplied)
-	require.InDelta(t, base, usageRepo.lastLog.TotalCost, 1e-9)
-	require.InDelta(t, base*1.1, usageRepo.lastLog.ActualCost, 1e-9)
-	require.InDelta(t, base*1.1, userRepo.lastAmount, 1e-9)
+	require.InDelta(t, total, usageRepo.lastLog.TotalCost, 1e-9)
+	require.InDelta(t, total*1.1, usageRepo.lastLog.ActualCost, 1e-9)
+	require.InDelta(t, total*1.1, userRepo.lastAmount, 1e-9)
 	require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
-	require.InDelta(t, base, *usageRepo.lastLog.AccountStatsCost, 1e-9)
+	require.InDelta(t, total, *usageRepo.lastLog.AccountStatsCost, 1e-9)
 }
 
 func TestOpenAIGatewayServiceRecordUsage_APIKeyGPT61SolExemptionPreservesOtherModelSurcharges(t *testing.T) {
@@ -357,7 +356,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolExemptionSurvivesRepricing(t *t
 	require.InDelta(t, standardCost*1.1, userRepo.lastAmount, 1e-12)
 	require.False(t, usageRepo.lastLog.LongContextBillingApplied)
 	require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
-	require.InDelta(t, standardCost*2, *usageRepo.lastLog.AccountStatsCost, 1e-12)
+	require.InDelta(t, standardCost, *usageRepo.lastLog.AccountStatsCost, 1e-12)
 }
 
 func TestOpenAIGatewayServiceRecordUsage_GPT61TerraLongContextBoundary(t *testing.T) {

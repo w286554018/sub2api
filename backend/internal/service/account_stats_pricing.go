@@ -283,22 +283,34 @@ func applyAccountStatsCost(
 	totalCost float64,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
-	upstreamPriceFactor float64,
+	upstreamPriceFactors ...float64,
 ) {
+	if usageLog == nil {
+		return
+	}
+	upstreamPriceFactor := 1.0
+	if len(upstreamPriceFactors) > 0 {
+		upstreamPriceFactor = upstreamPriceFactors[0]
+	}
 	model := upstreamModel
 	if model == "" {
 		model = requestedModel
 	}
 	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
+	if usageLog.ImageCount > 0 {
 		requestCount = usageLog.ImageCount
 	}
 	serviceTier := ""
 	reasoningEffort := ""
-	if usageLog != nil && usageLog.ServiceTier != nil {
+	if usageLog.ServiceTier != nil {
 		serviceTier = *usageLog.ServiceTier
 	}
-	if usageLog != nil && usageLog.ReasoningEffort != nil {
+	// Use the same pre-discount Standard quote as the customer calculation.
+	// Custom account pricing still takes precedence in resolveAccountStatsCost.
+	if details := usageLog.CustomerCostDetails; details != nil && (details.FreeFast || details.FreeUltrafast) {
+		serviceTier = ""
+	}
+	if usageLog.ReasoningEffort != nil {
 		reasoningEffort = *usageLog.ReasoningEffort
 	}
 	usageLog.AccountStatsCost = resolveAccountStatsCost(

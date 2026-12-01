@@ -281,6 +281,7 @@
                   class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                 />
                 <span class="input-label mb-0">{{ t('admin.channels.form.exposeResponseModel', 'Show Actual Model to Users') }}</span>
+                <NewFeatureBadge v-if="authStore.isAdmin" :notice-id="NEW_FEATURE_NOTICES.channelResponseModel" :user-id="authStore.user?.id" />
               </label>
               <p class="mt-1 ml-6 text-xs text-gray-400">
                 {{ t('admin.channels.form.exposeResponseModelHint') }}
@@ -528,7 +529,7 @@
                 {{ t('admin.channels.form.noPricingRules', 'No pricing rules yet. Click "Add" to create one.') }}
               </div>
               <div v-else class="space-y-2">
-                <PricingEntryCard
+                <PricingEntryCard :notice-user-id="authStore.user?.id"
                   v-for="(entry, idx) in section.model_pricing"
                   :key="idx"
                   :entry="entry"
@@ -660,7 +661,7 @@
                     {{ t('admin.channels.form.noPricingRules') }}
                   </div>
                   <div v-else class="space-y-2">
-                    <PricingEntryCard
+                    <PricingEntryCard :notice-user-id="authStore.user?.id"
                       v-for="(entry, pIdx) in rule.pricing"
                       :key="pIdx"
                       :entry="entry"
@@ -698,7 +699,7 @@
       </template>
     </BaseDialog>
 
-    <BulkEditChannelDialog
+    <BulkEditChannelDialog :notice-user-id="authStore.user?.id"
       :show="showBulkEdit"
       :channels="bulkEditChannels"
       :initial-pricing="bulkInitialPricing"
@@ -732,6 +733,7 @@
 </template>
 
 <script setup lang="ts">
+
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
@@ -1237,7 +1239,7 @@ async function syncLatestModels(sectionIdx: number) {
       return
     }
     // Add new models as a single new pricing entry (user fills in prices)
-    form.platforms[sectionIdx].model_pricing.push(createTokenPricingEntry(newModels))
+    section.model_pricing.push(createTokenPricingEntry(newModels))
     appStore.showSuccess(t('admin.channels.form.syncModelsSuccess', { count: newModels.length }))
   } catch (error) {
     appStore.showError(extractApiErrorMessage(error, t('admin.channels.form.syncModelsError')))

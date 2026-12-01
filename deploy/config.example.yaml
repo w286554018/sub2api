@@ -304,6 +304,18 @@ gateway:
     #     region: us
     # Inject SUB2API_EGRESS_US_PROXY_URL via Secret/EnvironmentFile, for example
     # socks5h://127.0.0.1:11080 (SSH SOCKS tunnel terminating on a US host).
+  # Set true to allow text_recognition and rich_layout_recognition uploads. DeepSeek charges
+  # the upstream account per page. The gateway neither reserves nor charges user balance for files.
+  allow_unbilled_deepseek_document_parsing: false
+  # Per-user cumulative file quota, shared across API Keys, accounts and file formats.
+  # Existing live records count. Zero/unset uses defaults; negative values are invalid.
+  deepseek_file_max_count: 100
+  deepseek_file_max_bytes: 1073741824 # 1 GiB
+  # See docs/deepseek-file-quota.md for ambiguous uploads and rollback constraints.
+  # Upgrade from the original DeepSeek Files PR: re-upload files with legacy
+  # bindings. Those Redis values retained only user ID, account ID and platform.
+  # They contain no original host or storage namespace. Looking up the same
+  # file ID on today's account URL cannot establish which upstream issued it.
   # Minimum max_output_tokens when converting Chat Completions or Anthropic requests to Responses (minimum 16, default 128)
   # Chat Completions 或 Anthropic 请求转换为 Responses 时的最小 max_output_tokens（最小 16，默认 128）
   min_output_tokens: 128
@@ -317,6 +329,14 @@ gateway:
   # Saved admin enable/disable and seconds override this static value.
   # Timed-out submitted attempts may still incur upstream usage charges.
   openai_response_header_timeout: 20
+  # Optional cross-account attempt for complete, delivered encrypted agent history.
+  # 默认严格；true 不保证密文兼容，不解除权限/额度/并发和交付安全检查。
+  # 所有节点统一配置、排空旧 WS 后重启；详见 docs/encrypted-agent-owner-policy.md。
+  disable_encrypted_agent_owner_binding: false
+  # Opt-in v2.20-style forwarding without the newer agent recovery integrity gates.
+  # Takes precedence over owner opt-out, 400/409 history rebuild and lossy restart.
+  # See docs/openai-legacy-compatibility.md; restart all traffic-serving nodes together.
+  openai_legacy_compatibility_mode: false
   # Opt out of OpenAI gateway transport cooldowns (30 seconds for network reachability, 10 minutes for rejected proxy credentials).
   # Env: GATEWAY_DISABLE_OPENAI_TRANSPORT_ERROR_COOLDOWN=true; default false retains protection.
   # Errors/Ops and bounded request failover remain; HTTP 401/403/429, quota/model limits,
@@ -360,6 +380,17 @@ gateway:
   # Pure-text endpoint body limit (embeddings and alpha/search), default 32 MiB.
   # 纯文本端点请求体上限（embeddings、alpha/search），默认 32 MiB。
   text_max_body_size: 33554432
+  # Default for first-party ChatGPT/Codex HTTP Responses: zstd, gzip, or "off".
+  # 只影响 ChatGPT/Codex 出站 HTTP Responses；修改后重启网关。
+  openai_codex_request_compression: zstd
+  # HTTP request-body compression to explicitly compatible upstreams only.
+  # 按上游地址覆盖；地址须含协议，不含路径。可选 zstd、gzip 或 "off"。
+  upstream_request_compression: []
+  # upstream_request_compression:
+  #   - origin: https://upstream-zstd.example.com
+  #     encoding: zstd
+  #   - origin: https://upstream-gzip.example.com
+  #     encoding: gzip
   # Max bytes to read for non-stream upstream responses (default: 8MB)
   # 非流式上游响应体读取上限（默认 8MB）
   upstream_response_read_max_bytes: 8388608
@@ -580,6 +611,10 @@ gateway:
       upstream_cost: 0.0
   # OpenAI 高级调度器补充配置
   openai_scheduler:
+    # 指定分组的 OpenAI 文本会话严格固定账号。默认空；不改变其他分组。
+    # 已绑定账号满载时等待，停用/失败时返回错误，不跨账号回退；需稳定 session_id/prompt_cache_key。
+    # 绑定沿用 sticky_session_ttl_seconds；配置在所有处理该分组请求的节点保持一致。
+    strict_session_affinity_group_ids: []
     # 是否允许 session_hash sticky 在账号健康度恶化时临时逃逸；false 可一键回退旧行为
     sticky_escape_enabled: true
     # TTFT EWMA 超过该阈值（毫秒）时跳过 sticky，默认 15s，避免轻微抖动就逃逸
@@ -652,6 +687,11 @@ gateway:
   # 30 秒。仅作用于普通共享 Redis 实现；account/user 槽位、Live 租约及
   # regional authority 不受影响。
   api_key_slot_ttl_seconds: 0
+  # On Antigravity Gemini Chat Completions and Responses streams, let the upstream decide
+  # whether to return thought summaries. Long silent thinking periods may hit the stream timeout.
+  # 让上游决定是否返回思考摘要。长时间没有数据的思考阶段可能触发流超时。
+  # Env: GATEWAY_ANTIGRAVITY_GEMINI_OMIT_INCLUDE_THOUGHTS
+  antigravity_gemini_omit_include_thoughts: false
   # Stream data interval timeout (seconds), 0=disable
   # 流数据间隔超时（秒），0=禁用
   stream_data_interval_timeout: 180

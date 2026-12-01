@@ -1,5 +1,4 @@
 import { defineComponent } from 'vue'
-import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/admin/channels'
@@ -21,6 +20,7 @@ vi.mock('@/api/admin/channels', () => ({
   default: { getModelDefaultPricing: vi.fn().mockResolvedValue({ found: false }) }
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: true, user: { id: 41 } }) }))
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
   useI18n: () => ({ t: (key: string) => key })
@@ -29,7 +29,6 @@ vi.mock('vue-i18n', async () => ({
 function mountView() {
   return mount(ChannelsView, {
     global: {
-      plugins: [createPinia()],
       stubs: {
         AppLayout: defineComponent({ template: '<main><slot /></main>' }),
         TablePageLayout: defineComponent({
@@ -43,7 +42,7 @@ function mountView() {
           template: '<div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div>'
         }),
         Pagination: true, ConfirmDialog: true, EmptyState: true,
-        Select: true, Icon: true, PlatformIcon: true
+        Select: true, Icon: true, PlatformIcon: true, NewFeatureBadge: true
       }
     }
   })

@@ -35,6 +35,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 ) (*OpenAIForwardResult, error) {
 	// The outer request owns telemetry cleanup across admission failures and retries.
 	defer finishCodexTelemetryTurn(c)
+	if account.gatewayProtocolsPending() {
+		view, err := s.gatewayProtocolAccount(ctx, account, "openai", gatewayProtocolBodyModel(body))
+		if err != nil {
+			return nil, err
+		}
+		account = view
+	}
+
 	admittedCtx, admissionErr := s.beginPriorityLatencyTurn(ctx, c, account, gjson.GetBytes(body, "model").String())
 	if admissionErr != nil {
 		return nil, admissionErr
@@ -71,6 +79,22 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 	if account.IsBPSOAuth() {
 		return nil, newBPSUnsupportedInboundFailoverError()
 	}
+	body = normalizeQwenRequestEffort(account, body, defaultMappedModel, "output_config.effort")
+	proxyCtx, releaseProxy, proxyErr := s.beginOpenAIRequestProxy(ctx, c, account)
+	if proxyErr != nil {
+		return nil, proxyErr
+	}
+	defer releaseProxy()
+	ctx = proxyCtx
+	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
+		return nil, err
+	}
+
+	if err := s.checkDeepSeekChatBridge(ctx, c, account, body, APIProtocolAnthropic, defaultMappedModel); err != nil {
+		return nil, rejectGatewayRequest(c, writeAnthropicError, err.Error(), err)
+	}
+
+	body = filterDeepSeekRequest(body, account)
 	// 工具 Schema 清洗必须先于所有分流：下游每条路径（原生 Anthropic 直通、
 	// Chat Completions 转换、Responses 转换）都会把 tools 原样带给上游，而
 	// xAI / Moonshot 等严格校验方会因 input_schema 里的 required:null 或
@@ -125,7 +149,7 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 	// 1. Parse Anthropic request
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
-		return nil, fmt.Errorf("parse anthropic request: %w", err)
+		return nil, rejectGatewayRequest(c, writeAnthropicError, "Failed to parse request body", fmt.Errorf("parse anthropic request: %w", err))
 	}
 	anthropicDigestReq := cloneAnthropicRequestForDigest(&anthropicReq)
 	originalModel := anthropicReq.Model
@@ -137,8 +161,7 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 	billingModel := resolveOpenAIForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
 	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
-		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return nil, err
+		return nil, rejectGatewayRequest(c, writeAnthropicError, err.Error(), err)
 	}
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
 	apiKeyID := getAPIKeyIDFromContext(c)
@@ -193,11 +216,12 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 	// 3. Convert Anthropic → Responses after compatibility-only replay guard.
 	anthropicReq.Model = upstreamModel
 	responsesReq, err := apicompat.AnthropicToResponsesWithOptions(&anthropicReq, apicompat.AnthropicToResponsesOptions{
+		PreserveFileIDs:                supportsDeepSeekFileIDs(account),
 		MinOutputTokens:                configuredMinOutputTokens(s.cfg),
 		DeferReasoningEffortValidation: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("convert anthropic to responses: %w", err)
+		return nil, rejectGatewayRequest(c, writeAnthropicError, err.Error(), fmt.Errorf("convert anthropic to responses: %w", err))
 	}
 
 	// Upstream always uses streaming (upstream may not support sync mode).
@@ -326,22 +350,9 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 		if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey
 		}
-		bridgeRestore, bridgeIdentity := s.injectOpenAICompatBridgeIdentity(c, account, reqBody, promptCacheKey)
-		defer bridgeRestore()
-		var fpIDs *codexFingerprintIDs
-		if account.GetCodexFingerprintMode() == codexFingerprintDevice {
-			fpIDs = resolveCodexFingerprintIDsWithBody(c, account, nil, reqBody["client_metadata"])
-		}
 		s.applyCodexAccountIdentityOrHarvestPinMap(ctx, account, codexAccountIdentitySource(c, account), apiKeyID, upstreamModel, reqBody, codexClientSessionID(c))
-		if fpIDs != nil {
-			applyCodexFingerprintClientMetadata(reqBody, fpIDs)
-		}
-		stageCodexFingerprintIDs(c, fpIDs)
-		stageCodexConvergenceBodyIdentityMap(c, codexAccountIdentitySource(c, account), reqBody)
-		if !bridgeIdentity {
-			delete(reqBody, "prompt_cache_key")
-		}
-		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) && !codexDeviceWireProfileEnabled(c, account) {
+		delete(reqBody, "prompt_cache_key")
+		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
 			compatTurnState = s.getOpenAICompatSessionTurnState(ctx, c, account, promptCacheKey)
 		}
 		// OAuth codex transform forces stream=true upstream, so always use
@@ -433,6 +444,13 @@ func (s *OpenAIGatewayService) forwardAsAnthropic(
 	}
 
 	// 5. Get access token
+	if account.gatewayProtocolSource != nil {
+		latest, err := s.admitOpenAITurn(ctx, c, account, upstreamModel, responsesBody)
+		if err != nil {
+			return nil, err
+		}
+		account = latest
+	}
 	token, _, err := s.getRequestCredential(ctx, c, account)
 	if err != nil {
 		return nil, fmt.Errorf("get access token: %w", err)
@@ -721,6 +739,9 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	if err != nil {
 		var readErr *openAICompatBufferedReadError
 		if errors.As(err, &readErr) && readErr != nil {
+			if resetErr, handled := handleOpenAIHTTP2PeerReset(c, account, requestID, readErr.cause); handled {
+				return nil, resetErr
+			}
 			return nil, readErr.cause
 		}
 		return nil, err
@@ -1277,9 +1298,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(eventType) || isBareErrorEvent
 		if isTerminalEvent {
 			terminalEventType = eventType
-			if event.Usage != nil {
-				usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
-			}
 			if event.Response != nil {
 				if id := strings.TrimSpace(event.Response.ID); id != "" {
 					responseID = id
@@ -1469,6 +1487,11 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		if err := scanner.Err(); err != nil {
 			handleScanErr(err)
 			releaseHeld()
+			if !clientDisconnected {
+				if resetErr, handled := handleOpenAIHTTP2PeerReset(c, account, requestID, err); handled {
+					return resultWithUsage(), resetErr
+				}
+			}
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", err)
 		}
 		if frame, ok := parser.Finish(); ok {
@@ -1551,6 +1574,11 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if ev.err != nil {
 				handleScanErr(ev.err)
 				releaseHeld()
+				if !clientDisconnected {
+					if resetErr, handled := handleOpenAIHTTP2PeerReset(c, account, requestID, ev.err); handled {
+						return resultWithUsage(), resetErr
+					}
+				}
 				return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", ev.err)
 			}
 			lastDataAt = time.Now()
@@ -1619,7 +1647,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 // body would be unreadable to the client's SSE parser, so the error is written
 // as an SSE error event instead.
 func writeAnthropicError(c *gin.Context, statusCode int, errType, message string) {
-	if c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+	if gatewayErrorStreamStarted(c) {
+		MarkResponseCommitted(c)
 		if _, err := fmt.Fprint(c.Writer, buildAnthropicStreamErrorSSE(errType, message)); err == nil {
 			c.Writer.Flush()
 		}

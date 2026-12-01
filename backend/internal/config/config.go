@@ -1219,8 +1219,21 @@ func (c CodexWSAnchorConfig) Validate() error {
 	return nil
 }
 
+type UpstreamRequestCompressionRule struct {
+	Origin   string `mapstructure:"origin"`
+	Encoding string `mapstructure:"encoding"`
+}
+
 type GatewayConfig struct {
-	UpstreamRouting upstreamroute.Config `mapstructure:"upstream_routing"`
+	// DisableEncryptedAgentOwnerBinding permits completed opaque agent history
+	// on another normally eligible native Responses account. Delivery fences,
+	// response pointers, authorization and no-replay protections still apply.
+	DisableEncryptedAgentOwnerBinding bool `mapstructure:"disable_encrypted_agent_owner_binding"`
+	// OpenAILegacyCompatibilityMode bypasses the post-v2.20 agent recovery
+	// ownership, immutable projections and no-replay gates. Startup-only; false
+	// retains the current policy. Explicit history rebuild settings are ignored.
+	OpenAILegacyCompatibilityMode bool                 `mapstructure:"openai_legacy_compatibility_mode"`
+	UpstreamRouting               upstreamroute.Config `mapstructure:"upstream_routing"`
 	// PrismBrowser is the server-managed browser-session adapter for prism.openai.com.
 	// Account settings only select this route; cookies, sandbox state and the adapter
 	// API key remain outside account credentials.
@@ -1229,6 +1242,10 @@ type GatewayConfig struct {
 	// CodexGatewayPin shares qualified source routing cookies with selected targets.
 	// Disabled by default; applies only to ChatGPT HTTP Responses requests.
 	CodexGatewayPin CodexGatewayPinConfig `mapstructure:"codex_gateway_pin"`
+	// DeepSeek charges per page at upload time and omits the page count. These uploads are unbilled by the gateway.
+	AllowUnbilledDeepseekDocumentParsing bool  `mapstructure:"allow_unbilled_deepseek_document_parsing"`
+	DeepseekFileMaxCount                 int   `mapstructure:"deepseek_file_max_count"`
+	DeepseekFileMaxBytes                 int64 `mapstructure:"deepseek_file_max_bytes"`
 	// MinOutputTokens is the minimum max_output_tokens used when
 	// converting Chat Completions or Anthropic requests to Responses.
 	MinOutputTokens int `mapstructure:"min_output_tokens"`
@@ -1240,7 +1257,8 @@ type GatewayConfig struct {
 	ResponseHeaderTimeout int `mapstructure:"response_header_timeout"`
 	// OpenAIResponseHeaderTimeout: OpenAI/Codex 上游等待响应头的超时时间（秒）。
 	// 默认 20 秒；显式配置 0 可关闭静态超时。
-	OpenAIResponseHeaderTimeout         int  `mapstructure:"openai_response_header_timeout"`
+	OpenAIResponseHeaderTimeout int `mapstructure:"openai_response_header_timeout"`
+	// Disable only new transport cooldowns; existing cooldowns and pauses remain.
 	DisableOpenAITransportErrorCooldown bool `mapstructure:"disable_openai_transport_error_cooldown"`
 	// GrokResponseHeaderTimeout bounds the pre-first-byte wait for xAI/Grok.
 	// A zero value uses the provider-safe default instead of the generic gateway timeout.
@@ -1267,6 +1285,10 @@ type GatewayConfig struct {
 	DownstreamWriteTimeoutSeconds int `mapstructure:"downstream_write_timeout_seconds"`
 	// TextMaxBodySize limits endpoints that cannot carry inline image/video payloads.
 	TextMaxBodySize int64 `mapstructure:"text_max_body_size"`
+	// OpenAICodexRequestCompression controls first-party Codex HTTP Responses requests.
+	OpenAICodexRequestCompression string `mapstructure:"openai_codex_request_compression"`
+	// UpstreamRequestCompression selects a supported request content coding per origin.
+	UpstreamRequestCompression []UpstreamRequestCompressionRule `mapstructure:"upstream_request_compression"`
 	// 非流式上游响应体读取上限（字节），用于防止无界读取导致内存放大
 	UpstreamResponseReadMaxBytes int64 `mapstructure:"upstream_response_read_max_bytes"`
 	// 上游模型列表响应体读取上限（字节）
@@ -1668,6 +1690,12 @@ type GatewayOpenAIWSConfig struct {
 	ClientReadLimitBytes int64 `mapstructure:"client_read_limit_bytes"`
 	// HTTPBridgeEnabled: 首包过大时，保持客户端 WS，改用 HTTP Responses 上游。
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
+	// Explicit operator opt-in: unreadable provider state may be detached while
+	// caller-supplied completed tool history is carried as inert, unverified data.
+	ClientHistoryRecoveryEnabled bool `mapstructure:"client_history_recovery_enabled"`
+	// Explicit destructive compatibility mode for HTTP and WS: discard opaque
+	// provider state and carry tool history only as caller-supplied text.
+	LossyHistoryRestartEnabled bool `mapstructure:"lossy_history_restart_enabled"`
 	// HTTPBridgeThresholdBytes: 触发 HTTP bridge 的入站 WS payload 阈值。
 	HTTPBridgeThresholdBytes int64 `mapstructure:"http_bridge_threshold_bytes"`
 	// SSEAccelerationMaxPayloadBytes bounds the encoded HTTP-to-WS request, including its JSON newline.
@@ -1777,6 +1805,9 @@ func (w GatewayOpenAIWSSchedulerScoreWeights) IsValid() bool {
 
 // GatewayOpenAISchedulerConfig OpenAI 高级调度器配置。
 type GatewayOpenAISchedulerConfig struct {
+	// StrictSessionAffinityGroupIDs pins text sessions in these groups to one
+	// account for the sticky TTL, including failures and capacity pressure.
+	StrictSessionAffinityGroupIDs []int64 `mapstructure:"strict_session_affinity_group_ids"`
 	// StickyEscapeEnabled: 是否允许 session_hash sticky 在账号健康度劣化时临时逃逸
 	StickyEscapeEnabled bool `mapstructure:"sticky_escape_enabled"`
 	// StickyEscapeTTFTMs: TTFT EWMA 超过该阈值时跳过 sticky
@@ -2427,6 +2458,8 @@ func configureConfigSource(setConfigFile, addConfigPath func(string)) {
 }
 
 func setDefaults() {
+	viper.SetDefault("gateway.disable_encrypted_agent_owner_binding", false)
+	viper.SetDefault("gateway.openai_legacy_compatibility_mode", false)
 	viper.SetDefault("gateway.upstream_routing.enabled", false)
 	viper.SetDefault("runtime.role", RuntimeRoleFull)
 	viper.SetDefault("runtime.node_id", "")
@@ -2841,6 +2874,9 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_response_header_timeout", 20)
 	viper.SetDefault("gateway.disable_openai_transport_error_cooldown", false)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
+	viper.SetDefault("gateway.allow_unbilled_deepseek_document_parsing", false)
+	viper.SetDefault("gateway.deepseek_file_max_count", DefaultDeepseekFileMaxCount)
+	viper.SetDefault("gateway.deepseek_file_max_bytes", DefaultDeepseekFileMaxBytes)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_plugin_sse_early_events_enabled", false)
 	viper.SetDefault("gateway.openai_upload_timeout_seconds", 0)
@@ -2910,6 +2946,8 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.smart_protocol.large_output_threshold", 2000)
 	viper.SetDefault("gateway.openai_ws.smart_protocol.long_context_bytes", 200000)
 	viper.SetDefault("gateway.openai_ws.http_bridge_enabled", true)
+	viper.SetDefault("gateway.openai_ws.client_history_recovery_enabled", false)
+	viper.SetDefault("gateway.openai_ws.lossy_history_restart_enabled", false)
 	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 15*1024*1024)
 	viper.SetDefault("gateway.openai_ws.sse_acceleration_max_payload_bytes", 15*1024*1024)
 	viper.SetDefault("gateway.openai_ws.responses_websockets", false)
@@ -2995,6 +3033,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.request_body_read_timeout_seconds", 120)
 	viper.SetDefault("gateway.downstream_write_timeout_seconds", 120)
 	viper.SetDefault("gateway.text_max_body_size", int64(32*1024*1024))
+	viper.SetDefault("gateway.openai_codex_request_compression", "zstd")
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.models_list_read_max_bytes", DefaultModelsListReadMaxBytes)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))
@@ -3133,6 +3172,7 @@ func setEnvReachableDefaults() {
 	// disable sticky escape, so register the effective default instead. An
 	// explicit false in config or env still wins.
 	viper.SetDefault("gateway.openai_scheduler.sticky_escape_enabled", true)
+	viper.SetDefault("gateway.openai_scheduler.strict_session_affinity_group_ids", []int64{})
 	viper.SetDefault("gateway.openai_scheduler.sticky_escape_error_rate", 0.0)
 	viper.SetDefault("gateway.openai_scheduler.sticky_escape_ttft_ms", 0)
 
@@ -3186,6 +3226,9 @@ func setEnvReachableDefaults() {
 }
 
 func (c *Config) Validate() error {
+	if _, _, err := c.Gateway.DeepseekFileQuota(); err != nil {
+		return err
+	}
 	if _, err := upstreamroute.New(c.Gateway.UpstreamRouting); err != nil {
 		return fmt.Errorf("gateway.upstream_routing: %w", err)
 	}
@@ -3840,6 +3883,10 @@ func (c *Config) Validate() error {
 	if c.Idempotency.CleanupBatchSize <= 0 {
 		return fmt.Errorf("idempotency.cleanup_batch_size must be positive")
 	}
+	if c.Gateway.RequestBodyMemoryBudgetBytes < 0 {
+		return fmt.Errorf("gateway.request_body_memory_budget_bytes must not be negative")
+	}
+
 	if c.Gateway.MaxBodySize <= 0 {
 		return fmt.Errorf("gateway.max_body_size must be positive")
 	}
@@ -3857,6 +3904,27 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.TextMaxBodySize <= 0 || c.Gateway.TextMaxBodySize > c.Gateway.MaxBodySize {
 		return fmt.Errorf("gateway.text_max_body_size must be positive and no greater than gateway.max_body_size")
+	}
+	switch c.Gateway.OpenAICodexRequestCompression {
+	case "", "zstd", "gzip", "off":
+	default:
+		return fmt.Errorf("gateway.openai_codex_request_compression must be zstd, gzip, or off")
+	}
+	compressionOrigins := make(map[string]struct{}, len(c.Gateway.UpstreamRequestCompression))
+	for _, rule := range c.Gateway.UpstreamRequestCompression {
+		u, err := url.Parse(rule.Origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			!httpguts.ValidHostHeader(u.Host) || rule.Origin != u.Scheme+"://"+u.Host {
+			return fmt.Errorf("gateway.upstream_request_compression origins must be exact HTTP origins without a path, query, or credentials")
+		}
+		if rule.Encoding != "zstd" && rule.Encoding != "gzip" && rule.Encoding != "off" {
+			return fmt.Errorf("gateway.upstream_request_compression encodings must be zstd, gzip, or off")
+		}
+		key := strings.ToLower(rule.Origin)
+		if _, found := compressionOrigins[key]; found {
+			return fmt.Errorf("gateway.upstream_request_compression contains a duplicate origin")
+		}
+		compressionOrigins[key] = struct{}{}
 	}
 	if c.Gateway.UpstreamResponseReadMaxBytes <= 0 {
 		return fmt.Errorf("gateway.upstream_response_read_max_bytes must be positive")
@@ -4164,6 +4232,14 @@ func (c *Config) Validate() error {
 	}
 	if totalWeightSum := weights.TotalWeightSum(); math.IsNaN(totalWeightSum) || math.IsInf(totalWeightSum, 0) {
 		return fmt.Errorf("gateway.openai_ws.scheduler_score_weights total-weight sum must be finite")
+	}
+	if len(c.Gateway.OpenAIScheduler.StrictSessionAffinityGroupIDs) > 100 {
+		return fmt.Errorf("gateway.openai_scheduler.strict_session_affinity_group_ids supports at most 100 groups")
+	}
+	for _, id := range c.Gateway.OpenAIScheduler.StrictSessionAffinityGroupIDs {
+		if id <= 0 {
+			return fmt.Errorf("gateway.openai_scheduler.strict_session_affinity_group_ids must contain positive IDs")
+		}
 	}
 	if c.Gateway.OpenAIScheduler.StickyEscapeTTFTMs <= 0 {
 		return fmt.Errorf("gateway.openai_scheduler.sticky_escape_ttft_ms must be positive")
@@ -4488,4 +4564,17 @@ func warnIfInsecureURL(field, raw string) {
 	if strings.EqualFold(u.Scheme, "http") {
 		slog.Warn("url uses http scheme; use https in production to avoid token leakage", "field", field)
 	}
+}
+
+func (c *Config) OpenAIWSClientHistoryRecoveryEnabled() bool {
+	return c != nil && c.Gateway.OpenAIWS.ClientHistoryRecoveryEnabled
+}
+
+func (c *Config) OpenAILossyHistoryRestartEnabled() bool {
+	return c != nil && c.Gateway.OpenAIWS.LossyHistoryRestartEnabled
+}
+
+// OpenAILegacyCompatibilityEnabled exposes the startup policy to gateway adapters.
+func (c *Config) OpenAILegacyCompatibilityEnabled() bool {
+	return c != nil && c.Gateway.OpenAILegacyCompatibilityMode
 }

@@ -134,16 +134,6 @@ func TestOpenAIReasoningEffortPolicyForCompositeTarget(t *testing.T) {
 	require.True(t, changed)
 	require.JSONEq(t, `{"reasoning":{"effort":"medium"}}`, string(bound))
 
-	omittedCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	omittedCtx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
-	omittedCtx.Request = omittedCtx.Request.WithContext(service.WithResolvedTargetPlatform(omittedCtx.Request.Context(), service.PlatformOpenAI))
-	_, err = prepareOpenAIReasoningEffortPolicyForMessagesRequest(omittedCtx, apiKey, []byte(`{"model":"gpt-5"}`))
-	require.NoError(t, err)
-	omitted, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(omittedCtx.Request.Context(), body)
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, body, omitted)
-
 	synthesizedGroup := &service.Group{
 		Platform: service.PlatformComposite,
 		ReasoningEffortMappings: []service.ReasoningEffortMapping{
@@ -152,6 +142,19 @@ func TestOpenAIReasoningEffortPolicyForCompositeTarget(t *testing.T) {
 		},
 	}
 	synthesizedAPIKey := &service.APIKey{Group: synthesizedGroup}
+	policyPaths := []struct {
+		name string
+		load func(*gin.Context, *service.APIKey, []byte) error
+	}{
+		{"prepare", func(c *gin.Context, key *service.APIKey, body []byte) error {
+			_, err := prepareOpenAIReasoningEffortPolicyForMessagesRequest(c, key, body)
+			return err
+		}},
+		{"bind", func(c *gin.Context, key *service.APIKey, body []byte) error {
+			bindOpenAIReasoningEffortPolicyForMessagesRequest(c, key, body)
+			return nil
+		}},
+	}
 	for _, tc := range []struct {
 		name     string
 		request  string
@@ -161,16 +164,18 @@ func TestOpenAIReasoningEffortPolicyForCompositeTarget(t *testing.T) {
 		{name: "default medium", request: `{"model":"gpt-5"}`, response: `{"reasoning":{"effort":"medium"}}`, want: "medium"},
 		{name: "disabled thinking none", request: `{"model":"gpt-5","thinking":{"type":"disabled"}}`, response: `{"reasoning":{"effort":"none"}}`, want: "low"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			omittedCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			omittedCtx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
-			omittedCtx.Request = omittedCtx.Request.WithContext(service.WithResolvedTargetPlatform(omittedCtx.Request.Context(), service.PlatformOpenAI))
-			bindOpenAIReasoningEffortPolicyForMessagesRequest(omittedCtx, synthesizedAPIKey, []byte(tc.request))
-			got, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(omittedCtx.Request.Context(), []byte(tc.response))
-			require.NoError(t, err)
-			require.Equal(t, tc.want != "medium", changed)
-			require.Equal(t, tc.want, gjson.GetBytes(got, "reasoning.effort").String())
-		})
+		for _, path := range policyPaths {
+			t.Run(tc.name+"/"+path.name, func(t *testing.T) {
+				omittedCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				omittedCtx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+				omittedCtx.Request = omittedCtx.Request.WithContext(service.WithResolvedTargetPlatform(omittedCtx.Request.Context(), service.PlatformOpenAI))
+				require.NoError(t, path.load(omittedCtx, synthesizedAPIKey, []byte(tc.request)))
+				got, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(omittedCtx.Request.Context(), []byte(tc.response))
+				require.NoError(t, err)
+				require.Equal(t, tc.want != "medium", changed)
+				require.Equal(t, tc.want, gjson.GetBytes(got, "reasoning.effort").String())
+			})
+		}
 	}
 
 	denyGroup := *group

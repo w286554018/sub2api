@@ -1,6 +1,7 @@
+import { buildCodexModelCatalogUrl } from '@/api/codex'
 import type { GroupPlatform } from '@/types'
 import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
-import { encodeUtf8Base64 } from '@/utils/codexQuickConfig'
+import { encodeUtf8Base64, escapeTomlBasicString } from '@/utils/codexQuickConfig'
 
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-6.1-sol'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
@@ -24,11 +25,8 @@ export interface CcSwitchImportDeeplinkInput {
 
 /**
  * Balance query CC Switch runs against the imported provider. CC Switch fills
- * `{{baseUrl}}` with the provider's base URL as stored — Codex and Grok imports
- * carry a trailing `/v1` (see `withV1Endpoint`), Claude ones do not, and users
- * may edit it either way afterwards — then evaluates the script, so the URL
- * strips an existing `/v1` instead of blindly appending one (`/v1/v1/usage`
- * is a 404 and CC Switch shows "query failed").
+ * `{{baseUrl}}` with the provider's stored base URL. Strip any trailing
+ * `/v1` before building the usage endpoint.
  */
 export const CC_SWITCH_USAGE_SCRIPT = `({
     request: {
@@ -72,7 +70,7 @@ export function resolveCcSwitchImportConfig(
         app: 'codex',
         // CC Switch's Codex provider appends the OpenAI-compatible path itself.
         // Passing /v1 here can make the client request /v1/v1/....
-        endpoint: withoutTrailingSlashes(baseUrl),
+        endpoint: withoutTrailingSlashes(baseUrl.trim()),
         model: OPENAI_CC_SWITCH_CODEX_MODEL
       }
     case 'gemini':
@@ -116,16 +114,19 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
   if (config.app === 'codex') {
     // CC Switch's embedded-config import preserves provider auth and headers.
     // It deliberately leaves global [features] settings to the user.
+    const model = escapeTomlBasicString(config.model ?? OPENAI_CC_SWITCH_CODEX_MODEL)
     const codexConfig = `model_provider = "sub2api"
-model = ${JSON.stringify(config.model)}
+model = "${model}"
+review_model = "${model}"
 web_search = "live"
 model_reasoning_effort = "high"
 disable_response_storage = true
 service_tier = "fast"
 
 [model_providers.sub2api]
-name = ${JSON.stringify(input.providerName)}
-base_url = ${JSON.stringify(config.endpoint)}
+name = "${escapeTomlBasicString(input.providerName)}"
+base_url = "${escapeTomlBasicString(config.endpoint)}"
+model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(config.endpoint))}"
 wire_api = "responses"
 ${buildCodexApiKeyAuthConfig(input.apiKey)}
 `

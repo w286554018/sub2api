@@ -568,7 +568,6 @@ func (s *AccountTokenGuardService) Start() {
 }
 
 func (s *AccountTokenGuardService) Stop() {
-	s.clearTwoFALogins()
 	s.lifecycle.Lock()
 	if s.cancel == nil {
 		s.lifecycle.Unlock()

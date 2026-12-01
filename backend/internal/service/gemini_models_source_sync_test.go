@@ -22,7 +22,7 @@ func TestSourceSyncGeminiModelsObserveQualityOnce(t *testing.T) {
 			rdb := queuetest.NewClient(mr.Addr())
 			t.Cleanup(func() { _ = rdb.Close() })
 			repo := &immediateQualityAccountRepo{}
-			limiter := ProvideRateLimitService(repo, nil, &config.Config{}, nil, nil, nil, nil, nil, nil, nil, nil, rdb)
+			limiter := ProvideRateLimitService(repo, nil, &config.Config{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, rdb)
 			t.Cleanup(func() { _ = limiter.qualityTrigger.queue.Close() })
 			upstream := &httpUpstreamRecorder{resp: vertexModelsJSONResponse(http.StatusServiceUnavailable, `{"error":{"code":503}}`)}
 			svc := newGeminiModelsEndpointsTestService(nil, upstream)

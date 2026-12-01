@@ -53,7 +53,6 @@ func TestBuildBedrockTestPayload_Temperature(t *testing.T) {
 		})
 	}
 }
-
 func TestBuildBedrockTestPayload_Prompt(t *testing.T) {
 	const model = "us.anthropic.claude-opus-4-8-v1"
 	for _, tt := range []struct {

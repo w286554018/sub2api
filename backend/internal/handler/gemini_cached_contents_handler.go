@@ -227,12 +227,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			accountReleaseFunc()
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 			middleware.MarkIngressRejected(c, middleware.IngressRejectLongContextDisabled)
-			code := "context_unverifiable"
-			var policyErr *service.APIKeyLongContextError
-			if errors.As(err, &policyErr) {
-				code = policyErr.Code
-			}
-			googleErrorWithType(c, http.StatusBadRequest, "invalid_request_error", code, err.Error())
+			googleErrorWithType(c, http.StatusBadRequest, "invalid_request_error", service.APIKeyContextLengthExceededCode, service.APIKeyContextLengthExceededMessage)
 			return
 		}
 		usageFields := clientRequestedUsageFields(c, channelMapping, reqModel, mappedModel)
@@ -259,6 +254,10 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			return
 		}
 
+		if gateErr := service.CheckUpstreamModeration(c.Request.Context(), c, account); gateErr != nil {
+			accountReleaseFunc()
+			return
+		}
 		upstream, err := svc.CreateUpstream(c.Request.Context(), account, req, mappedModel, publicID, ttl)
 		accountReleaseFunc()
 		if err != nil {

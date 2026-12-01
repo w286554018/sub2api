@@ -39,6 +39,13 @@ type PrereadBody struct {
 	reader *bytes.Reader
 }
 
+type decodedBodyLimitKey struct{}
+
+// WithDecodedBodyLimit applies a route's wire limit to decompression as well.
+func WithDecodedBodyLimit(ctx context.Context, maxBytes int64) context.Context {
+	return context.WithValue(ctx, decodedBodyLimitKey{}, maxBytes)
+}
+
 // NewPrereadBody 包装一段已读取的请求体。
 func NewPrereadBody(body []byte) *PrereadBody {
 	return &PrereadBody{body: body, reader: bytes.NewReader(body)}
@@ -260,6 +267,9 @@ func decompressRequestBodyWithBudget(ctx context.Context, encoding string, raw [
 	if len(decodedLimits) > 0 && decodedLimits[0] > 0 {
 		limit = decodedLimits[0]
 	}
+	if routeLimit, ok := ctx.Value(decodedBodyLimitKey{}).(int64); ok && routeLimit > 0 {
+		limit = min(limit, routeLimit)
+	}
 	var reader io.Reader
 	switch encoding {
 	case "zstd":
@@ -399,6 +409,11 @@ func isJSONControlByte(b byte) bool {
 	return b < 0x20 || b == 0x7f
 }
 
+func appendJSONUnicodeEscape(dst []byte, b byte) []byte {
+	const hex = "0123456789abcdef"
+	return append(dst, '\\', 'u', '0', '0', hex[b>>4], hex[b&0x0f])
+}
+
 func hasJSONControlBytes(body []byte) bool {
 	const ones, high = uint64(0x0101010101010101), uint64(0x8080808080808080)
 	for len(body) >= 8 {
@@ -417,9 +432,4 @@ func hasJSONControlBytes(body []byte) bool {
 		}
 	}
 	return false
-}
-
-func appendJSONUnicodeEscape(dst []byte, b byte) []byte {
-	const hex = "0123456789abcdef"
-	return append(dst, '\\', 'u', '0', '0', hex[b>>4], hex[b&0x0f])
 }

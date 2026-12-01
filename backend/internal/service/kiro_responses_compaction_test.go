@@ -26,8 +26,15 @@ func anthropicStopSSE(text, stopReason string, outputTokens int) string {
 		`event: content_block_start`,
 		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":` + string(block) + `}}`,
 		``,
+		`event: content_block_stop`,
+		`data: {"type":"content_block_stop","index":0}`,
+		``,
 		`event: message_delta`,
 		fmt.Sprintf(`data: {"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":%d}}`, stopReason, outputTokens),
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
 		``,
 	}, "\n")
 }
@@ -197,6 +204,7 @@ func TestCompactionRetrySafetyRejectionReturnsForbidden(t *testing.T) {
 	require.Nil(t, result)
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Equal(t, 1, calls)
+	require.Equal(t, "blocked", gjson.Get(rec.Body.String(), "error.message").String())
 	require.NotContains(t, rec.Body.String(), `"type":"compaction"`)
 }
 

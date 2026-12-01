@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import { createPinia } from 'pinia'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import AutoConfigHistory from '../AutoConfigHistory.vue'
 import { chooseSelectOption } from '@/__tests__/helpers/select'
@@ -22,7 +23,7 @@ const event = (id: number, kind: AutoConfigEvent['kind'] = 'concurrency_upgraded
 })
 let wrapper: VueWrapper | undefined
 function render() {
-  wrapper = mount(AutoConfigHistory, { props: { refreshKey: 0 } })
+  wrapper = mount(AutoConfigHistory, { props: { refreshKey: 0 }, global: { plugins: [createPinia()] } })
   return wrapper
 }
 beforeEach(() => {
@@ -32,6 +33,16 @@ beforeEach(() => {
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 describe('AutoConfigHistory', () => {
+  it('shows the five actual HTTP rejections as the model restriction reason', async () => {
+    const row = event(42, 'oauth429_review_completed')
+    row.details.oauth429 = { model: 'example', trigger_id: 'fixture', reason: 'five_consecutive_429', model_blocked: true,
+      runs: Array.from({ length: 5 }, (_, i) => ({ id: 'run-' + i, result_id: 'result-' + i, verdict: 'rate_limited' })) }
+    vi.mocked(getAutoConfigEvents).mockResolvedValue({ items: [row], has_more: false })
+    const view = render()
+    await flushPromises()
+    expect(view.text()).toContain('追加测试连续 5 次 429')
+    expect(view.text()).toContain('已限制该模型')
+  })
   it('shows only the applied degradation actions and reads legacy events as concurrency plus models', async () => {
     const legacy = event(13, 'degradation_applied')
     legacy.details.degradation = { revision:'legacy',models:['gpt-6-luna'],threshold_percent:50,degradation_percent:60,quality_samples:10,window_start:'start',window_end:'end',concurrency_cap:6 }
@@ -140,4 +151,13 @@ describe('AutoConfigHistory', () => {
     state.auth.user.role = 'user'; render(); await flushPromises()
     expect(getAutoConfigEvents).not.toHaveBeenCalled()
   })
+})
+
+it('shows HTTP evidence without presenting absent probe verdicts as a threshold breach', async () => {
+ const e=event(15,'degradation_applied')
+ e.details.degradation={revision:'fixture',models:[],threshold_percent:9,degradation_percent:0,quality_samples:0,window_start:'start',window_end:'end',concurrency_cap:6,trigger_reason:'upstream_429',upstream_error:{source:'process_local_http_responses',total:25,failures:20,rate_limited:16,percent:80,observed_since:'start',window_complete:false},upstream_error_threshold_percent:80,upstream_429_share_threshold_percent:80}
+ vi.mocked(getAutoConfigEvents).mockResolvedValue({items:[e],has_more:false})
+ const w=render();await flushPromises()
+ expect(w.text()).toContain('错误 20/25');expect(w.text()).toContain('429 16/20')
+ expect(w.text()).not.toContain('0% ≥ 9%')
 })

@@ -126,56 +126,58 @@ const (
 // APIKeyMutation represents an operation that mutates the APIKey nodes in the graph.
 type APIKeyMutation struct {
 	config
-	op                   Op
-	typ                  string
-	id                   *int64
-	created_at           *time.Time
-	updated_at           *time.Time
-	deleted_at           *time.Time
-	concurrency_limit    *int
-	addconcurrency_limit *int
-	key                  *string
-	name                 *string
-	status               *string
-	model_mapping        *map[string]string
-	reasoning_effort     *string
-	allow_long_context   *bool
-	last_used_at         *time.Time
-	ip_whitelist         *[]string
-	appendip_whitelist   []string
-	ip_blacklist         *[]string
-	appendip_blacklist   []string
-	quota                *float64
-	addquota             *float64
-	quota_used           *float64
-	addquota_used        *float64
-	expires_at           *time.Time
-	rate_limit_5h        *float64
-	addrate_limit_5h     *float64
-	rate_limit_1d        *float64
-	addrate_limit_1d     *float64
-	rate_limit_7d        *float64
-	addrate_limit_7d     *float64
-	usage_5h             *float64
-	addusage_5h          *float64
-	usage_1d             *float64
-	addusage_1d          *float64
-	usage_7d             *float64
-	addusage_7d          *float64
-	window_5h_start      *time.Time
-	window_1d_start      *time.Time
-	window_7d_start      *time.Time
-	clearedFields        map[string]struct{}
-	user                 *int64
-	cleareduser          bool
-	group                *int64
-	clearedgroup         bool
-	usage_logs           map[int64]struct{}
-	removedusage_logs    map[int64]struct{}
-	clearedusage_logs    bool
-	done                 bool
-	oldValue             func(context.Context) (*APIKey, error)
-	predicates           []predicate.APIKey
+	op                     Op
+	typ                    string
+	id                     *int64
+	created_at             *time.Time
+	updated_at             *time.Time
+	deleted_at             *time.Time
+	concurrency_limit      *int
+	addconcurrency_limit   *int
+	key                    *string
+	name                   *string
+	status                 *string
+	model_mapping          *map[string]string
+	reasoning_effort       *string
+	allow_long_context     *bool
+	context_token_limit    *int
+	addcontext_token_limit *int
+	last_used_at           *time.Time
+	ip_whitelist           *[]string
+	appendip_whitelist     []string
+	ip_blacklist           *[]string
+	appendip_blacklist     []string
+	quota                  *float64
+	addquota               *float64
+	quota_used             *float64
+	addquota_used          *float64
+	expires_at             *time.Time
+	rate_limit_5h          *float64
+	addrate_limit_5h       *float64
+	rate_limit_1d          *float64
+	addrate_limit_1d       *float64
+	rate_limit_7d          *float64
+	addrate_limit_7d       *float64
+	usage_5h               *float64
+	addusage_5h            *float64
+	usage_1d               *float64
+	addusage_1d            *float64
+	usage_7d               *float64
+	addusage_7d            *float64
+	window_5h_start        *time.Time
+	window_1d_start        *time.Time
+	window_7d_start        *time.Time
+	clearedFields          map[string]struct{}
+	user                   *int64
+	cleareduser            bool
+	group                  *int64
+	clearedgroup           bool
+	usage_logs             map[int64]struct{}
+	removedusage_logs      map[int64]struct{}
+	clearedusage_logs      bool
+	done                   bool
+	oldValue               func(context.Context) (*APIKey, error)
+	predicates             []predicate.APIKey
 }
 
 var _ ent.Mutation = (*APIKeyMutation)(nil)
@@ -752,6 +754,62 @@ func (m *APIKeyMutation) OldAllowLongContext(ctx context.Context) (v bool, err e
 // ResetAllowLongContext resets all changes to the "allow_long_context" field.
 func (m *APIKeyMutation) ResetAllowLongContext() {
 	m.allow_long_context = nil
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (m *APIKeyMutation) SetContextTokenLimit(i int) {
+	m.context_token_limit = &i
+	m.addcontext_token_limit = nil
+}
+
+// ContextTokenLimit returns the value of the "context_token_limit" field in the mutation.
+func (m *APIKeyMutation) ContextTokenLimit() (r int, exists bool) {
+	v := m.context_token_limit
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldContextTokenLimit returns the old "context_token_limit" field's value of the APIKey entity.
+// If the APIKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *APIKeyMutation) OldContextTokenLimit(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldContextTokenLimit is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldContextTokenLimit requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldContextTokenLimit: %w", err)
+	}
+	return oldValue.ContextTokenLimit, nil
+}
+
+// AddContextTokenLimit adds i to the "context_token_limit" field.
+func (m *APIKeyMutation) AddContextTokenLimit(i int) {
+	if m.addcontext_token_limit != nil {
+		*m.addcontext_token_limit += i
+	} else {
+		m.addcontext_token_limit = &i
+	}
+}
+
+// AddedContextTokenLimit returns the value that was added to the "context_token_limit" field in this mutation.
+func (m *APIKeyMutation) AddedContextTokenLimit() (r int, exists bool) {
+	v := m.addcontext_token_limit
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetContextTokenLimit resets all changes to the "context_token_limit" field.
+func (m *APIKeyMutation) ResetContextTokenLimit() {
+	m.context_token_limit = nil
+	m.addcontext_token_limit = nil
 }
 
 // SetLastUsedAt sets the "last_used_at" field.
@@ -1719,7 +1777,7 @@ func (m *APIKeyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *APIKeyMutation) Fields() []string {
-	fields := make([]string, 0, 27)
+	fields := make([]string, 0, 28)
 	if m.created_at != nil {
 		fields = append(fields, apikey.FieldCreatedAt)
 	}
@@ -1755,6 +1813,9 @@ func (m *APIKeyMutation) Fields() []string {
 	}
 	if m.allow_long_context != nil {
 		fields = append(fields, apikey.FieldAllowLongContext)
+	}
+	if m.context_token_limit != nil {
+		fields = append(fields, apikey.FieldContextTokenLimit)
 	}
 	if m.last_used_at != nil {
 		fields = append(fields, apikey.FieldLastUsedAt)
@@ -1833,6 +1894,8 @@ func (m *APIKeyMutation) Field(name string) (ent.Value, bool) {
 		return m.ReasoningEffort()
 	case apikey.FieldAllowLongContext:
 		return m.AllowLongContext()
+	case apikey.FieldContextTokenLimit:
+		return m.ContextTokenLimit()
 	case apikey.FieldLastUsedAt:
 		return m.LastUsedAt()
 	case apikey.FieldIPWhitelist:
@@ -1896,6 +1959,8 @@ func (m *APIKeyMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldReasoningEffort(ctx)
 	case apikey.FieldAllowLongContext:
 		return m.OldAllowLongContext(ctx)
+	case apikey.FieldContextTokenLimit:
+		return m.OldContextTokenLimit(ctx)
 	case apikey.FieldLastUsedAt:
 		return m.OldLastUsedAt(ctx)
 	case apikey.FieldIPWhitelist:
@@ -2019,6 +2084,13 @@ func (m *APIKeyMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetAllowLongContext(v)
 		return nil
+	case apikey.FieldContextTokenLimit:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetContextTokenLimit(v)
+		return nil
 	case apikey.FieldLastUsedAt:
 		v, ok := value.(time.Time)
 		if !ok {
@@ -2135,6 +2207,9 @@ func (m *APIKeyMutation) AddedFields() []string {
 	if m.addconcurrency_limit != nil {
 		fields = append(fields, apikey.FieldConcurrencyLimit)
 	}
+	if m.addcontext_token_limit != nil {
+		fields = append(fields, apikey.FieldContextTokenLimit)
+	}
 	if m.addquota != nil {
 		fields = append(fields, apikey.FieldQuota)
 	}
@@ -2169,6 +2244,8 @@ func (m *APIKeyMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case apikey.FieldConcurrencyLimit:
 		return m.AddedConcurrencyLimit()
+	case apikey.FieldContextTokenLimit:
+		return m.AddedContextTokenLimit()
 	case apikey.FieldQuota:
 		return m.AddedQuota()
 	case apikey.FieldQuotaUsed:
@@ -2200,6 +2277,13 @@ func (m *APIKeyMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddConcurrencyLimit(v)
+		return nil
+	case apikey.FieldContextTokenLimit:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddContextTokenLimit(v)
 		return nil
 	case apikey.FieldQuota:
 		v, ok := value.(float64)
@@ -2376,6 +2460,9 @@ func (m *APIKeyMutation) ResetField(name string) error {
 		return nil
 	case apikey.FieldAllowLongContext:
 		m.ResetAllowLongContext()
+		return nil
+	case apikey.FieldContextTokenLimit:
+		m.ResetContextTokenLimit()
 		return nil
 	case apikey.FieldLastUsedAt:
 		m.ResetLastUsedAt()
@@ -22701,6 +22788,7 @@ type GroupMutation struct {
 	force_openai_fast                       *bool
 	force_openai_ultrafast                  *bool
 	free_openai_fast                        *bool
+	free_openai_ultrafast                   *bool
 	require_oauth_only                      *bool
 	require_privacy_set                     *bool
 	default_mapped_model                    *string
@@ -25789,6 +25877,42 @@ func (m *GroupMutation) ResetFreeOpenaiFast() {
 	m.free_openai_fast = nil
 }
 
+// SetFreeOpenaiUltrafast sets the "free_openai_ultrafast" field.
+func (m *GroupMutation) SetFreeOpenaiUltrafast(b bool) {
+	m.free_openai_ultrafast = &b
+}
+
+// FreeOpenaiUltrafast returns the value of the "free_openai_ultrafast" field in the mutation.
+func (m *GroupMutation) FreeOpenaiUltrafast() (r bool, exists bool) {
+	v := m.free_openai_ultrafast
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFreeOpenaiUltrafast returns the old "free_openai_ultrafast" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldFreeOpenaiUltrafast(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFreeOpenaiUltrafast is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFreeOpenaiUltrafast requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFreeOpenaiUltrafast: %w", err)
+	}
+	return oldValue.FreeOpenaiUltrafast, nil
+}
+
+// ResetFreeOpenaiUltrafast resets all changes to the "free_openai_ultrafast" field.
+func (m *GroupMutation) ResetFreeOpenaiUltrafast() {
+	m.free_openai_ultrafast = nil
+}
+
 // SetRequireOauthOnly sets the "require_oauth_only" field.
 func (m *GroupMutation) SetRequireOauthOnly(b bool) {
 	m.require_oauth_only = &b
@@ -27058,7 +27182,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 80)
+	fields := make([]string, 0, 81)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -27235,6 +27359,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.free_openai_fast != nil {
 		fields = append(fields, group.FieldFreeOpenaiFast)
+	}
+	if m.free_openai_ultrafast != nil {
+		fields = append(fields, group.FieldFreeOpenaiUltrafast)
 	}
 	if m.require_oauth_only != nil {
 		fields = append(fields, group.FieldRequireOauthOnly)
@@ -27425,6 +27552,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ForceOpenaiUltrafast()
 	case group.FieldFreeOpenaiFast:
 		return m.FreeOpenaiFast()
+	case group.FieldFreeOpenaiUltrafast:
+		return m.FreeOpenaiUltrafast()
 	case group.FieldRequireOauthOnly:
 		return m.RequireOauthOnly()
 	case group.FieldRequirePrivacySet:
@@ -27594,6 +27723,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldForceOpenaiUltrafast(ctx)
 	case group.FieldFreeOpenaiFast:
 		return m.OldFreeOpenaiFast(ctx)
+	case group.FieldFreeOpenaiUltrafast:
+		return m.OldFreeOpenaiUltrafast(ctx)
 	case group.FieldRequireOauthOnly:
 		return m.OldRequireOauthOnly(ctx)
 	case group.FieldRequirePrivacySet:
@@ -28057,6 +28188,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetFreeOpenaiFast(v)
+		return nil
+	case group.FieldFreeOpenaiUltrafast:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFreeOpenaiUltrafast(v)
 		return nil
 	case group.FieldRequireOauthOnly:
 		v, ok := value.(bool)
@@ -28940,6 +29078,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldFreeOpenaiFast:
 		m.ResetFreeOpenaiFast()
+		return nil
+	case group.FieldFreeOpenaiUltrafast:
+		m.ResetFreeOpenaiUltrafast()
 		return nil
 	case group.FieldRequireOauthOnly:
 		m.ResetRequireOauthOnly()
@@ -42051,6 +42192,9 @@ type PaymentProviderInstanceMutation struct {
 	sort_order        *int
 	addsort_order     *int
 	limits            *string
+	fee_rate          *float64
+	addfee_rate       *float64
+	method_fee_rates  *map[string]float64
 	refund_enabled    *bool
 	allow_user_refund *bool
 	created_at        *time.Time
@@ -42467,6 +42611,112 @@ func (m *PaymentProviderInstanceMutation) ResetLimits() {
 	m.limits = nil
 }
 
+// SetFeeRate sets the "fee_rate" field.
+func (m *PaymentProviderInstanceMutation) SetFeeRate(f float64) {
+	m.fee_rate = &f
+	m.addfee_rate = nil
+}
+
+// FeeRate returns the value of the "fee_rate" field in the mutation.
+func (m *PaymentProviderInstanceMutation) FeeRate() (r float64, exists bool) {
+	v := m.fee_rate
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFeeRate returns the old "fee_rate" field's value of the PaymentProviderInstance entity.
+// If the PaymentProviderInstance object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentProviderInstanceMutation) OldFeeRate(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFeeRate is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFeeRate requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFeeRate: %w", err)
+	}
+	return oldValue.FeeRate, nil
+}
+
+// AddFeeRate adds f to the "fee_rate" field.
+func (m *PaymentProviderInstanceMutation) AddFeeRate(f float64) {
+	if m.addfee_rate != nil {
+		*m.addfee_rate += f
+	} else {
+		m.addfee_rate = &f
+	}
+}
+
+// AddedFeeRate returns the value that was added to the "fee_rate" field in this mutation.
+func (m *PaymentProviderInstanceMutation) AddedFeeRate() (r float64, exists bool) {
+	v := m.addfee_rate
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearFeeRate clears the value of the "fee_rate" field.
+func (m *PaymentProviderInstanceMutation) ClearFeeRate() {
+	m.fee_rate = nil
+	m.addfee_rate = nil
+	m.clearedFields[paymentproviderinstance.FieldFeeRate] = struct{}{}
+}
+
+// FeeRateCleared returns if the "fee_rate" field was cleared in this mutation.
+func (m *PaymentProviderInstanceMutation) FeeRateCleared() bool {
+	_, ok := m.clearedFields[paymentproviderinstance.FieldFeeRate]
+	return ok
+}
+
+// ResetFeeRate resets all changes to the "fee_rate" field.
+func (m *PaymentProviderInstanceMutation) ResetFeeRate() {
+	m.fee_rate = nil
+	m.addfee_rate = nil
+	delete(m.clearedFields, paymentproviderinstance.FieldFeeRate)
+}
+
+// SetMethodFeeRates sets the "method_fee_rates" field.
+func (m *PaymentProviderInstanceMutation) SetMethodFeeRates(value map[string]float64) {
+	m.method_fee_rates = &value
+}
+
+// MethodFeeRates returns the value of the "method_fee_rates" field in the mutation.
+func (m *PaymentProviderInstanceMutation) MethodFeeRates() (r map[string]float64, exists bool) {
+	v := m.method_fee_rates
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMethodFeeRates returns the old "method_fee_rates" field's value of the PaymentProviderInstance entity.
+// If the PaymentProviderInstance object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentProviderInstanceMutation) OldMethodFeeRates(ctx context.Context) (v map[string]float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMethodFeeRates is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMethodFeeRates requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMethodFeeRates: %w", err)
+	}
+	return oldValue.MethodFeeRates, nil
+}
+
+// ResetMethodFeeRates resets all changes to the "method_fee_rates" field.
+func (m *PaymentProviderInstanceMutation) ResetMethodFeeRates() {
+	m.method_fee_rates = nil
+}
+
 // SetRefundEnabled sets the "refund_enabled" field.
 func (m *PaymentProviderInstanceMutation) SetRefundEnabled(b bool) {
 	m.refund_enabled = &b
@@ -42645,7 +42895,7 @@ func (m *PaymentProviderInstanceMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PaymentProviderInstanceMutation) Fields() []string {
-	fields := make([]string, 0, 12)
+	fields := make([]string, 0, 14)
 	if m.provider_key != nil {
 		fields = append(fields, paymentproviderinstance.FieldProviderKey)
 	}
@@ -42669,6 +42919,12 @@ func (m *PaymentProviderInstanceMutation) Fields() []string {
 	}
 	if m.limits != nil {
 		fields = append(fields, paymentproviderinstance.FieldLimits)
+	}
+	if m.fee_rate != nil {
+		fields = append(fields, paymentproviderinstance.FieldFeeRate)
+	}
+	if m.method_fee_rates != nil {
+		fields = append(fields, paymentproviderinstance.FieldMethodFeeRates)
 	}
 	if m.refund_enabled != nil {
 		fields = append(fields, paymentproviderinstance.FieldRefundEnabled)
@@ -42706,6 +42962,10 @@ func (m *PaymentProviderInstanceMutation) Field(name string) (ent.Value, bool) {
 		return m.SortOrder()
 	case paymentproviderinstance.FieldLimits:
 		return m.Limits()
+	case paymentproviderinstance.FieldFeeRate:
+		return m.FeeRate()
+	case paymentproviderinstance.FieldMethodFeeRates:
+		return m.MethodFeeRates()
 	case paymentproviderinstance.FieldRefundEnabled:
 		return m.RefundEnabled()
 	case paymentproviderinstance.FieldAllowUserRefund:
@@ -42739,6 +42999,10 @@ func (m *PaymentProviderInstanceMutation) OldField(ctx context.Context, name str
 		return m.OldSortOrder(ctx)
 	case paymentproviderinstance.FieldLimits:
 		return m.OldLimits(ctx)
+	case paymentproviderinstance.FieldFeeRate:
+		return m.OldFeeRate(ctx)
+	case paymentproviderinstance.FieldMethodFeeRates:
+		return m.OldMethodFeeRates(ctx)
 	case paymentproviderinstance.FieldRefundEnabled:
 		return m.OldRefundEnabled(ctx)
 	case paymentproviderinstance.FieldAllowUserRefund:
@@ -42812,6 +43076,20 @@ func (m *PaymentProviderInstanceMutation) SetField(name string, value ent.Value)
 		}
 		m.SetLimits(v)
 		return nil
+	case paymentproviderinstance.FieldFeeRate:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFeeRate(v)
+		return nil
+	case paymentproviderinstance.FieldMethodFeeRates:
+		v, ok := value.(map[string]float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMethodFeeRates(v)
+		return nil
 	case paymentproviderinstance.FieldRefundEnabled:
 		v, ok := value.(bool)
 		if !ok {
@@ -42851,6 +43129,9 @@ func (m *PaymentProviderInstanceMutation) AddedFields() []string {
 	if m.addsort_order != nil {
 		fields = append(fields, paymentproviderinstance.FieldSortOrder)
 	}
+	if m.addfee_rate != nil {
+		fields = append(fields, paymentproviderinstance.FieldFeeRate)
+	}
 	return fields
 }
 
@@ -42861,6 +43142,8 @@ func (m *PaymentProviderInstanceMutation) AddedField(name string) (ent.Value, bo
 	switch name {
 	case paymentproviderinstance.FieldSortOrder:
 		return m.AddedSortOrder()
+	case paymentproviderinstance.FieldFeeRate:
+		return m.AddedFeeRate()
 	}
 	return nil, false
 }
@@ -42877,6 +43160,13 @@ func (m *PaymentProviderInstanceMutation) AddField(name string, value ent.Value)
 		}
 		m.AddSortOrder(v)
 		return nil
+	case paymentproviderinstance.FieldFeeRate:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFeeRate(v)
+		return nil
 	}
 	return fmt.Errorf("unknown PaymentProviderInstance numeric field %s", name)
 }
@@ -42884,7 +43174,11 @@ func (m *PaymentProviderInstanceMutation) AddField(name string, value ent.Value)
 // ClearedFields returns all nullable fields that were cleared during this
 // mutation.
 func (m *PaymentProviderInstanceMutation) ClearedFields() []string {
-	return nil
+	var fields []string
+	if m.FieldCleared(paymentproviderinstance.FieldFeeRate) {
+		fields = append(fields, paymentproviderinstance.FieldFeeRate)
+	}
+	return fields
 }
 
 // FieldCleared returns a boolean indicating if a field with the given name was
@@ -42897,6 +43191,11 @@ func (m *PaymentProviderInstanceMutation) FieldCleared(name string) bool {
 // ClearField clears the value of the field with the given name. It returns an
 // error if the field is not defined in the schema.
 func (m *PaymentProviderInstanceMutation) ClearField(name string) error {
+	switch name {
+	case paymentproviderinstance.FieldFeeRate:
+		m.ClearFeeRate()
+		return nil
+	}
 	return fmt.Errorf("unknown PaymentProviderInstance nullable field %s", name)
 }
 
@@ -42927,6 +43226,12 @@ func (m *PaymentProviderInstanceMutation) ResetField(name string) error {
 		return nil
 	case paymentproviderinstance.FieldLimits:
 		m.ResetLimits()
+		return nil
+	case paymentproviderinstance.FieldFeeRate:
+		m.ResetFeeRate()
+		return nil
+	case paymentproviderinstance.FieldMethodFeeRates:
+		m.ResetMethodFeeRates()
 		return nil
 	case paymentproviderinstance.FieldRefundEnabled:
 		m.ResetRefundEnabled()
@@ -54631,6 +54936,7 @@ type UsageLogMutation struct {
 	op                           Op
 	typ                          string
 	id                           *int64
+	platform                     *string
 	request_id                   *string
 	model                        *string
 	requested_model              *string
@@ -54699,6 +55005,7 @@ type UsageLogMutation struct {
 	video_duration_seconds       *int
 	addvideo_duration_seconds    *int
 	cache_ttl_overridden         *bool
+	customer_cost_details        *map[string]interface{}
 	queue_timing                 *map[string]interface{}
 	created_at                   *time.Time
 	clearedFields                map[string]struct{}
@@ -54813,6 +55120,55 @@ func (m *UsageLogMutation) IDs(ctx context.Context) ([]int64, error) {
 	default:
 		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
 	}
+}
+
+// SetPlatform sets the "platform" field.
+func (m *UsageLogMutation) SetPlatform(s string) {
+	m.platform = &s
+}
+
+// Platform returns the value of the "platform" field in the mutation.
+func (m *UsageLogMutation) Platform() (r string, exists bool) {
+	v := m.platform
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlatform returns the old "platform" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldPlatform(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlatform is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlatform requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlatform: %w", err)
+	}
+	return oldValue.Platform, nil
+}
+
+// ClearPlatform clears the value of the "platform" field.
+func (m *UsageLogMutation) ClearPlatform() {
+	m.platform = nil
+	m.clearedFields[usagelog.FieldPlatform] = struct{}{}
+}
+
+// PlatformCleared returns if the "platform" field was cleared in this mutation.
+func (m *UsageLogMutation) PlatformCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldPlatform]
+	return ok
+}
+
+// ResetPlatform resets all changes to the "platform" field.
+func (m *UsageLogMutation) ResetPlatform() {
+	m.platform = nil
+	delete(m.clearedFields, usagelog.FieldPlatform)
 }
 
 // SetUserID sets the "user_id" field.
@@ -57364,6 +57720,55 @@ func (m *UsageLogMutation) ResetCacheTTLOverridden() {
 	m.cache_ttl_overridden = nil
 }
 
+// SetCustomerCostDetails sets the "customer_cost_details" field.
+func (m *UsageLogMutation) SetCustomerCostDetails(value map[string]interface{}) {
+	m.customer_cost_details = &value
+}
+
+// CustomerCostDetails returns the value of the "customer_cost_details" field in the mutation.
+func (m *UsageLogMutation) CustomerCostDetails() (r map[string]interface{}, exists bool) {
+	v := m.customer_cost_details
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCustomerCostDetails returns the old "customer_cost_details" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldCustomerCostDetails(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCustomerCostDetails is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCustomerCostDetails requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCustomerCostDetails: %w", err)
+	}
+	return oldValue.CustomerCostDetails, nil
+}
+
+// ClearCustomerCostDetails clears the value of the "customer_cost_details" field.
+func (m *UsageLogMutation) ClearCustomerCostDetails() {
+	m.customer_cost_details = nil
+	m.clearedFields[usagelog.FieldCustomerCostDetails] = struct{}{}
+}
+
+// CustomerCostDetailsCleared returns if the "customer_cost_details" field was cleared in this mutation.
+func (m *UsageLogMutation) CustomerCostDetailsCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldCustomerCostDetails]
+	return ok
+}
+
+// ResetCustomerCostDetails resets all changes to the "customer_cost_details" field.
+func (m *UsageLogMutation) ResetCustomerCostDetails() {
+	m.customer_cost_details = nil
+	delete(m.clearedFields, usagelog.FieldCustomerCostDetails)
+}
+
 // SetQueueTiming sets the "queue_timing" field.
 func (m *UsageLogMutation) SetQueueTiming(value map[string]interface{}) {
 	m.queue_timing = &value
@@ -57618,7 +58023,10 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 51)
+	fields := make([]string, 0, 53)
+	if m.platform != nil {
+		fields = append(fields, usagelog.FieldPlatform)
+	}
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -57766,6 +58174,9 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.cache_ttl_overridden != nil {
 		fields = append(fields, usagelog.FieldCacheTTLOverridden)
 	}
+	if m.customer_cost_details != nil {
+		fields = append(fields, usagelog.FieldCustomerCostDetails)
+	}
 	if m.queue_timing != nil {
 		fields = append(fields, usagelog.FieldQueueTiming)
 	}
@@ -57780,6 +58191,8 @@ func (m *UsageLogMutation) Fields() []string {
 // schema.
 func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 	switch name {
+	case usagelog.FieldPlatform:
+		return m.Platform()
 	case usagelog.FieldUserID:
 		return m.UserID()
 	case usagelog.FieldAPIKeyID:
@@ -57878,6 +58291,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.VideoDurationSeconds()
 	case usagelog.FieldCacheTTLOverridden:
 		return m.CacheTTLOverridden()
+	case usagelog.FieldCustomerCostDetails:
+		return m.CustomerCostDetails()
 	case usagelog.FieldQueueTiming:
 		return m.QueueTiming()
 	case usagelog.FieldCreatedAt:
@@ -57891,6 +58306,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 // database failed.
 func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
 	switch name {
+	case usagelog.FieldPlatform:
+		return m.OldPlatform(ctx)
 	case usagelog.FieldUserID:
 		return m.OldUserID(ctx)
 	case usagelog.FieldAPIKeyID:
@@ -57989,6 +58406,8 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldVideoDurationSeconds(ctx)
 	case usagelog.FieldCacheTTLOverridden:
 		return m.OldCacheTTLOverridden(ctx)
+	case usagelog.FieldCustomerCostDetails:
+		return m.OldCustomerCostDetails(ctx)
 	case usagelog.FieldQueueTiming:
 		return m.OldQueueTiming(ctx)
 	case usagelog.FieldCreatedAt:
@@ -58002,6 +58421,13 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 // type.
 func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 	switch name {
+	case usagelog.FieldPlatform:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlatform(v)
+		return nil
 	case usagelog.FieldUserID:
 		v, ok := value.(int64)
 		if !ok {
@@ -58345,6 +58771,13 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCacheTTLOverridden(v)
 		return nil
+	case usagelog.FieldCustomerCostDetails:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCustomerCostDetails(v)
+		return nil
 	case usagelog.FieldQueueTiming:
 		v, ok := value.(map[string]interface{})
 		if !ok {
@@ -58680,6 +59113,9 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *UsageLogMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(usagelog.FieldPlatform) {
+		fields = append(fields, usagelog.FieldPlatform)
+	}
 	if m.FieldCleared(usagelog.FieldRequestedModel) {
 		fields = append(fields, usagelog.FieldRequestedModel)
 	}
@@ -58749,6 +59185,9 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	if m.FieldCleared(usagelog.FieldVideoDurationSeconds) {
 		fields = append(fields, usagelog.FieldVideoDurationSeconds)
 	}
+	if m.FieldCleared(usagelog.FieldCustomerCostDetails) {
+		fields = append(fields, usagelog.FieldCustomerCostDetails)
+	}
 	if m.FieldCleared(usagelog.FieldQueueTiming) {
 		fields = append(fields, usagelog.FieldQueueTiming)
 	}
@@ -58766,6 +59205,9 @@ func (m *UsageLogMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *UsageLogMutation) ClearField(name string) error {
 	switch name {
+	case usagelog.FieldPlatform:
+		m.ClearPlatform()
+		return nil
 	case usagelog.FieldRequestedModel:
 		m.ClearRequestedModel()
 		return nil
@@ -58835,6 +59277,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 	case usagelog.FieldVideoDurationSeconds:
 		m.ClearVideoDurationSeconds()
 		return nil
+	case usagelog.FieldCustomerCostDetails:
+		m.ClearCustomerCostDetails()
+		return nil
 	case usagelog.FieldQueueTiming:
 		m.ClearQueueTiming()
 		return nil
@@ -58846,6 +59291,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 // It returns an error if the field is not defined in the schema.
 func (m *UsageLogMutation) ResetField(name string) error {
 	switch name {
+	case usagelog.FieldPlatform:
+		m.ResetPlatform()
+		return nil
 	case usagelog.FieldUserID:
 		m.ResetUserID()
 		return nil
@@ -58992,6 +59440,9 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldCacheTTLOverridden:
 		m.ResetCacheTTLOverridden()
+		return nil
+	case usagelog.FieldCustomerCostDetails:
+		m.ResetCustomerCostDetails()
 		return nil
 	case usagelog.FieldQueueTiming:
 		m.ResetQueueTiming()

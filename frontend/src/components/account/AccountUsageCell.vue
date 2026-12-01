@@ -41,6 +41,7 @@
         <div v-if="usageInfo.error" class="text-xs text-amber-600 dark:text-amber-400 truncate max-w-[200px]" :title="usageInfo.error">
           {{ usageInfo.error }}
         </div>
+        <NewFeatureBadge v-if="noticeUserId != null && (estimateWindowTotalCost(usageInfo.five_hour) != null || estimateWindowTotalCost(usageInfo.seven_day) != null)" :notice-id="NEW_FEATURE_NOTICES.claudeWindowCost" :user-id="noticeUserId" />
         <!-- 5h Window -->
         <UsageProgressBar
           v-if="usageInfo.five_hour"
@@ -142,7 +143,7 @@
         </div>
       </div>
       <div
-        v-if="account.type === 'oauth' && (error || usageInfo?.error || usageInfo?.error_code)"
+        v-if="error || usageInfo?.error || usageInfo?.error_code"
         role="alert"
         class="mb-1 text-[10px] text-amber-700 dark:text-amber-300"
       >
@@ -427,6 +428,7 @@
           </svg>
           {{ t('admin.accounts.usageWindow.activeQuery') }}
         </button>
+        <NewFeatureBadge v-if="noticeUserId != null" :notice-id="NEW_FEATURE_NOTICES.antigravityUsageQuery" :user-id="noticeUserId" />
       </div>
     </template>
 
@@ -972,6 +974,11 @@
         :account="account"
         @updated="handleOpenCodeGoUsageUpdated"
       />
+      <!-- Keep PR1070's local usage row; restore a single supported balance cell. -->
+      <CNProviderBalanceCell
+        v-if="account.platform === 'deepseek' && cnBalanceCellVisible && !account.ollama_cloud_usage?.eligible && !account.opencode_go_usage?.eligible"
+        :account="account"
+      />
       <!-- Today stats row (requests, tokens, cost, user_cost) -->
       <div
         v-if="todayStats"
@@ -1030,14 +1037,16 @@
 
       <!-- No data at all -->
       <div
-        v-if="!todayStats && !todayStatsLoading && !hasApiKeyQuota && !account.ollama_cloud_usage?.eligible && !account.opencode_go_usage?.eligible"
+        v-if="!todayStats && !todayStatsLoading && !hasApiKeyQuota && !(account.platform === 'deepseek' && cnBalanceCellVisible) && !account.ollama_cloud_usage?.eligible && !account.opencode_go_usage?.eligible"
         class="text-xs text-gray-400"
       >-</div>
     </div>
   </div>
+  <AccountStatsReadStatus :stats="todayStats" :error="todayStatsError" :loading="todayStatsLoading" @retry="emit('retry-stats')" />
 </template>
 
 <script setup lang="ts">
+import AccountStatsReadStatus from './AccountStatsReadStatus.vue'
 import ExcelBPSCredentialStatus from './ExcelBPSCredentialStatus.vue'
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
@@ -1076,6 +1085,7 @@ const props = withDefaults(
     account: Account
     noticeUserId?: number | null
     todayStats?: WindowStats | null
+    todayStatsError?: string | null
     todayStatsLoading?: boolean
     manualRefreshToken?: number
     batchedUsage?: AccountUsageInfo | null
@@ -1099,6 +1109,7 @@ const emit = defineEmits<{
   kiroUsageMeta: [meta: { plan_type?: string; kiro_overages_enabled?: boolean }]
   leonardoUsageMeta: [meta: { plan_type?: string }]
   fishUsageMeta: [meta: { plan_type?: string }]
+  'retry-stats': []
   'account-updated': [account: Account]
   'usage-loaded': [usage: AccountUsageInfo]
 }>()
@@ -1154,6 +1165,8 @@ const showUsageWindows = computed(() => {
   if (props.account.platform === 'fish') {
     return isFishUsageAccount.value
   }
+  // DeepSeek keys use the same local usage row as OpenAI keys.
+  if (props.account.platform === 'deepseek' && props.account.type === 'apikey') return false
   // 多协议 API Key 供应商：apikey 账号也有滚动用量窗口（coding plan / 订阅）或余额，
   // 由 CNProviderQuotaCell / CNProviderBalanceCell 自行探测与展示。
   if (isMultiProtocolApiKeyPlatform(props.account.platform)) {
@@ -1247,7 +1260,6 @@ function formatCodexTicketRemaining(seconds: number) {
   const s = total % 60
   return `${m}m${String(s).padStart(2, '0')}s`
 }
-
 const hasOpenAIQuotaObservation = computed(() => {
   const windows = [usageInfo.value?.five_hour, usageInfo.value?.seven_day]
   return windows.some(window => window && !window.utilization_unknown)

@@ -607,7 +607,8 @@ func (c *schedulerCache) snapshotAccountsFromEntry(ctx context.Context, entry *s
 	for i, master := range entry.accounts {
 		accounts[i] = master.CopySchedulerSnapshot()
 		if lastUsed[i] != nil {
-			accounts[i].LastUsedAt = lastUsed[i]
+			value := *lastUsed[i]
+			accounts[i].LastUsedAt = &value
 		}
 	}
 	return accounts, nil
@@ -1613,11 +1614,11 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 		// capability_mismatch，而 Seedance 分支直接读该键、不走「未配置即放行」。
 		// 裁掉后 Seedance 账号在选号阶段必然被剔除，表现为 /v1/models 能列出模型、
 		// 建任务恒定 503 seedance_no_eligible_account。
-		"openai_capabilities",
+		"openai_capabilities", "qwen_video_protocol",
 		// Gemini 显式缓存的候选过滤（GeminiExplicitCacheExclusions）读本投影判定账号是否支持显式缓存：
 		// 官方地址、Vertex 认证方式与上游网关的显式缓存声明。缺这几个键时只能按类型粗筛，
 		// 不支持的账号要逐个选中后才被剔除。
-		"base_url", "auth_mode", service.DeepSeekResponsesImageFieldCredential, service.GeminiExplicitCacheUpstreamCredentialKey, service.GeminiExplicitCacheUpstreamMaxTTLCredentialKey}
+		"base_url", "api_base_urls", "api_protocol", "account_mode", "auth_mode", service.DeepSeekResponsesImageFieldCredential, service.GeminiExplicitCacheUpstreamCredentialKey, service.GeminiExplicitCacheUpstreamMaxTTLCredentialKey}
 	filtered := make(map[string]any)
 	for _, key := range keys {
 		if value, ok := credentials[key]; ok && value != nil {
@@ -1643,9 +1644,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// Usage settlement can receive an account from this projection. Preserve
 		// the explicit response-tier billing contract through scheduler caches.
 		service.OpenAIResponseTierBillingEnabledKey,
+		service.OpenAIOAuthRelayFastBillingKey,
 		// Priority scoring runs on candidate metadata before full hydration.
 		// Dropping saved procurement cost silently substitutes the 0.1 default.
 		service.AccountCostMultiplierExtraKey,
+		service.AccountProbePenaltyExtraKey,
 		// Anthropic shared-window and Fable-only threshold checks run on this
 		// projection. UpdateExtra refreshes both payloads without a bucket rebuild.
 		"session_window_utilization",
@@ -1686,6 +1689,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_ws_force_http",
 		"openai_responses_mode",
 		"openai_responses_supported",
+		"deepseek_tools_supported", "deepseek_tools_mode",
 		// 透传开关必须进投影：候选过滤(ListSchedulableAccounts)读的是本投影，
 		// 而 Account.IsModelSupported 靠 extra 上的这两个键短路 model_mapping 白名单。
 		// 裁掉它们，透传账号在选号阶段会退回按(常为过期的)白名单判定并被误判为
@@ -1697,6 +1701,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_passthrough",
 		"openai_oauth_passthrough",
 		"openai_excel_bps",
+		service.ExcelBPSProxyModeKey,
+		service.ExcelBPSProxyIDsKey,
+		service.OpenAIProxyModeKey,
+		service.OpenAIProxyIDsKey,
+		"openai_excel_bps_proxy_source",
 		"openai_excel_bps_auto_disable_on_403",
 		service.ExcelBPSAutoRecoverOn403Key,
 		service.ExcelBPS403RecoveryIntervalMinutesKey,
@@ -1732,6 +1741,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		service.OpenAIAutoResetCreditStateExtraKey,
 		"model_rate_limits",
 		service.QualityModelIsolationKey,
+		service.OAuth429ModelBlocksKey,
 		service.UpstreamBillingProbeExtraKey,
 		service.GrokMediaEligibleExtraKey,
 		"grok_billing_snapshot",
@@ -1742,10 +1752,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		service.FishWalletBelowExtraKey,
 		service.FishWalletBelowAtExtraKey,
 		"fish_max_quality",
+		service.GrokRateLimitHistoryExtraKey,
 	}
 	filtered := make(map[string]any)
 	for _, key := range keys {
-		if value, ok := extra[key]; ok && (value != nil || key == "openai_excel_bps_models") {
+		if value, ok := extra[key]; ok && (value != nil || key == "openai_excel_bps_models" || key == service.OpenAIProxyModeKey) {
 			if key == service.UpstreamBillingProbeExtraKey {
 				filteredProbe := filterSchedulerUpstreamBillingProbe(value)
 				if filteredProbe == nil {

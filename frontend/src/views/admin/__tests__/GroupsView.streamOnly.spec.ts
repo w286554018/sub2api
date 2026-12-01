@@ -7,6 +7,8 @@ import GroupsView from '@/views/admin/GroupsView.vue'
 
 const mocks = vi.hoisted(() => ({
   listGroups: vi.fn(),
+ getAntiDistillation: vi.fn(),
+ saveAntiDistillation: vi.fn(),
   createGroup: vi.fn(),
   updateGroup: vi.fn(),
   getModelAllowlistCandidates: vi.fn(),
@@ -21,6 +23,8 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     groups: {
       list: mocks.listGroups,
+ getAntiDistillation: mocks.getAntiDistillation,
+ saveAntiDistillation: mocks.saveAntiDistillation,
       create: mocks.createGroup,
       update: mocks.updateGroup,
       getModelAllowlistCandidates: mocks.getModelAllowlistCandidates,
@@ -53,7 +57,7 @@ const baseGroup = {
   peak_rate_enabled: false, peak_start: '', peak_end: '', peak_rate_multiplier: 1,
   claude_code_only: false, fallback_group_id: null, fallback_group_id_on_invalid_request: null,
   allow_messages_dispatch: false, require_oauth_only: false, require_privacy_set: false,
-  force_openai_fast: false, free_openai_fast: false, stream_only: true,
+  force_openai_fast: false, free_openai_fast: false, free_openai_ultrafast: false, stream_only: true,
   model_routing: null, model_routing_enabled: false, mcp_xml_inject: true, supported_model_scopes: [],
   account_count: 1, active_account_count: 1, rate_limited_account_count: 0, sort_order: 10,
   created_at: '2026-09-24T00:00:00Z', updated_at: '2026-09-24T00:00:00Z'
@@ -91,7 +95,9 @@ describe('GroupsView stream-only switch', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.clearAllMocks()
     mocks.listGroups.mockResolvedValue({ items: [baseGroup, { ...baseGroup, id: 43, name: 'Normal', stream_only: false }], total: 2, page: 1, page_size: 20, pages: 1 })
-    mocks.createGroup.mockResolvedValue(baseGroup)
+    mocks.getAntiDistillation.mockResolvedValue({enabled:false,pause_minutes:5})
+ mocks.saveAntiDistillation.mockImplementation((_id,config)=>Promise.resolve(config))
+ mocks.createGroup.mockResolvedValue(baseGroup)
     mocks.updateGroup.mockResolvedValue(baseGroup)
     mocks.getModelAllowlistCandidates.mockResolvedValue([])
     mocks.getUsageSummary.mockResolvedValue([])
@@ -140,4 +146,21 @@ describe('GroupsView stream-only switch', () => {
     expect(mocks.updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({ stream_only: false }))
     wrapper.unmount()
   })
+  it.each(['anthropic', 'openai'])('opens and independently saves protection for %s', async (platform) => {
+    mocks.listGroups.mockResolvedValue({ items: [{...baseGroup, platform}], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="group-row-42"]').findAll('button').find((b) => b.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+    expect(mocks.getAntiDistillation).toHaveBeenCalledWith(42)
+    const settings = wrapper.get('[data-testid="group-anti-distillation-settings"]')
+    await settings.get('[data-testid="anti-distillation-toggle"]').trigger('click')
+    await settings.get('[data-testid="anti-distillation-minutes"]').setValue('9')
+    await settings.get('[data-testid="anti-distillation-save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.saveAntiDistillation).toHaveBeenCalledWith(42, {enabled:true, pause_minutes:9})
+    expect(mocks.updateGroup).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
 })

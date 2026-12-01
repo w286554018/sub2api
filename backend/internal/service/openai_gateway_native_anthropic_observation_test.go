@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -107,7 +109,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			beginUpstreamResponseModelObservation(c).Observe("stale-model", false)
 			account := nativeAnthropicTestAccount()
 			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "k3")
-			if tt.partial {
+			if tt.partial || tt.disconnect {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
@@ -127,7 +129,12 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			require.Equal(t, wantOutput, result.Usage.OutputTokens)
 			require.Equal(t, tt.disconnect, result.ClientDisconnect)
 			if !tt.disconnect {
-				require.Equal(t, wire, rec.Body.String(), "observation must preserve the upstream response bytes")
+				if tt.partial {
+					require.True(t, strings.HasPrefix(rec.Body.String(), wire))
+					require.Contains(t, rec.Body.String(), "event: error")
+				} else {
+					require.Equal(t, wire, rec.Body.String(), "observation must preserve response bytes")
+				}
 			}
 			require.Equal(t, tt.wantModel, observedUpstreamResponseModel(c), "the observer already saw the declaration")
 
@@ -193,5 +200,36 @@ func TestNativeAnthropicResponseObservationRespectsBillingSource(t *testing.T) {
 				require.InDelta(t, wantCost.ActualCost, userRepo.lastAmount, 1e-12)
 			})
 		}
+	}
+}
+
+func TestNativeAnthropicBufferedSafetyRejectionPreservesObservedUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const wire = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rejected\",\"model\":\"claude-sonnet\",\"usage\":{\"cache_read_input_tokens\":23}}}\n\n" +
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"code\":\"cyber_policy\",\"message\":\"blocked\"}}\n\n" +
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":999}}\n\n" +
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	for _, route := range []string{"/v1/chat/completions", "/v1/responses"} {
+		t.Run(route, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, route, nil)
+			resp := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(wire))}
+			svc := &OpenAIGatewayService{}
+			var result *OpenAIForwardResult
+			var err error
+			if route == "/v1/responses" {
+				result, err = svc.handleResponsesBufferedFromNativeAnthropic(resp, c, "requested", "billed", "claude-sonnet", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+			} else {
+				result, err = svc.handleCCBufferedFromNativeAnthropic(resp, c, "requested", "billed", "claude-sonnet", nil, time.Now())
+			}
+			require.ErrorAs(t, err, new(*anthropicSafetyRejectionError))
+			require.NotNil(t, result)
+			require.Equal(t, 23, result.Usage.CacheReadInputTokens)
+			require.Zero(t, result.Usage.OutputTokens)
+			require.Equal(t, http.StatusForbidden, rec.Code)
+			require.True(t, IsResponseCommitted(c))
+			require.Equal(t, "cyber_policy", gjson.Get(rec.Body.String(), "error.code").String())
+		})
 	}
 }

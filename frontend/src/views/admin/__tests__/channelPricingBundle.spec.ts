@@ -9,11 +9,11 @@ import { MAX_PRICING_FILE_BYTES, serializeChannelPricing } from '../channelPrici
 const t = (key: string) => key
 const pricing = (): PricingFormEntry => ({
   models: ['shared-model'], billing_mode: 'token',
-  input_price: 2, output_price: 8, cache_write_price: 0, cache_write_1h_price: null,
+  input_price: 2, output_price: 8, cache_write_price: 0, cache_write_1h_price: null, cache_write_12h_price: 0,
   cache_read_price: 0.2, image_input_price: 5, image_output_price: 10, per_request_price: 0.04,
-  fast_multiplier: 2, flex_multiplier: 0.5, reasoning_effort_multipliers: { high: 1.5 },
+  fast_multiplier: 2, flex_multiplier: 0.5, ultrafast_multiplier: 1.25, reasoning_effort_multipliers: { high: 1.5 },
   intervals: [{ min_tokens: 1000, max_tokens: null, tier_label: 'long', input_price: 4,
-    output_price: 16, cache_write_price: 0, cache_write_1h_price: null, cache_read_price: 0.4,
+    output_price: 16, cache_write_price: 0, cache_write_1h_price: null, cache_write_12h_price: 0, cache_read_price: 0.4,
     input_multiplier: 2, output_multiplier: 1.5, cache_write_multiplier: null,
     cache_read_multiplier: null, per_request_price: 0.1, sort_order: 0 }],
   time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: true,
@@ -34,7 +34,7 @@ const apiPricing = (platform: string): ChannelModelPricing => ({
   input_price: 0.000002, output_price: 0.000008, cache_write_price: 0,
   cache_write_1h_price: null, cache_write_12h_price: 0.000003, cache_read_price: 0.0000002,
   image_input_price: 0.000005, image_output_price: 0.00001, per_request_price: 0.04,
-  fast_multiplier: 2, flex_multiplier: 0.5, reasoning_effort_multipliers: { high: 1.5 },
+  fast_multiplier: 2, flex_multiplier: 0.5, ultrafast_multiplier: 1.25, reasoning_effort_multipliers: { high: 1.5 },
   intervals: [{ ...formIntervalsToAPI(pricing().intervals)[0], id: 43 }],
   time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: true,
     periods: [{ start_time: '09:00', end_time: '18:00', multiplier: 1.25 }] },
@@ -129,7 +129,7 @@ describe('channel pricing bundle', () => {
     const converted = channelPricingToPlatforms(original)
     const entries = converted[0].entries
     expect(entries[0]).toMatchObject({
-      ...pricing(), billing_mode,
+      ...pricing(), billing_mode, cache_write_12h_price: 3,
       time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: true,
         periods: [{ start_time: '09:00:00', end_time: '18:00:00', multiplier: '1.25' }] },
     })
@@ -144,7 +144,8 @@ describe('channel pricing bundle', () => {
     expect(imported.cache_write_1h_price).toBeNull()
     expect(imported.cache_write_12h_price).toBe(3)
     expect(mTokToPerToken(imported.cache_write_12h_price)).toBe(original[0].cache_write_12h_price)
-    expect(imported.intervals[0].cache_write_12h_price).toBeNull()
+    expect(imported.intervals[0].cache_write_12h_price).toBe(0)
+    expect(imported.ultrafast_multiplier).toBe(original[0].ultrafast_multiplier)
     entries[0].models.push('other-model')
     entries[0].intervals[0].input_price = 99
     entries[0].reasoning_effort_multipliers!.high = 99

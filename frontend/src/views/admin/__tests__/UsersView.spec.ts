@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { AdminUser } from '@/types'
 import UsersView from '../UsersView.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
+import { useNewFeatureNoticeStore } from '@/stores/newFeatureNotices'
+
+enableAutoUnmount(afterEach)
 
 const {
   listUsers,
@@ -121,6 +127,7 @@ const DataTableStub = {
         <slot name="cell-role" :value="row.role" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
+        <div :data-test="'live-' + row.id"><slot name="cell-live_usage" :row="row" /></div>
         <div :data-test="'balance-' + row.id"><slot name="cell-balance" :row="row" :value="row.balance" /></div>
       </div>
     </div>
@@ -180,7 +187,8 @@ const mountUsersView = (stubs: Record<string, unknown> = {}) => mount(UsersView,
   }
 })
 
-const mountBulkDeleteView = () => mountUsersView({
+const mountBulkDeleteView = (realLiveTable = false) => mountUsersView({
+  ...(realLiveTable ? { DataTable: false, UserConcurrencyCell: false, NewFeatureBadge: false } : {}),
   Pagination: PaginationStub,
   ConfirmDialog: {
     props: ['show', 'message'],
@@ -235,6 +243,84 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it.each([true, false])('uses the real DataTable and shared notice on desktop=%s', async (desktop) => {
+    const media = window.matchMedia('(min-width: 768px)')
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ ...media, matches: desktop })
+    listUsers.mockResolvedValue({ items: [createAdminUser(), createAdminUser({ id: 43 })], total: 2, pages: 1 })
+    const notices = useNewFeatureNoticeStore()
+    notices.dismiss(authState.user.id, NEW_FEATURE_NOTICES.vipAutoCredit)
+    const wrapper = mountBulkDeleteView(true)
+    await flushPromises()
+    const badges = wrapper.findAllComponents({ name: 'NewFeatureBadge' })
+      .filter(badge => badge.props('noticeId') === NEW_FEATURE_NOTICES.userLiveLoad)
+    expect(badges.length).toBe(desktop ? 3 : 2) // desktop also mounts CSS-hidden cell badges
+    expect(wrapper.find('thead').exists()).toBe(desktop)
+    expect(badges[0].find('button').exists()).toBe(true)
+    await badges[0].get('button').trigger('click')
+    expect(badges.every(badge => !badge.find('button').exists())).toBe(true)
+    wrapper.unmount()
+    setActivePinia(createPinia())
+    expect(useNewFeatureNoticeStore().isDismissed(authState.user.id, NEW_FEATURE_NOTICES.userLiveLoad)).toBe(true)
+    const reloaded = mountBulkDeleteView(true)
+    await flushPromises()
+    expect(reloaded.findAllComponents({ name: 'NewFeatureBadge' })
+      .filter(badge => badge.props('noticeId') === NEW_FEATURE_NOTICES.userLiveLoad)
+      .every(badge => !badge.find('button').exists())).toBe(true)
+  })
+
+  // The focused remote workflow supplies actual Go handler JSON. Ordinary unit
+  // runs retain the existing synthetic fixtures; they do not claim this seam.
+  const contractDir = process.env.USER_LIVE_LOAD_CONTRACT_DIR
+  if (contractDir) {
+    const contracts = readdirSync(contractDir).filter(name => name.endsWith('.json'))
+    it.each(contracts)('renders actual handler serialization: %s', async (name) => {
+      const payload = JSON.parse(readFileSync(join(contractDir, name), 'utf8'))
+      listUsers.mockResolvedValue(payload.data)
+      const wrapper = mountBulkDeleteView(true)
+      await flushPromises()
+      const cell = wrapper.getComponent({ name: 'UserLiveUsageCell' })
+      const available = name === 'real-zero.json' || name === 'active.json'
+      expect(cell.findComponent({ name: 'UserConcurrencyCell' }).exists()).toBe(available)
+      if (!available) expect(cell.text()).toContain('—')
+      else expect(cell.text()).toMatch(name === 'active.json' ? /3\s*\/\s*∞/ : /0\s*\/\s*∞/)
+    })
+  }
+
+  it('shows the limiter column by default and distinguishes missing RPM from zero', async () => {
+    listUsers.mockResolvedValueOnce({ items: [createAdminUser({ current_rpm: 0, rpm_limit: 60 })], total: 1, pages: 1 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(wrapper.get('[data-test="columns"]').text()).toContain('live_usage')
+    expect(wrapper.get('[data-test="live-42"]').text()).toContain('0 / 60')
+    expect(wrapper.find('[data-notice="user-live-load-initial-announcement"]').exists()).toBe(true)
+  })
+
+  it('refreshes at most once a minute and pauses for hidden pages or columns', async () => {
+    vi.useFakeTimers()
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(listUsers).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(listUsers).toHaveBeenCalledTimes(2)
+    hiddenSpy.mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listUsers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+    hiddenSpy.mockReturnValue(false)
+    localStorage.setItem('user-hidden-columns', JSON.stringify(['live_usage']))
+    const hidden = mountBulkDeleteView()
+    await flushPromises()
+    const calls = listUsers.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listUsers).toHaveBeenCalledTimes(calls)
+    hidden.unmount()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listUsers).toHaveBeenCalledTimes(calls)
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {

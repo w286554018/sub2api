@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"net/url"
 	"strings"
@@ -203,11 +204,13 @@ func TestMCPOAuthIntegrationAccountChangesRevokeGrantsPersistently(t *testing.T)
 	users := NewUserRepository(integrationEntClient, integrationDB)
 	user, err := users.GetByID(ctx, f.userID)
 	require.NoError(t, err)
-	user.Role = service.RoleAdmin
+	user.Role = service.RoleSuperAdmin
 	require.NoError(t, users.Update(ctx, user, service.UserUpdateFields{Role: true}))
 	now := time.Now().UTC()
+	fingerprint := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(user.Email)) + "\n" + user.PasswordHash))
 	adminGrant := &service.MCPOAuthGrant{
-		ID: "admin-" + strings.Repeat("g", 20), ClientID: f.input.ClientID, UserID: f.userID, TokenVersion: 1,
+		ID: "admin-" + strings.Repeat("g", 20), ClientID: f.input.ClientID, UserID: f.userID,
+		TokenVersion: int64(binary.BigEndian.Uint64(fingerprint[:8]) & 0x7fffffffffffffff), UserUpdatedAt: user.UpdatedAt,
 		Resource: mcpIntegrationResource, Scope: service.MCPScopeAdmin, ReadOnly: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	require.NoError(t, f.repo.CreateAuthorization(ctx, adminGrant, &service.MCPOAuthCode{
@@ -221,6 +224,15 @@ func TestMCPOAuthIntegrationAccountChangesRevokeGrantsPersistently(t *testing.T)
 		require.NoError(t, err)
 		require.Equal(t, revoked, grant.RevokedAt != nil, id)
 	}
+	// Both admin roles can retain grants. Exercise the repository and the SQL
+	// trigger together for the promotion to super admin.
+	for _, role := range []string{service.RoleAdmin, service.RoleSuperAdmin} {
+		user.Role = role
+		require.NoError(t, users.Update(ctx, user, service.UserUpdateFields{Role: true}))
+		requireRevoked(adminGrant.ID, false)
+		requireRevoked(f.grantID, false)
+	}
+
 	// Demotion revokes administrator grants only; personal access remains.
 	user.Role = service.RoleUser
 	require.NoError(t, users.Update(ctx, user, service.UserUpdateFields{Role: true}))

@@ -16,10 +16,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// Responses handles OpenAI Responses API endpoint for Anthropic platform groups.
-// POST /v1/responses
-// This converts Responses API requests to Anthropic format, forwards to Anthropic
-// upstream, and converts responses back to Responses format.
+// Responses handles POST /v1/responses for compatible platform groups.
 func (h *GatewayHandler) Responses(c *gin.Context) {
 	streamStarted := false
 
@@ -303,6 +300,26 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		}
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
+		var probeResponse *probePenaltyResponse
+		if account.ProbePenaltyMinimum() > 0 {
+			if !h.gatewayService.ProbePenaltySettlementEnabled() {
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				h.responsesErrorResponse(c, http.StatusServiceUnavailable, "api_error", "Probe penalty requires durable settlement")
+				return
+			}
+			probeResponse, err = newProbePenaltyResponse(c.Writer, reqStream)
+			if err != nil {
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				h.responsesErrorResponse(c, http.StatusServiceUnavailable, "api_error", "Probe penalty response unavailable")
+				return
+			}
+			defer probeResponse.close()
+			c.Writer = probeResponse
+		}
 		if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
 				h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", "Antigravity compatibility service is not configured")
@@ -313,17 +330,52 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
 			result, err = h.antigravityGatewayService.ForwardAsResponses(requestCtx, c, account, forwardBody, parsedReq)
+		} else if account.Platform == service.PlatformGemini {
+			if h.geminiCompatService == nil {
+				message := "Gemini compatibility service is not configured"
+				if c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+					service.MarkOpsStreamError(c, "upstream_error", message, http.StatusBadGateway)
+					service.MarkResponseCommitted(c)
+					writeResponsesFailedSSE(c, "upstream_error", "", message)
+				} else {
+					h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", message)
+				}
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				return
+			}
+			setActualUpstreamEndpoint(c, EndpointGeminiModels)
+			result, err = h.geminiCompatService.ForwardAsResponses(requestCtx, c, account, forwardBody)
 		} else {
 			result, err = h.gatewayService.ForwardAsResponses(requestCtx, c, account, forwardBody, parsedReq)
+		}
+
+		if probeResponse != nil {
+			c.Writer = probeResponse.ResponseWriter
+			if err == nil {
+				err = probeResponse.validate()
+			}
+			if err != nil && probeResponse.size >= 0 {
+				if probeResponse.status >= http.StatusBadRequest {
+					_ = probeResponse.finish(nil)
+				} else {
+					probeResponse.settlementError()
+				}
+			}
 		}
 
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}
+		if service.IsUpstreamModerationDenied(err) {
+			return
+		}
 
 		// 提交 usage 记录。成功路径与"流中断但 Forward 已观测到 usage 的部分结果"
 		// 错误路径共用；failover 错误恒定 result=nil，不会重复计费。
 		submitForwardUsage := func(result *service.ForwardResult) {
+			h.apiKeyService.ObserveClaudeGroupAntiDistillationUsage(c.Request.Context(), apiKey, account, result, err, body)
 			userAgent := c.GetHeader("User-Agent")
 			clientIP := ip.GetClientIP(c)
 			requestPayloadHash := service.HashUsageRequestPayload(body)
@@ -333,9 +385,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 			sessionID := service.ExtractClientSessionID(c)
 			stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
-			channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
-			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
-				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
+			record := func(ctx context.Context) error {
+				return h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
 					QuotaPlatform:      quotaPlatform,
 					APIKey:             apiKey,
@@ -350,12 +401,24 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
-					ChannelUsageFields: channelUsageFields,
-				}); err != nil {
-					reqLog.Error("gateway.responses.record_usage_failed",
-						zap.Int64("account_id", account.ID),
-						zap.Error(err),
-					)
+					ChannelUsageFields: clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel),
+				})
+			}
+			if probeResponse != nil && err == nil {
+				result.ProbePenaltyEligible = true
+				if billingErr := record(service.WithProbePenaltyResult(context.WithoutCancel(c.Request.Context()), result)); billingErr != nil {
+					reqLog.Error("gateway.probe_penalty_settlement_failed", zap.Error(billingErr))
+					probeResponse.settlementError()
+					return
+				}
+				if responseErr := probeResponse.finish(result); responseErr != nil {
+					reqLog.Error("gateway.probe_penalty_response_failed", zap.Error(responseErr))
+				}
+				return
+			}
+			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+				if billingErr := record(ctx); billingErr != nil {
+					reqLog.Error("gateway.record_usage_failed", zap.Error(billingErr))
 				}
 			})
 		}

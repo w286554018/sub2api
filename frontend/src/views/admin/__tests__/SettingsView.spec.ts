@@ -13,6 +13,8 @@ import SettingsView from "../SettingsView.vue";
 import { apiClient } from "@/api/client";
 import { chooseSelectOption, selectModelValue } from "@/__tests__/helpers/select";
 import NewFeatureBadge from "@/components/common/NewFeatureBadge.vue";
+import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
+import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import { NEW_FEATURE_NOTICES } from "@/constants/newFeatureNotices";
 
 enableAutoUnmount(afterEach);
@@ -35,6 +37,7 @@ beforeEach(() => {
 const {
   getSettings,
   updateSettings,
+  sendTestEmail,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
   getAdminApiKey,
@@ -67,6 +70,7 @@ const {
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
+  sendTestEmail: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
   getAdminApiKey: vi.fn(),
@@ -118,6 +122,7 @@ vi.mock("@/api", () => ({
     settings: {
       getSettings,
       updateSettings,
+      sendTestEmail,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
       getAdminApiKey,
@@ -181,6 +186,7 @@ vi.mock("@/composables/useClipboard", () => ({
 
 vi.mock("@/utils/apiError", () => ({
   extractApiErrorMessage: () => "error",
+  extractI18nErrorMessage: () => "error",
 }));
 
 vi.mock("vue-i18n", async () => {
@@ -189,6 +195,7 @@ vi.mock("vue-i18n", async () => {
     "admin.settings.wechatConnect.title": "微信登录",
     "admin.settings.wechatConnect.description": "用于微信开放平台或公众号/小程序的第三方登录配置。",
     "admin.settings.wechatConnect.enabledLabel": "启用微信登录",
+    "admin.settings.smtp.resendAPIKey": "Resend API Key",
     "admin.settings.wechatConnect.enabledHint": "开启后可使用微信第三方登录回调与授权配置。",
     "admin.settings.wechatConnect.appIdLabel": "AppID",
     "admin.settings.wechatConnect.appIdPlaceholder": "微信开放平台 AppID",
@@ -397,6 +404,8 @@ const baseSettingsResponse = {
   custom_endpoints: [],
   frontend_url: "",
   smtp_host: "",
+  email_provider: "smtp",
+  resend_api_key_configured: false,
   smtp_port: 587,
   smtp_username: "",
   smtp_password_configured: false,
@@ -641,6 +650,135 @@ describe("admin SettingsView email domain quota copy", () => {
   });
 });
 
+describe("admin SettingsView Resend provider", () => {
+  beforeEach(() => {
+    localStorage.removeItem("sub2api:new-feature-notices:v1:41");
+    let saved = {
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+      email_provider: "smtp",
+      resend_api_key_configured: false,
+    };
+    getSettings.mockReset().mockImplementation(async () => structuredClone(saved));
+    updateSettings.mockReset().mockImplementation(async (payload) => {
+      const publicPayload = JSON.parse(JSON.stringify(payload));
+      const configured = saved.resend_api_key_configured || Boolean(publicPayload.resend_api_key);
+      // The server never echoes write-only secrets in PUT or GET responses.
+      delete publicPayload.resend_api_key;
+      delete publicPayload.smtp_password;
+      saved = { ...saved, ...publicPayload, resend_api_key_configured: configured };
+      return structuredClone(saved);
+    });
+    sendTestEmail.mockReset().mockResolvedValue({ message: "Fixture test email accepted" });
+    getWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
+    updateWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
+    getGroups.mockResolvedValue([]);
+    getProviders.mockResolvedValue({ data: [] });
+    fetchPublicSettings.mockResolvedValue(undefined);
+    adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  async function openEmailTab(wrapper: ReturnType<typeof mountView>) {
+    await wrapper.get('#settings-tab-email').trigger('click');
+    await flushPromises();
+  }
+
+  it("saves explicit provider/key, clears the key, reloads configured-only, omits blank saves, and tests saved or replacement keys", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+    expect(wrapper.find('[data-testid="resend-api-key"]').exists()).toBe(false);
+    await chooseSelectOption(wrapper, '[data-testid="email-provider-select"]', 'resend');
+    const key = wrapper.get<HTMLInputElement>('[data-testid="resend-api-key"]');
+    expect(key.attributes('type')).toBe('password');
+    await key.setValue('re_fictional_first');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ email_provider: 'resend', resend_api_key: 're_fictional_first' });
+    expect(key.element.value).toBe('');
+    expect(key.attributes('placeholder')).toBe('admin.settings.smtp.resendKeyConfiguredPlaceholder');
+    const response = await getSettings();
+    expect(response).toMatchObject({ email_provider: 'resend', resend_api_key_configured: true });
+    expect(response).not.toHaveProperty('resend_api_key');
+    expect(JSON.stringify(response)).not.toContain('re_fictional_first');
+    wrapper.unmount();
+
+    const reloaded = mountView();
+    await flushPromises();
+    await openEmailTab(reloaded);
+    expect(selectModelValue(reloaded, '[data-testid="email-provider-select"]')).toBe('resend');
+    const reloadedKey = reloaded.get<HTMLInputElement>('[data-testid="resend-api-key"]');
+    expect(reloadedKey.element.value).toBe('');
+    expect(reloadedKey.attributes('placeholder')).toBe('admin.settings.smtp.resendKeyConfiguredPlaceholder');
+    await reloaded.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+    const blankSave = JSON.parse(JSON.stringify(updateSettings.mock.calls[1]![0]));
+    expect(blankSave.email_provider).toBe('resend');
+    expect(blankSave).not.toHaveProperty('resend_api_key');
+    expect(await getSettings()).toMatchObject({ resend_api_key_configured: true });
+
+    const testCard = reloaded.get('#settings-section-test-email').element.closest('.card')!;
+    const recipient = reloaded.findAll('input').find(node => testCard.contains(node.element) && node.attributes('type') === 'email')!;
+    const send = reloaded.findAll('button').find(node => testCard.contains(node.element))!;
+    await recipient.setValue('recipient@example.net');
+    await send.trigger('click');
+    await flushPromises();
+    expect(sendTestEmail).toHaveBeenCalledTimes(1);
+    const savedKeyTest = JSON.parse(JSON.stringify(sendTestEmail.mock.calls[0]![0]));
+    expect(savedKeyTest).toMatchObject({ email: 'recipient@example.net', email_provider: 'resend' });
+    expect(savedKeyTest).not.toHaveProperty('resend_api_key');
+    await reloadedKey.setValue('re_fictional_replacement');
+    await send.trigger('click');
+    await flushPromises();
+    expect(sendTestEmail).toHaveBeenCalledTimes(2);
+    expect(sendTestEmail.mock.calls[1]![0]).toMatchObject({ email: 'recipient@example.net', email_provider: 'resend', resend_api_key: 're_fictional_replacement' });
+    expect(await getSettings()).not.toHaveProperty('resend_api_key');
+  });
+
+  it.each([0, 1])("dismisses Resend at entry %s and preserves A/B/C notice persistence", async (index) => {
+    const old = NEW_FEATURE_NOTICES.protocolFeatureSwitches;
+    localStorage.setItem('sub2api:new-feature-notices:v1:41', JSON.stringify([old]));
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+
+    expect(selectModelValue(wrapper, '[data-testid="email-provider-select"]')).toBe("smtp");
+    await chooseSelectOption(wrapper, '[data-testid="email-provider-select"]', "resend");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="resend-api-key"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Resend API Key");
+    const emailNoticeBadges = () => wrapper.findAllComponents(NewFeatureBadge)
+      .filter((badge) => badge.props("noticeId") === NEW_FEATURE_NOTICES.resendEmailProvider)
+      .flatMap((badge) => badge.findAll('[data-testid="new-feature-badge"]'));
+    expect(emailNoticeBadges()).toHaveLength(2);
+    await emailNoticeBadges()[index]!.trigger("click");
+    await flushPromises();
+    expect(emailNoticeBadges()).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("sub2api:new-feature-notices:v1:41") ?? "[]"))
+      .toContain(NEW_FEATURE_NOTICES.resendEmailProvider);
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    await openEmailTab(reloaded);
+    expect(reloaded.findAllComponents(NewFeatureBadge)
+      .filter(b => [old, NEW_FEATURE_NOTICES.resendEmailProvider].includes(b.props('noticeId')))
+      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
+    const future = mount(NewFeatureBadge, { props: { noticeId: 'fixture-future-mail-provider-C', userId: 41 }, global: { plugins: [createPinia()] } });
+    expect(future.find('[data-testid="new-feature-badge"]').exists()).toBe(true);
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("registers the new notice separately and provides English and Chinese setup guidance", () => {
+    expect(NEW_FEATURE_NOTICES.resendEmailProvider).toBe("resend-transactional-email-provider-v1");
+    expect(zhSettings.settings.smtp.resendHint).toContain("验证发件域名");
+    expect(enSettings.settings.smtp.resendHint).toContain("verify the sender domain");
+    expect(zhSettings.settings.smtp.resendKeyConfiguredHint).toContain("留空");
+    expect(enSettings.settings.smtp.resendKeyConfiguredHint).toContain("Leave empty");
+  });
+});
+
 describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
@@ -846,24 +984,6 @@ describe("admin SettingsView payment visible method controls", () => {
     refreshed.unmount();
   });
 
-  it.each([0, 1])("dismisses the forecast notice from real entry %s and keeps it dismissed on remount", async (index) => {
-    const wrapper = mountView();
-    await flushPromises();
-    const badges = () => wrapper.findAllComponents(NewFeatureBadge)
-      .filter(b => b.props('noticeId') === NEW_FEATURE_NOTICES.balanceForecast)
-      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'));
-    expect(badges()).toHaveLength(2);
-    await badges()[index]!.trigger('click');
-    await flushPromises();
-    expect(badges()).toHaveLength(0);
-    wrapper.unmount();
-    const refreshed = mountView();
-    await flushPromises();
-    expect(refreshed.findAllComponents(NewFeatureBadge)
-      .filter(b => b.props('noticeId') === NEW_FEATURE_NOTICES.balanceForecast)
-      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
-  });
-
   it.each([0, 1, 2])("dismisses the BEpusdt notice from real entry %s without changing payment settings", async (index) => {
     const oldNotice = NEW_FEATURE_NOTICES.protocolFeatureSwitches;
     localStorage.setItem("sub2api:new-feature-notices:v1:41", JSON.stringify([oldNotice]));
@@ -887,32 +1007,32 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(refreshed.findAllComponents(NewFeatureBadge)
       .filter(b => b.props('noticeId') === oldNotice || b.props('noticeId') === NEW_FEATURE_NOTICES.bepusdtPayment)
       .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
-    expect(refreshed.findAllComponents(NewFeatureBadge)
-      .filter(b => b.props('noticeId') === NEW_FEATURE_NOTICES.balanceForecast)
-      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(2);
     expect(JSON.parse(localStorage.getItem("sub2api:new-feature-notices:v1:41") ?? '[]'))
       .toEqual([oldNotice, NEW_FEATURE_NOTICES.bepusdtPayment]);
   });
 
-  it("loads, saves, and disables forecast independently of amount notifications", async () => {
-    getSettings.mockResolvedValue({ ...baseSettingsResponse, balance_forecast_enabled: true, balance_forecast_threshold_hours: 6.5, balance_forecast_max_notifications: 2, balance_low_notify_enabled: true });
+  it("validates and saves the active forecast alongside amount notifications", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse,
+      balance_forecast_enabled: true, balance_forecast_threshold_hours: -1,
+      balance_forecast_max_notifications: 99, balance_low_notify_enabled: true });
     const wrapper = mountView();
     await flushPromises();
-    expect((wrapper.get('[data-testid="forecast-hours"]').element as HTMLInputElement).value).toBe('6.5');
-    await wrapper.get('[data-testid="forecast-enabled"]').setValue(false);
-    await wrapper.get('form').trigger('submit');
-    await flushPromises();
-    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ balance_forecast_enabled: false, balance_forecast_threshold_hours: 6.5, balance_forecast_max_notifications: 2, balance_low_notify_enabled: true }));
-  });
-
-  it("rejects an invalid forecast lead time before updating any settings", async () => {
-    const wrapper = mountView();
-    await flushPromises();
-    await wrapper.get('[data-testid="forecast-hours"]').setValue('169');
+    expect(wrapper.find('[data-testid="balance-forecast-settings"]').exists()).toBe(true);
+    expect(wrapper.findAllComponents(NewFeatureBadge)
+      .some(b => b.props('noticeId') === NEW_FEATURE_NOTICES.balanceForecast)).toBe(true);
     await wrapper.get('form').trigger('submit');
     await flushPromises();
     expect(updateSettings).not.toHaveBeenCalled();
-    expect(showError).toHaveBeenCalled();
+    await wrapper.get('[data-testid="forecast-hours"]').setValue('8');
+    await wrapper.get('[data-testid="forecast-cap"]').setValue('2');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      balance_low_notify_enabled: true,
+      balance_forecast_enabled: true,
+      balance_forecast_threshold_hours: 8,
+      balance_forecast_max_notifications: 2,
+    }));
   });
 
   it("shares one dismissible notice between the feature tab and its settings section", async () => {
@@ -941,19 +1061,21 @@ describe("admin SettingsView payment visible method controls", () => {
     const tabBar = wrapper.get(".settings-tabs").element;
 
     expect(["features", "gateway", "payment", "email"].filter((tab) => tabBadge(tab).exists())).toHaveLength(4);
+    expect(tabBadge("email").exists()).toBe(true);
     expect(tabBar.querySelector("[style]")).toBeNull();
     expect(tabBar.querySelector(".absolute")).toBeNull();
 
     await tabBadge("gateway").trigger("click");
     await flushPromises();
 
-    // Gateway has independent announcements; dismissing one leaves the other
-    // in normal flow until it is dismissed as well.
-    expect(tabBadge("gateway").exists()).toBe(true);
-    await tabBadge("gateway").trigger("click");
-    await flushPromises();
+    // The four gateway notices each occupy their own place in tab flow.
+    for (let remaining = 3; remaining > 0; remaining--) {
+      expect(tabBadge("gateway").exists()).toBe(true);
+      await tabBadge("gateway").trigger("click");
+      await flushPromises();
+    }
     expect(tabBadge("gateway").exists()).toBe(false);
-    expect(tabBadge("email").exists()).toBe(true);
+    expect(tabBadge("payment").exists()).toBe(true);
     expect(tabBar.querySelector("[style]")).toBeNull();
   });
 
@@ -1182,6 +1304,44 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(showError).not.toHaveBeenCalled();
     expect(showSuccess).toHaveBeenCalledWith('admin.settings.settingsSaved');
     wrapper.unmount();
+  });
+
+  it.each([undefined, true, false])("Issue1081 defaults, saves and reloads multi-group policy %s", async enabled => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, ...(enabled === undefined ? {} : { api_key_multi_group_enabled: enabled }) });
+    const wrapper = mountView();
+    await flushPromises();
+    const input = wrapper.get<HTMLInputElement>('#api-key-multi-group-enabled');
+    expect(input.element.checked).toBe(enabled !== false);
+    await input.setValue(false);
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+    expect(updateSettings.mock.calls[0]?.[0]).toMatchObject({ api_key_multi_group_enabled: false });
+    wrapper.unmount();
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, api_key_multi_group_enabled: false });
+    const loaded = mountView();
+    await flushPromises();
+    expect(loaded.get<HTMLInputElement>('#api-key-multi-group-enabled').element.checked).toBe(false);
+    loaded.unmount();
+  });
+
+  it.each([0, 1])("Issue1081 dismisses either real settings badge entry %s persistently", async index => {
+    localStorage.setItem('sub2api:new-feature-notices:v1:41', JSON.stringify([NEW_FEATURE_NOTICES.protocolFeatureSwitches]));
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('#settings-tab-features').trigger('click');
+    const badges = () => wrapper.findAllComponents(NewFeatureBadge)
+      .filter(b => b.props('noticeId') === NEW_FEATURE_NOTICES.apiKeyMultiGroupPolicy)
+      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'));
+    expect(badges()).toHaveLength(2);
+    await badges()[index]!.trigger('click');
+    expect(badges()).toHaveLength(0);
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    expect(reloaded.findAllComponents(NewFeatureBadge)
+      .filter(b => [NEW_FEATURE_NOTICES.apiKeyMultiGroupPolicy, NEW_FEATURE_NOTICES.protocolFeatureSwitches].includes(b.props('noticeId')))
+      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
+    reloaded.unmount();
   });
 
   it("saves the BPS and Prism protocol switches", async () => {
@@ -2474,6 +2634,79 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload.grok_video_source_url_enabled).toBe(false);
   });
 
+  it.each([0, 1])("persists the 409 Beta notice dismissal from entry %s without dismissing other features", async (index) => {
+    const old = NEW_FEATURE_NOTICES.protocolFeatureSwitches;
+    const notice = NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory;
+    localStorage.setItem('sub2api:new-feature-notices:v1:41', JSON.stringify([old]));
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const badges = () => wrapper.findAllComponents(NewFeatureBadge)
+      .filter(b => b.props('noticeId') === notice)
+      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'));
+    expect(badges()).toHaveLength(2);
+    expect((wrapper.get('[data-testid="openai-409-omit-encrypted-history-toggle"]').element as HTMLInputElement).checked).toBe(false);
+    await badges()[index]!.trigger('click');
+    expect(badges()).toHaveLength(0);
+    expect(updateSettings).not.toHaveBeenCalled();
+    wrapper.unmount();
+    const refreshed = mountView();
+    await flushPromises();
+    expect(refreshed.findAllComponents(NewFeatureBadge)
+      .filter(b => b.props('noticeId') === old || b.props('noticeId') === notice)
+      .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
+    const later = mount(NewFeatureBadge, { props: { noticeId: 'fixture-next-409-beta-notice', userId: 41 }, global: { plugins: [createPinia()] } });
+    expect(later.find('[data-testid="new-feature-badge"]').exists()).toBe(true);
+  });
+
+  it("loads and saves the 409 encrypted history omission Beta", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_409_omit_encrypted_history_enabled: true,
+    });
+    const wrapper = mountView();
+
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const sourceURLToggle = wrapper.get(
+      '[data-testid="openai-409-omit-encrypted-history-toggle"]',
+    );
+    expect((sourceURLToggle.element as HTMLInputElement).checked).toBe(true);
+
+    await sourceURLToggle.setValue(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    const payload = updateSettings.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(payload.openai_409_omit_encrypted_history_enabled).toBe(false);
+  });
+
+  it("loads and saves the 400 encrypted history omission Beta", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_400_omit_encrypted_history_enabled: true,
+      openai_409_omit_encrypted_history_enabled: false,
+    });
+    const wrapper = mountView();
+
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const sourceURLToggle = wrapper.get(
+      '[data-testid="openai-400-omit-encrypted-history-toggle"]',
+    );
+    expect((sourceURLToggle.element as HTMLInputElement).checked).toBe(true);
+
+    await sourceURLToggle.setValue(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    const payload = updateSettings.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(payload.openai_400_omit_encrypted_history_enabled).toBe(false);
+    expect(payload.openai_409_omit_encrypted_history_enabled).toBe(false);
+  });
+
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
@@ -2628,6 +2861,22 @@ describe("admin SettingsView payment visible method controls", () => {
       weightedModeText.indexOf("调度权值覆盖"),
     );
     expect(weightedModeText).toContain("计费倍率");
+  });
+
+  it("uses saved global fees for providers until settings are successfully saved", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, payment_recharge_fee_rate: 2.5 });
+    const wrapper = mountView();
+    await flushPromises();
+    await openPaymentTab(wrapper);
+    expect(wrapper.findComponent(PaymentProviderDialog).props("globalFeeRate")).toBe(2.5);
+    expect(wrapper.findComponent(PaymentProviderList).props("globalFeeRate")).toBe(2.5);
+    await wrapper.get('[data-testid="payment-global-fee-rate"]').setValue("5");
+    expect(wrapper.findComponent(PaymentProviderDialog).props("globalFeeRate")).toBe(2.5);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ payment_recharge_fee_rate: 5 }));
+    expect(wrapper.findComponent(PaymentProviderDialog).props("globalFeeRate")).toBe(5);
+    expect(wrapper.findComponent(PaymentProviderList).props("globalFeeRate")).toBe(5);
   });
 
   it("passes translated upload and remove labels to the payment help image uploader", async () => {

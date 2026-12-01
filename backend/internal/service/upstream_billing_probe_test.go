@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -1369,6 +1371,37 @@ func TestUpstreamBillingProbeLeaderLockCoversStaggeredInstancesInCadenceWindow(t
 	require.Equal(t, int64(1), upstream.calls.Load(), "a staggered instance must not start a second batch inside the cadence window")
 }
 
+type upstreamBillingGroupSyncHTTPStub struct {
+	billingBody     string
+	billingRequests []*http.Request
+	balanceRequests []*http.Request
+	unexpectedPaths []string
+}
+
+func (u *upstreamBillingGroupSyncHTTPStub) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	var body io.ReadCloser
+	switch req.URL.Path {
+	case "/v1/sub2api/billing":
+		u.billingRequests = append(u.billingRequests, req)
+		body = io.NopCloser(strings.NewReader(u.billingBody))
+	case "/v1/usage":
+		u.balanceRequests = append(u.balanceRequests, req)
+		body = upstreamBalanceProbeWalletBody()
+	default:
+		u.unexpectedPaths = append(u.unexpectedPaths, req.URL.Path)
+		return nil, fmt.Errorf("unexpected probe path: %s", req.URL.Path)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       body,
+	}, nil
+}
+
+func (u *upstreamBillingGroupSyncHTTPStub) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxy, id, concurrency)
+}
+
 func TestUpstreamBillingGroupSyncSharesOneProbeAndPreservesLocalFields(t *testing.T) {
 	for _, tt := range []struct {
 		name                        string
@@ -1406,20 +1439,22 @@ func TestUpstreamBillingGroupSyncSharesOneProbeAndPreservesLocalFields(t *testin
 				},
 			}
 			body := `{"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token","group_rate_multiplier":0.5,"resolved_rate_multiplier":0.5,"effective_rate_multiplier":0.5,"peak_rate_enabled":false,"observed_at":"2026-07-13T01:00:00Z",` + tt.fields + "}"
-			upstream := &httpUpstreamRecorder{responses: []*http.Response{
-				{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))},
-				{StatusCode: http.StatusNotFound, Body: http.NoBody},
-			}}
+			upstream := &upstreamBillingGroupSyncHTTPStub{billingBody: body}
 			repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
 			svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
 			snapshot, err := svc.probeScheduledAccount(context.Background(), account.ID, 30)
 			require.NoError(t, err)
+			require.Empty(t, upstream.unexpectedPaths)
+			// Group and rate sync share one billing request; balance is fetched separately.
+			require.Len(t, upstream.billingRequests, 1)
+			require.Len(t, upstream.balanceRequests, 1)
+			require.Equal(t, tt.groupSync, upstream.billingRequests[0].URL.Query().Get("include") == "group")
+			require.Empty(t, upstream.balanceRequests[0].URL.Query().Get("include"))
+			require.NotNil(t, snapshot)
 			require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-			require.Len(t, upstream.requests, 2)
-			require.Equal(t, "/v1/sub2api/billing", upstream.requests[0].URL.Path)
-			require.Equal(t, tt.groupSync, upstream.requests[0].URL.Query().Get("include") == "group")
-			require.Equal(t, "/v1/usage", upstream.requests[1].URL.Path)
-			require.Empty(t, upstream.requests[1].URL.Query().Get("include"))
+			require.NotNil(t, snapshot.Balance)
+			require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Balance.Status)
+			require.Equal(t, 12.34, snapshot.Balance.Data["wallet_balance"])
 			require.Equal(t, tt.wantName, account.Name)
 			require.Equal(t, tt.wantNotes, *account.Notes)
 			require.Equal(t, tt.wantRate, *account.RateMultiplier)
@@ -1438,4 +1473,85 @@ func TestUpstreamBillingGroupInfoNeverReturnsTextPostgresRejects(t *testing.T) {
 	}
 	got := upstreamBillingGroupInfo([]byte(`{"group_name":"  标准组 🚀 ","group_description":"支持推理模型\r\n第二行"}`))
 	require.Equal(t, BillingGroupInfo{Name: "标准组 🚀", Description: "支持推理模型\r\n第二行"}, got)
+}
+
+// A real HTTP server checks what the upstream receives, not merely the URL
+// builder's output. The same oracle covers preview and scheduled rate/group sync.
+func TestUpstreamBillingGroupQueryPreservesExistingParameters(t *testing.T) {
+	for _, mode := range []string{"preview", "scheduled_group", "scheduled_rate_only"} {
+		for _, suffix := range []string{
+			"", "?tenant=demo&auth=synthetic%2Btoken&tag=a&tag=b",
+			"?tenant=demo&auth=synthetic%2Btoken&include=previous#display-only",
+		} {
+			t.Run(mode+"/"+suffix, func(t *testing.T) {
+				includeGroup := mode != "scheduled_rate_only"
+				requests := make(chan *http.Request, 4)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/usage") {
+						body := upstreamBalanceProbeWalletBody()
+						defer func() {
+							if err := body.Close(); err != nil {
+								t.Errorf("close upstream balance fixture body: %v", err)
+							}
+						}()
+						_, _ = io.Copy(w, body)
+						return
+					}
+					requests <- r.Clone(context.Background())
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token","group_rate_multiplier":0.5,"resolved_rate_multiplier":0.5,"effective_rate_multiplier":0.5,"peak_rate_enabled":false,"observed_at":"2026-07-13T01:00:00Z","group_name":"Remote group","group_description":"Remote notes"}`)
+				}))
+				defer server.Close()
+				rate, notes := 1.0, "Local notes"
+				account := &Account{ID: 17, Name: "Local name", Notes: &notes, Platform: PlatformOpenAI,
+					Type: AccountTypeAPIKey, Status: StatusActive, RateMultiplier: &rate,
+					Credentials: map[string]any{"api_key": "synthetic-key", "base_url": server.URL + "/relay/v1" + suffix},
+					Extra: map[string]any{UpstreamBillingProbeEnabledExtraKey: true,
+						UpstreamBillingRateSyncEnabledExtraKey: true, UpstreamBillingGroupSyncEnabledExtraKey: includeGroup},
+				}
+				repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+				svc := newUpstreamBillingProbeTestService(repo, &billingGroupQueryHTTP{client: server.Client()}, &upstreamBillingProbeSettingRepo{})
+				if mode == "preview" {
+					group, err := svc.PreviewGroup(context.Background(), account)
+					require.NoError(t, err)
+					require.Equal(t, BillingGroupInfo{Name: "Remote group", Description: "Remote notes"}, *group)
+					require.Equal(t, "Local name", account.Name)
+					require.Equal(t, 1.0, *account.RateMultiplier)
+				} else {
+					snapshot, err := svc.probeScheduledAccount(context.Background(), account.ID, 30)
+					require.NoError(t, err)
+					require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+					require.Equal(t, 0.5, *account.RateMultiplier)
+					if includeGroup {
+						require.Equal(t, "Remote group", account.Name)
+						require.Equal(t, "Remote notes", *account.Notes)
+					} else {
+						require.Equal(t, "Local name", account.Name)
+						require.Equal(t, "Local notes", *account.Notes)
+					}
+				}
+				require.Len(t, requests, 1)
+				request := <-requests
+				require.Equal(t, "/relay/v1/sub2api/billing", request.URL.Path)
+				require.Equal(t, "Bearer synthetic-key", request.Header.Get("Authorization"))
+				base, err := url.Parse(server.URL + "/relay/v1" + suffix)
+				require.NoError(t, err)
+				want := base.Query()
+				if includeGroup {
+					want.Set("include", "group")
+				}
+				require.Equal(t, want, request.URL.Query())
+				require.NotContains(t, request.RequestURI, "display-only")
+			})
+		}
+	}
+}
+
+type billingGroupQueryHTTP struct{ client *http.Client }
+
+func (u *billingGroupQueryHTTP) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	return u.client.Do(req)
+}
+func (u *billingGroupQueryHTTP) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxy, id, concurrency)
 }

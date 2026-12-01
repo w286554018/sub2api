@@ -205,6 +205,11 @@ func TestGetRequestTierPrice_NilPerRequestPrice(t *testing.T) {
 // channel (active, groupID=100) with the specified platform and pricing.
 func newResolverWithPlatformChannel(t *testing.T, platform string, pricing []ChannelModelPricing) *ModelPricingResolver {
 	t.Helper()
+	return newResolverWithChannelForPlatform(t, PlatformAnthropic, pricing)
+}
+
+func newResolverWithChannelForPlatform(t *testing.T, platform string, pricing []ChannelModelPricing) *ModelPricingResolver {
+	t.Helper()
 	const groupID = 100
 	repo := &mockChannelRepository{
 		listAllFn: func(_ context.Context) ([]Channel, error) {

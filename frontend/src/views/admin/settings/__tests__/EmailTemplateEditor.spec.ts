@@ -24,6 +24,10 @@ vi.mock("@/stores", () => ({
   useAppStore: () => storeMocks,
 }));
 
+vi.mock("@/stores/auth", () => ({
+  useAuthStore: () => ({ user: null }),
+}));
+
 vi.mock("@/utils/apiError", () => ({
   extractApiErrorMessage: () => "error",
 }));
@@ -105,7 +109,9 @@ const template = {
 };
 
 async function mountLoadedEditor() {
-  const wrapper = mount(EmailTemplateEditor);
+  const wrapper = mount(EmailTemplateEditor, {
+    global: { stubs: { NewFeatureBadge: true } },
+  });
   await flushPromises();
   return wrapper;
 }

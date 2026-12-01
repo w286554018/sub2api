@@ -21,10 +21,12 @@ func isOpenAIResponsesLiteHeader(value string) bool {
 }
 
 func isOpenAIResponsesLiteWebSocketPayload(body []byte) bool {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 {
 		return false
 	}
-	return isOpenAIResponsesLiteHeader(gjson.GetBytes(body, "client_metadata."+responsesLiteWSMetadataKey).String())
+	flag := gjson.GetBytes(body, "client_metadata."+responsesLiteWSMetadataKey).String()
+	// A lookup can succeed on incomplete JSON. Validate the entire frame before enabling Lite.
+	return isOpenAIResponsesLiteHeader(flag) && gjson.ValidBytes(body)
 }
 
 // ImageGenerationPermissionMessage returns the stable end-user error text for disabled groups.
@@ -194,24 +196,6 @@ func explicitImageGenerationDeclarationsFromRoot(root gjson.Result) bool {
 		return !imageIntent && (!modelSeen || !toolsSeen || !toolChoiceSeen)
 	})
 	return imageIntent
-}
-
-// A false result rules out the markers used by the explicit intent checks.
-// Escaped Unicode and native tool declarations use the full validator and
-// parser, as do model or tool-choice candidates.
-// Keep this filter aligned with the recognized tool types and tool choices
-// whenever those rules gain new forms.
-func mayContainExplicitImageGenerationIntent(body []byte) bool {
-	if bytes.Contains(body, []byte("_generation")) || bytes.Contains(body, []byte(`\u`)) {
-		return true
-	}
-	if isOpenAIImageGenerationModel(gjson.GetBytes(body, "model").String()) {
-		return true
-	}
-	if !bytes.Contains(body, []byte("_gen")) || !bytes.Contains(body, []byte("_choice")) {
-		return false
-	}
-	return strings.Contains(gjson.GetBytes(body, "tool_choice").Raw, "image_gen")
 }
 
 // IsImageGenerationIntentMap is the map-backed variant used after service-side request mutation.
@@ -577,4 +561,22 @@ func openAIJSONString(value gjson.Result) string {
 		return ""
 	}
 	return strings.TrimSpace(value.String())
+}
+
+// A false result rules out the markers used by the explicit intent checks.
+// Escaped Unicode and native tool declarations use the full validator and
+// parser, as do model or tool-choice candidates.
+// Keep this filter aligned with the recognized tool types and tool choices
+// whenever those rules gain new forms.
+func mayContainExplicitImageGenerationIntent(body []byte) bool {
+	if bytes.Contains(body, []byte("_generation")) || bytes.Contains(body, []byte(`\u`)) {
+		return true
+	}
+	if isOpenAIImageGenerationModel(gjson.GetBytes(body, "model").String()) {
+		return true
+	}
+	if !bytes.Contains(body, []byte("_gen")) || !bytes.Contains(body, []byte("_choice")) {
+		return false
+	}
+	return strings.Contains(gjson.GetBytes(body, "tool_choice").Raw, "image_gen")
 }

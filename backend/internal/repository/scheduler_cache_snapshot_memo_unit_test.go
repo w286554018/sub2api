@@ -282,6 +282,13 @@ func TestSchedulerCacheSnapshotMemoLastUsedIsFreshAndCopiesAreIndependent(t *tes
 	require.Equal(t, latest, *second[0].LastUsedAt)
 	require.Equal(t, embedded, *first[0].LastUsedAt, "an earlier result must not observe later reads")
 
+	// A caller must not mutate cached last_used or nested model mappings.
+	*second[0].LastUsedAt = embedded.Add(24 * time.Hour)
+	second[0].Credentials["model_mapping"].(map[string]any)["claude-sonnet"] = "poisoned"
+	independent := memoRead(t, cache, bucket)
+	require.Equal(t, latest, *independent[0].LastUsedAt)
+	require.Equal(t, "sonnet-a", independent[0].GetMappedModel("claude-sonnet"))
+
 	// 修改返回对象的顶层字段只影响本次结果。
 	second[0].Schedulable = false
 	second[0].Name = "mutated"

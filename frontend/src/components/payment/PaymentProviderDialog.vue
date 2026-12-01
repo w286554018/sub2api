@@ -171,6 +171,7 @@
           <div v-for="field in resolvedFields" :key="field.key">
             <label class="input-label">
               {{ field.label }}
+              <NewFeatureBadge v-if="field.key === 'refundSuccessCode' && userId != null" :notice-id="NEW_FEATURE_NOTICES.easyPayRefundSuccessCode" :user-id="userId" />
               <span v-if="field.optional" class="text-xs text-gray-400">({{ t('common.optional') }})</span>
               <span v-else class="text-red-500"> *</span>
             </label>
@@ -306,6 +307,29 @@
           <p class="text-xs text-gray-400 dark:text-gray-500">{{ t('admin.settings.payment.limitsHint') }}</p>
         </div>
       </div>
+      <section class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-700" data-testid="provider-fee-settings">
+        <div class="flex items-center gap-2">
+          <h4 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.settings.payment.providerFeeTitle') }}</h4>
+          <NewFeatureBadge v-if="userId != null" :notice-id="NEW_FEATURE_NOTICES.paymentProviderFees" :user-id="userId" />
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.providerFeeHint') }}</p>
+        <div class="space-y-2">
+          <label class="input-label" for="provider-default-fee-mode">{{ t('admin.settings.payment.providerDefaultFee') }}</label>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <Select id="provider-default-fee-mode" v-model="feeMode" :options="providerFeeModes" :aria-label="t('admin.settings.payment.providerDefaultFee')" data-testid="provider-fee-mode" />
+            <input v-if="feeMode === 'custom'" v-model="feeRateInput" type="number" min="0" max="100" step="0.01" required class="input" data-testid="provider-fee-rate" :aria-label="t('admin.settings.payment.providerDefaultFee')" />
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400" data-testid="provider-effective-fee">{{ effectiveFeeLabel }}</p>
+        </div>
+        <div v-for="method in feeTypes" :key="method.value" class="space-y-2 rounded-lg border border-gray-100 p-3 dark:border-dark-700">
+          <label :for="`provider-method-fee-${method.value}`" class="input-label">{{ method.label }}</label>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <Select :id="`provider-method-fee-${method.value}`" :model-value="methodFeeInputs[method.value] == null ? 'inherit' : 'custom'" :options="methodFeeModes" :aria-label="method.label" :data-testid="`method-fee-mode-${method.value}`" @update:model-value="setMethodFeeMode(method.value, $event)" />
+            <input v-if="methodFeeInputs[method.value] != null" v-model="methodFeeInputs[method.value]" type="number" min="0" max="100" step="0.01" required class="input" :data-testid="`method-fee-rate-${method.value}`" :aria-label="t('admin.settings.payment.methodFeeLabel', { method: method.label })" />
+          </div>
+        </div>
+        <p v-if="feeValidationError" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ feeValidationError }}</p>
+      </section>
     </form>
 
     <template #footer>
@@ -382,6 +406,7 @@ const props = defineProps<{
   allPaymentTypes: TypeOption[]
   redirectLabel: string
   userId?: number | null
+  globalFeeRate?: number
 }>()
 
 const emit = defineEmits<{
@@ -394,12 +419,22 @@ const emit = defineEmits<{
     payment_mode: string
     refund_enabled: boolean
     allow_user_refund: boolean
+    fee_rate: number | null
+    method_fee_rates: Record<string, number>
     config: Record<string, string>
     limits: string
   }]
 }>()
 
 const { t } = useI18n()
+const providerFeeModes = computed(() => [
+  { value: 'inherit', label: t('admin.settings.payment.feeInheritGlobal') },
+  { value: 'custom', label: t('admin.settings.payment.feeCustom') }
+])
+const methodFeeModes = computed(() => [
+  { value: 'inherit', label: t('admin.settings.payment.feeInheritProvider') },
+  { value: 'custom', label: t('admin.settings.payment.feeCustom') }
+])
 
 interface PaymentGuideItem {
   title: string
@@ -431,6 +466,44 @@ const returnBaseUrl = ref('')
 const limitsExpanded = ref(false)
 const visibleFields = reactive<Record<string, boolean>>({})
 const easyPayCustomMethods = reactive<EasyPayCustomMethod[]>([])
+const feeMode = ref<'inherit' | 'custom'>('inherit')
+const feeRateInput = ref<string | number>('0')
+const methodFeeInputs = reactive<Record<string, string | number>>(Object.create(null))
+const feeValidationError = ref('')
+
+const feeTypes = computed(() => {
+  // Stripe sub-methods have separate fees even though their limits are shared.
+  let configuredTypes = form.provider_key === 'airwallex' ? ['airwallex'] : form.supported_types
+  if (configuredTypes.length === 0 && ['alipay', 'wxpay'].includes(form.provider_key)) configuredTypes = [form.provider_key]
+  const types = new Set(configuredTypes.map(type => type === 'alipay_direct' ? 'alipay' : type === 'wxpay_direct' ? 'wxpay' : type))
+  if (form.provider_key === 'easypay') {
+    const customTypes = normalizedEasyPayCustomMethods().filter(method => method.type && method.upstreamType)
+    for (const method of customTypes) types.add(method.type)
+    for (const type of types) {
+      if (!(PROVIDER_SUPPORTED_TYPES.easypay || []).includes(type) && !customTypes.some(method => method.type === type)) types.delete(type)
+    }
+  }
+  types.delete('easypay')
+  return [...types].map(value => availableTypes.value.find(method => method.value === value) || { value, label: value })
+})
+
+function parseFeeRate(value: string | number): number | null {
+  if (!/^\d+(?:\.\d{0,2})?$/.test(String(value).trim())) return null
+  const rate = Number(value)
+  return Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : null
+}
+
+const effectiveDefaultFee = computed(() => feeMode.value === 'inherit' ? props.globalFeeRate : parseFeeRate(feeRateInput.value))
+const effectiveFeeLabel = computed(() => effectiveDefaultFee.value == null
+  ? t('admin.settings.payment.feeEffectiveUnknown')
+  : t('admin.settings.payment.feeEffectiveDefault', { rate: effectiveDefaultFee.value }))
+
+function setMethodFeeMode(type: string, mode: string) {
+  if (mode === (methodFeeInputs[type] == null ? 'inherit' : 'custom')) return
+  feeValidationError.value = ''
+  if (mode === 'inherit') delete methodFeeInputs[type]
+  else methodFeeInputs[type] = String(effectiveDefaultFee.value ?? 0)
+}
 
 // --- Computed ---
 const defaultBaseUrl = typeof window !== 'undefined' ? window.location.origin : ''
@@ -627,6 +700,10 @@ function clearConfig() {
   returnBaseUrl.value = ''
   limitsExpanded.value = false
   easyPayCustomMethods.splice(0, easyPayCustomMethods.length)
+  feeMode.value = 'inherit'
+  feeRateInput.value = '0'
+  Object.keys(methodFeeInputs).forEach(key => delete methodFeeInputs[key])
+  feeValidationError.value = ''
 }
 
 function applyDefaults() {
@@ -679,6 +756,7 @@ function serializeLimits(): string {
 }
 
 function handleSave() {
+  feeValidationError.value = ''
   // Validate required fields
   if (!form.name.trim()) {
     emitValidationError(t('admin.settings.payment.validationNameRequired'))
@@ -691,6 +769,32 @@ function handleSave() {
       return
     }
     syncEasyPayCustomMethods()
+  }
+  const feeRate = feeMode.value === 'inherit' ? null : parseFeeRate(feeRateInput.value)
+  // Disabled methods retain their saved overrides so re-enabling restores them.
+  const methodFeeRates: Record<string, number> = { ...props.editing?.method_fee_rates }
+  if (form.provider_key === 'easypay') {
+    const currentCustomTypes = new Set(normalizedEasyPayCustomMethods().map(method => method.type))
+    for (const previous of parseEasyPayCustomMethods(props.editing?.config?.customMethods || '')) {
+      if (!currentCustomTypes.has(previous.type)) delete methodFeeRates[previous.type]
+    }
+  }
+  if (feeMode.value === 'custom' && feeRate == null) {
+    feeValidationError.value = t('admin.settings.payment.feeValidation')
+    return
+  }
+  for (const method of feeTypes.value) {
+    const input = methodFeeInputs[method.value]
+    if (input == null) {
+      delete methodFeeRates[method.value]
+      continue
+    }
+    const rate = parseFeeRate(input)
+    if (rate == null) {
+      feeValidationError.value = t('admin.settings.payment.feeValidation')
+      return
+    }
+    methodFeeRates[method.value] = rate
   }
   // Validate required config fields — all non-optional fields must be filled.
   // In edit mode, sensitive fields may be left blank to preserve the stored
@@ -746,6 +850,8 @@ function handleSave() {
     payment_mode: supportsPaymentMode.value ? form.payment_mode : '',
     refund_enabled: form.refund_enabled,
     allow_user_refund: form.refund_enabled ? form.allow_user_refund : false,
+    fee_rate: feeRate,
+    method_fee_rates: methodFeeRates,
     config: filteredConfig,
     limits: serializeLimits(),
   })
@@ -836,6 +942,11 @@ function loadProvider(provider: ProviderInstance) {
   form.refund_enabled = provider.refund_enabled
   form.allow_user_refund = provider.allow_user_refund
   clearConfig()
+  feeMode.value = provider.fee_rate == null ? 'inherit' : 'custom'
+  feeRateInput.value = String(provider.fee_rate ?? 0)
+  for (const [type, rate] of Object.entries(provider.method_fee_rates || {})) {
+    methodFeeInputs[type] = String(rate)
+  }
   // Pre-fill config from API response. Backend omits sensitive fields entirely,
   // so those inputs stay blank — submitting blank preserves the stored secret.
   if (provider.config) {

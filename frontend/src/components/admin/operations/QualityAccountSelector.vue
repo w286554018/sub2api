@@ -40,10 +40,9 @@
   </div>
 </template>
 
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends { id: number; name: string }">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { AccountListItem, AdminGroup } from '@/types'
 import { qualityAccountStatusOptions, qualityAccountTypeOptions } from '@/utils/qualityAccountFilter'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 
@@ -56,8 +55,8 @@ const accountType = defineModel<string>('type', { required: true })
 const statuses = defineModel<string[]>('statuses', { required: true })
 const scope = defineModel<'all' | 'manual'>('scope', { required: true })
 const props = defineProps<{
-  accounts: AccountListItem[]
-  groups: Pick<AdminGroup, 'id' | 'name'>[]
+  accounts: T[]
+  groups: { id: number | string; name: string }[]
   accountsLoading: boolean
   selectingAccounts: boolean
   accountsError: string
@@ -73,7 +72,8 @@ const props = defineProps<{
   searchId?: string
   hideTypeFilter?: boolean
   hideStatusFilter?: boolean
-  disabledReason: (account: AccountListItem) => string
+  typeOptions?: { value: string; label: string }[]
+  disabledReason: (account: T) => string
 }>()
 // 批量修改改的是已有规则，范围选择只在新建时出现。
 const allScope = computed(() => scope.value === 'all' && !props.bulk)
@@ -84,7 +84,7 @@ const accountGroupOptions = computed<SelectOption[]>(() => [
 ])
 const accountTypeOptions = computed<SelectOption[]>(() => [
   { value: '', label: t('qualityOps.allAccountTypes') },
-  ...qualityAccountTypeOptions.map(option => ({ value: option.value, label: t(option.label) })),
+  ...(props.typeOptions ?? qualityAccountTypeOptions).map(option => ({ value: option.value, label: t(option.label) })),
 ])
 const emit = defineEmits<{
   search: [page: number]

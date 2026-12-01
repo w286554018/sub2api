@@ -53,6 +53,8 @@ var platformList = []PlatformSpec{
 	{ID: PlatformLeonardo, DisplayName: "Leonardo", Gateway: PlatformGatewayAnthropic},
 	{ID: PlatformFish, DisplayName: "Fish Audio", Gateway: PlatformGatewayOpenAI},
 	{ID: PlatformMistral, DisplayName: "Mistral", Gateway: PlatformGatewayOpenAI, LiteLLMProvider: "mistral"},
+	// Qwen uses compatible inference, without a balance/Coding Plan probe.
+	{ID: PlatformQwen, DisplayName: "Qwen", Gateway: PlatformGatewayOpenAI, LiteLLMProvider: "dashscope"},
 }
 
 var platformIndex = func() map[string]int {

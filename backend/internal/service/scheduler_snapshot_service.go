@@ -248,6 +248,7 @@ func (s *SchedulerSnapshotService) Stop() {
 func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, groupID *int64, platform string, hasForcePlatform bool) (accountsResult []Account, mixedResult bool, resultErr error) {
 	defer func() {
 		if resultErr == nil {
+			accountsResult = filterAPIKeyGroupAccounts(ctx, accountsResult)
 			accountsResult, resultErr = s.filterPerformanceAccounts(ctx, accountsResult)
 		}
 	}()
@@ -282,11 +283,11 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		} else if hit {
 			return cached, useMixed, nil
 		}
-		if !s.writesSnapshots() {
-			return nil, useMixed, ErrSchedulerCacheNotReady
-		}
 	}
 
+	if s.cache != nil && !s.writesSnapshots() {
+		return nil, useMixed, ErrSchedulerCacheNotReady
+	}
 	accounts, err := s.loadFallbackAccounts(ctx, bucket, useMixed)
 	if err != nil {
 		return nil, useMixed, err
@@ -294,7 +295,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 	return accounts, useMixed, nil
 }
 
-// readSnapshotAccounts 读取 bucket 快照，只返回当前可调度的账号；缓存实现能直接返回值切片时直接使用该切片。
+// readSnapshotAccounts 读取 bucket 快照，只返回当前可调度的账号。
 // 快照缓存的是配置的账号池，限流、过载、临时不可调度等限时封禁在每次读取时判定，到期无需写入或 outbox 事件。
 func (s *SchedulerSnapshotService) readSnapshotAccounts(ctx context.Context, bucket SchedulerBucket) ([]Account, bool, error) {
 	if reader, ok := s.cache.(schedulerSnapshotValuesReader); ok {
@@ -314,7 +315,7 @@ func (s *SchedulerSnapshotService) readSnapshotAccounts(ctx context.Context, buc
 
 // loadFallbackAccounts 回源数据库读取 bucket 的账号，取得发布令牌时尽力回写快照。
 // 同一 bucket 的并发回源合并为一次：合并回源与回写不随单个调用方取消，各调用方按自身 ctx 等待结果，
-// 并各自得到一份只含当前可调度账号的独占切片；账号的 map、切片底层数组与指针指向的值在调用方之间共享，不得原地修改。
+// 并各自得到当前可调度账号的深拷贝，避免调用方修改嵌套配置影响其他请求。
 func (s *SchedulerSnapshotService) loadFallbackAccounts(ctx context.Context, bucket SchedulerBucket, useMixed bool) ([]Account, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -344,7 +345,7 @@ func (s *SchedulerSnapshotService) loadFallbackAccounts(ctx context.Context, buc
 		accounts := make([]Account, 0, len(shared))
 		for i := range shared {
 			if shared[i].IsSchedulable() {
-				accounts = append(accounts, shared[i])
+				accounts = append(accounts, shared[i].CopySchedulerSnapshot())
 			}
 		}
 		return accounts, nil

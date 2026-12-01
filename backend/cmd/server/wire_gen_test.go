@@ -113,6 +113,9 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 	accountPerformanceSvc := service.NewAccountPerformanceService(nil)
 
 	cleanup := provideCleanup(
+		nil, // provider refresh worker
+		nil, // QQ community worker
+		nil, // auto credit email worker
 		nil, // default/full runtime configuration
 		nil, // request capture manager
 		nil, // entClient
@@ -163,6 +166,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // accountOps
 		accountPerformanceSvc,
 		nil, // accountTokenGuard
+		nil, // openAIRelogin
 		nil, // accountTokenGuardV2
 		nil, // backupSvc
 		nil, // paymentOrderExpiry

@@ -62,7 +62,6 @@ type CodexHarvestControlSnapshot struct {
 }
 
 type CodexHarvestService struct {
-	coverage    harvestCoverageTracker
 	nodes       CodexHarvestNodeRepository
 	settings    SettingRepository
 	defaults    CodexHarvestControls
@@ -76,6 +75,7 @@ type CodexHarvestService struct {
 	runtime     CodexHarvestRuntime
 	lastRequest time.Time
 	explore     atomic.Uint64
+	coverage    harvestCoverageTracker
 }
 
 func CodexHarvestSpeedPresets() map[string]CodexHarvestSpeed {
@@ -202,8 +202,7 @@ func NewCodexHarvestService(nodes CodexHarvestNodeRepository, settings SettingRe
 	return &CodexHarvestService{nodes: nodes, settings: settings, defaults: v, current: v, wake: make(chan struct{}, 1)}
 }
 
-func ProvideCodexHarvestService(nodes CodexHarvestNodeRepository, settings SettingRepository, cfg *config.Config, flows CodexHarvestFlowRepository) *CodexHarvestService {
-	bindCodexHarvestFlowStore(flows)
+func ProvideCodexHarvestService(nodes CodexHarvestNodeRepository, settings SettingRepository, cfg *config.Config) *CodexHarvestService {
 	return NewCodexHarvestService(nodes, settings, cfg)
 }
 

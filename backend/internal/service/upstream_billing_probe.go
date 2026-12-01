@@ -53,7 +53,8 @@ const (
 	upstreamBillingProbeUnsupportedDelayFactor = 8
 	upstreamBillingProbeAccountRateScale       = 10000.0
 	upstreamBillingProbeLeaderLockKey          = "upstream:billing:probe:leader"
-	upstreamBillingProbeLeaderLockTTL          = 2 * time.Minute
+	// A full batch can run five waves of sequential rate and balance GETs.
+	upstreamBillingProbeLeaderLockTTL = 4 * time.Minute
 )
 
 // UpstreamBillingProbeMaxBatchSize limits one manual batch and one runner cycle.
@@ -156,7 +157,7 @@ func BuildUpstreamBillingRateSnapshotItems(accounts []Account) []UpstreamBilling
 		// The billing endpoint is supported by every API-key platform; limiting
 		// this projection to OpenAI would make the background refresh erase the
 		// other platforms' persisted snapshots from the table.
-		if account.Type == AccountTypeAPIKey {
+		if account.Type == AccountTypeAPIKey || account.IsGateway() {
 			snapshot = decodeUpstreamBillingProbeSnapshot(account.Extra)
 		}
 		items = append(items, UpstreamBillingRateSnapshotItem{
@@ -633,9 +634,122 @@ func (s *UpstreamBillingProbeService) SetAccountEnabled(ctx context.Context, acc
 	return s.accountRepo.UpdateExtra(ctx, accountID, updates)
 }
 
+var errBillingUnsupported = errors.New("unsupported")
+
+func (s *UpstreamBillingProbeService) billingProbeTarget(account *Account) (upstreamBillingProbeTarget, string, error) {
+	var result upstreamBillingProbeTarget
+	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
+		return result, "", errors.New("transport_unavailable")
+	}
+	// 平台放宽后取数直读 credentials：所有 API-key 平台的密钥与自定义上游
+	// 统一存放在 credentials.api_key / credentials.base_url。
+	apiKey := account.GetCredential("api_key")
+	if apiKey == "" {
+		return result, "", errors.New("missing_api_key")
+	}
+	baseURL := account.GetCredential("base_url")
+	if account.RoutesProtocolByInbound() && account.IsAdaptiveAPIProtocol() {
+		baseURL = account.GetCNProtocolBaseURL(APIProtocolChatCompletions)
+	}
+	if account.Platform == PlatformOpenAI {
+		if baseURL == "" {
+			// 保持官方语义：OpenAI 账号无自定义 base 时探官方域（404 → unsupported）。
+			baseURL = "https://api.openai.com"
+		}
+	} else if upstreamBillingProbeTargetIsOfficialAPI(baseURL) {
+		// 其他平台 base_url 为空或指向官方 API 根域（前端创建时会把空值
+		// 填成官方默认域，且提供 us-east-1.api.x.ai 等官方区域预设）⇒
+		// 必无 /v1/sub2api/billing；不发请求，直接记 unsupported，避免
+		// 拿账号 Key 周期性请求官方域的不存在路径。
+		return result, "", errBillingUnsupported
+	}
+	normalizedBaseURL, err := s.accountTestService.validateUpstreamBaseURL(baseURL)
+	if err != nil {
+		return result, "", errors.New("invalid_base_url")
+	}
+	proxyURL := ""
+	if account.ProxyID != nil {
+		if account.Proxy == nil {
+			return result, "", errors.New("proxy_unavailable")
+		}
+		if account.Proxy.ID != *account.ProxyID {
+			return result, "", ErrUpstreamBillingProbeIdentityChanged
+		}
+		proxyURL = account.Proxy.URL()
+	}
+	return upstreamBillingProbeTarget{apiKey: apiKey, proxyURL: proxyURL}, normalizedBaseURL, nil
+}
+
+// PreviewGroup fetches only the display text for the account editor. It does not persist probe results.
+func (s *UpstreamBillingProbeService) PreviewGroup(ctx context.Context, account *Account) (*BillingGroupInfo, error) {
+	// Older Antigravity relays store the same static credentials under type "upstream".
+	legacyRelay := account != nil && account.Platform == PlatformAntigravity && account.Type == AccountTypeUpstream
+	if !isUpstreamBillingProbeAccount(account) && !legacyRelay {
+		return nil, ErrUpstreamBillingProbeAccountInvalid
+	}
+	target, baseURL, err := s.billingProbeTarget(account)
+	if errors.Is(err, errBillingUnsupported) {
+		return &BillingGroupInfo{}, nil
+	}
+	if err != nil {
+		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_FAILED", "Could not read group information from the upstream")
+	}
+	reply := s.fetchUpstreamProbeBody(ctx, account, target, upstreamBillingProbeURL(baseURL, true), upstreamBillingProbeMaxBodyBytes, upstreamBillingProbeRequestTimeout)
+	if reply.failure == "" && (reply.statusCode == http.StatusNotFound || reply.statusCode == http.StatusMethodNotAllowed) {
+		return &BillingGroupInfo{}, nil
+	}
+	if reply.failure != "" || reply.statusCode < 200 || reply.statusCode >= 300 {
+		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_FAILED", "Could not read group information from the upstream")
+	}
+	var info struct {
+		Object        string `json:"object"`
+		SchemaVersion int    `json:"schema_version"`
+		BillingScope  string `json:"billing_scope"`
+	}
+	if json.Unmarshal(reply.body, &info) != nil || info.Object != "sub2api.key_billing" || info.SchemaVersion != 1 || info.BillingScope != "token" {
+		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_INVALID", "Invalid upstream billing response")
+	}
+	group := upstreamBillingGroupInfo(reply.body)
+	return &group, nil
+}
+
+// Treat each optional text field independently so an invalid field cannot block rate updates.
+//
+// The text comes from a remote upstream and is written to accounts.name / accounts.notes in the
+// same UPDATE as the probe snapshot and the synced rate. Anything PostgreSQL would reject must be
+// dropped here: a rejected parameter fails the whole statement, the snapshot is never stored, and
+// the account is retried every scheduler tick instead of at its probe interval.
+func upstreamBillingGroupInfo(body []byte) BillingGroupInfo {
+	text := func(key string, multiline bool) string {
+		value := gjson.GetBytes(body, key)
+		// gjson returns unescaped strings as raw bytes, so invalid UTF-8 reaches us unchanged
+		// even though encoding/json accepted the body. PostgreSQL rejects it (SQLSTATE 22021).
+		if value.Type != gjson.String || !utf8.ValidString(value.Str) {
+			return ""
+		}
+		// Trim first: surrounding whitespace (a trailing newline, say) is not a reason to drop the
+		// field. Control characters that remain (NUL included, which PostgreSQL text cannot
+		// store) have no place in display text. Notes may span lines; the name is a single line.
+		trimmed := strings.TrimSpace(value.Str)
+		for _, r := range trimmed {
+			if unicode.IsControl(r) && (!multiline || (r != '\n' && r != '\r' && r != '\t')) {
+				return ""
+			}
+		}
+		return trimmed
+	}
+	name := text("group_name", false)
+	// accounts.name uses Ent MaxLen(100), which counts bytes. A longer name would be accepted by
+	// the VARCHAR(100) column but then fail validation on every later Ent update of the account.
+	if len(name) > 100 {
+		name = ""
+	}
+	return BillingGroupInfo{Name: name, Description: text("group_description", true)}
+}
+
 func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, account *Account, intervalMinutes int) (*UpstreamBillingProbeSnapshot, error) {
 	now := s.currentTime().UTC()
-	if s.newAPIRepo != nil {
+	if s.newAPIRepo != nil && (!account.IsGateway() || account.GetCredential(GatewayUpstreamKindCredentialKey) == "new_api") {
 		binding, err := s.newAPIRepo.GetBinding(ctx, account.ID)
 		if err != nil {
 			return nil, newAPIError("storage_unavailable")
@@ -644,26 +758,26 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 			return s.probeNewAPIAccount(ctx, account, binding, intervalMinutes)
 		}
 	}
-	target, normalizedBaseURL, err := s.resolveBillingProbeTarget(account)
+	if account.IsGateway() && account.GetCredential(GatewayUpstreamKindCredentialKey) == "new_api" {
+		return s.persistProbeFailure(ctx, account, intervalMinutes, now, 0, "new_api_authorization_required", 0)
+	}
+	target, normalizedBaseURL, err := s.billingProbeTarget(account)
+	groupSync, _ := account.Extra[UpstreamBillingGroupSyncEnabledExtraKey].(bool)
+	includeGroup := groupSync && upstreamBillingProbeEnabled(account)
 	if errors.Is(err, ErrUpstreamBillingProbeIdentityChanged) {
 		return nil, err
 	}
 	if err != nil {
 		return s.persistProbeFailure(ctx, account, intervalMinutes, now, 0, err.Error(), 0)
 	}
-	groupSync, _ := account.Extra[UpstreamBillingGroupSyncEnabledExtraKey].(bool)
-	includeGroup := groupSync && upstreamBillingProbeEnabled(account)
-	rateResult := s.fetchUpstreamProbeBody(ctx, account, target,
-		buildOpenAIEndpointURL(normalizedBaseURL, "/v1/sub2api/billing"), upstreamBillingProbeMaxBodyBytes, includeGroup)
+	billingURL := upstreamBillingProbeURL(normalizedBaseURL, includeGroup)
+	rateResult := s.fetchUpstreamProbeBody(ctx, account, target, billingURL, upstreamBillingProbeMaxBodyBytes, upstreamBillingProbeRequestTimeout)
 	previousRate := account.BillingRateMultiplier()
 	snapshot, syncRate := upstreamBillingRateSnapshotFromResult(account, intervalMinutes, now, rateResult, previousRate)
-	// Kiro relay accounts keep the Kiro-specific probe contract: the probe only
-	// records the /v1/sub2api/billing declaration, so no /v1/usage balance request
-	// follows it. Every other platform that answered the rate request keeps the
-	// balance read (and the rate sync it feeds).
-	if account.Platform != PlatformKiro && upstreamBalanceProbeAllowed(normalizedBaseURL, rateResult) {
+	// Kiro relays only expose the billing declaration as part of this probe.
+	if ctx.Err() == nil && account.Platform != PlatformKiro && upstreamBalanceProbeAllowed(normalizedBaseURL, rateResult) {
 		balanceResult := s.fetchUpstreamProbeBody(ctx, account, target,
-			upstreamBalanceProbeURL(normalizedBaseURL, now), upstreamBalanceProbeMaxBodyBytes, false)
+			upstreamBalanceProbeURL(normalizedBaseURL, now), upstreamBalanceProbeMaxBodyBytes, upstreamBalanceProbeTimeout)
 		snapshot.Balance = upstreamBalanceSnapshotFromResult(balanceResult, snapshot.Balance, intervalMinutes, now)
 		// Sub2API upstreams that predate /v1/sub2api/billing still answer
 		// /v1/usage. The stretched unsupported delay is for upstreams that return
@@ -681,8 +795,8 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 		return nil, err
 	}
 	if syncRate != nil && previousRate != *syncRate {
-		// This write bypasses the admin audit log. The old multiplier is the
-		// value observed before the request, not a persistence condition.
+		// 写回是后台任务的裸 SQL，不经过管理端路由，因此不会产生 audit_logs 行。
+		// old_rate_multiplier 是本次探测开始时读到的值（写回的 CAS 不比对该列）。
 		slog.Info("upstream_billing_rate_sync_applied",
 			"source", "upstream_billing_probe",
 			"account_id", account.ID,
@@ -693,57 +807,29 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	return snapshot, nil
 }
 
-var errBillingUnsupported = errors.New("unsupported")
-
-func (s *UpstreamBillingProbeService) resolveBillingProbeTarget(account *Account) (upstreamBillingProbeTarget, string, error) {
-	var target upstreamBillingProbeTarget
-	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
-		return target, "", errors.New("transport_unavailable")
-	}
-	// 平台放宽后取数直读 credentials：所有 API-key 平台的密钥与自定义上游
-	// 统一存放在 credentials.api_key / credentials.base_url。
-	apiKey := account.GetCredential("api_key")
-	if apiKey == "" {
-		return target, "", errors.New("missing_api_key")
-	}
-	baseURL := account.GetCredential("base_url")
-	if account.RoutesProtocolByInbound() && account.IsAdaptiveAPIProtocol() {
-		baseURL = account.GetCNProtocolBaseURL(APIProtocolChatCompletions)
-	}
-	if account.Platform == PlatformOpenAI {
-		if baseURL == "" {
-			// 保持官方语义：OpenAI 账号无自定义 base 时探官方域（404 → unsupported）。
-			baseURL = "https://api.openai.com"
-		}
-	} else if upstreamBillingProbeTargetIsOfficialAPI(baseURL) {
-		// 其他平台 base_url 为空或指向官方 API 根域（前端创建时会把空值
-		// 填成官方默认域，且提供 us-east-1.api.x.ai 等官方区域预设）⇒
-		// 必无 /v1/sub2api/billing；不发请求，直接记 unsupported，避免
-		// 拿账号 Key 周期性请求官方域的不存在路径。
-		return target, "", errBillingUnsupported
-	}
-	normalizedBaseURL, err := s.accountTestService.validateUpstreamBaseURL(baseURL)
-	if err != nil {
-		return target, "", errors.New("invalid_base_url")
-	}
-	proxyURL := ""
-	if account.ProxyID != nil {
-		if account.Proxy == nil {
-			return target, "", errors.New("proxy_unavailable")
-		}
-		if account.Proxy.ID != *account.ProxyID {
-			return target, "", ErrUpstreamBillingProbeIdentityChanged
-		}
-		proxyURL = account.Proxy.URL()
-	}
-	return upstreamBillingProbeTarget{apiKey: apiKey, proxyURL: proxyURL}, normalizedBaseURL, nil
-}
-
 // upstreamBillingProbeTarget is the credential and route one probe uses for
 // both of its upstream requests.
 type upstreamBillingProbeTarget struct {
 	apiKey   string
 	proxyURL string
+}
+
+// baseURL has already passed the existing upstream URL validation. Preserve
+// routing and authentication parameters when requesting group text. Fragment
+// handling remains owned by buildOpenAIEndpointURL (never sent upstream).
+func upstreamBillingProbeURL(baseURL string, includeGroup bool) string {
+	endpoint := buildOpenAIEndpointURL(baseURL, "/v1/sub2api/billing")
+	if !includeGroup {
+		return endpoint
+	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return endpoint // The request builder retains its existing failure path.
+	}
+	query := parsed.Query()
+	query.Set("include", "group")
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
 }
 
 // upstreamBillingProbeHTTPResult is one upstream GET. failure is set when no
@@ -754,6 +840,7 @@ type upstreamBillingProbeHTTPResult struct {
 	header     http.Header
 	body       []byte
 	failure    string
+	timedOut   bool
 }
 
 func (s *UpstreamBillingProbeService) fetchUpstreamProbeBody(
@@ -762,18 +849,13 @@ func (s *UpstreamBillingProbeService) fetchUpstreamProbeBody(
 	target upstreamBillingProbeTarget,
 	requestURL string,
 	maxBodyBytes int,
-	includeGroup bool,
+	timeout time.Duration,
 ) upstreamBillingProbeHTTPResult {
-	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return upstreamBillingProbeHTTPResult{failure: "request_build_failed"}
-	}
-	if includeGroup {
-		query := req.URL.Query()
-		query.Set("include", "group")
-		req.URL.RawQuery = query.Encode()
 	}
 	// OpenAI 账号保持官方 openai 传输画像；其他平台探测走默认画像。
 	profile := HTTPUpstreamProfileDefault
@@ -784,14 +866,14 @@ func (s *UpstreamBillingProbeService) fetchUpstreamProbeBody(
 	req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(reqCtx))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+target.apiKey)
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverridesWithContext(req.Context(), req.Header)
 	var tlsProfile *tlsfingerprint.Profile
 	if s.accountTestService.tlsFPProfileService != nil {
 		tlsProfile = s.accountTestService.tlsFPProfileService.ResolveTLSProfile(account)
 	}
 	resp, err := s.accountTestService.httpUpstream.DoWithTLS(req, target.proxyURL, account.ID, account.Concurrency, tlsProfile)
 	if err != nil {
-		return upstreamBillingProbeHTTPResult{failure: "request_failed"}
+		return upstreamBillingProbeHTTPResult{failure: "request_failed", timedOut: errors.Is(err, context.DeadlineExceeded)}
 	}
 	if resp == nil || resp.Body == nil {
 		return upstreamBillingProbeHTTPResult{failure: "empty_response"}
@@ -809,69 +891,6 @@ func (s *UpstreamBillingProbeService) fetchUpstreamProbeBody(
 	}
 	result.body = body
 	return result
-}
-
-// PreviewGroup reads the upstream's display fields without storing a snapshot.
-func (s *UpstreamBillingProbeService) PreviewGroup(ctx context.Context, account *Account) (*BillingGroupInfo, error) {
-	legacyRelay := account != nil && account.Platform == PlatformAntigravity && account.Type == AccountTypeUpstream
-	if !isUpstreamBillingProbeAccount(account) && !legacyRelay {
-		return nil, ErrUpstreamBillingProbeAccountInvalid
-	}
-	target, baseURL, err := s.resolveBillingProbeTarget(account)
-	if errors.Is(err, errBillingUnsupported) {
-		return &BillingGroupInfo{}, nil
-	}
-	previewFailed := func() error {
-		return infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_FAILED", "Could not read group information from the upstream")
-	}
-	if err != nil {
-		return nil, previewFailed()
-	}
-	result := s.fetchUpstreamProbeBody(ctx, account, target,
-		buildOpenAIEndpointURL(baseURL, "/v1/sub2api/billing"), upstreamBillingProbeMaxBodyBytes, true)
-	if result.failure != "" {
-		return nil, previewFailed()
-	}
-	if result.statusCode == http.StatusNotFound || result.statusCode == http.StatusMethodNotAllowed {
-		return &BillingGroupInfo{}, nil
-	}
-	if result.statusCode < 200 || result.statusCode >= 300 {
-		return nil, previewFailed()
-	}
-	var info struct {
-		Object        string `json:"object"`
-		SchemaVersion int    `json:"schema_version"`
-		BillingScope  string `json:"billing_scope"`
-	}
-	if json.Unmarshal(result.body, &info) != nil || info.Object != "sub2api.key_billing" || info.SchemaVersion != 1 || info.BillingScope != "token" {
-		return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_INVALID", "Invalid upstream billing response")
-	}
-	group := upstreamBillingGroupInfo(result.body)
-	return &group, nil
-}
-
-// Drop malformed group fields independently so they cannot prevent the same
-// statement from persisting valid probe and rate data.
-func upstreamBillingGroupInfo(body []byte) BillingGroupInfo {
-	text := func(key string, multiline bool) string {
-		value := gjson.GetBytes(body, key)
-		if value.Type != gjson.String || !utf8.ValidString(value.Str) {
-			return ""
-		}
-		trimmed := strings.TrimSpace(value.Str)
-		for _, r := range trimmed {
-			if unicode.IsControl(r) && (!multiline || (r != '\n' && r != '\r' && r != '\t')) {
-				return ""
-			}
-		}
-		return trimmed
-	}
-	name := text("group_name", false)
-	// Match Ent's byte limit for accounts.name.
-	if len(name) > 100 {
-		name = ""
-	}
-	return BillingGroupInfo{Name: name, Description: text("group_description", true)}
 }
 
 // upstreamBillingRateSnapshotFromResult turns one /v1/sub2api/billing response
@@ -1226,14 +1245,11 @@ func isUpstreamBillingProbeStatus(status string) bool {
 // Kiro direct accounts have no base_url, so they take the existing unsupported
 // fast path without sending an invalid request to AWS; Kiro relay accounts with
 // a custom base_url probe /v1/sub2api/billing normally.
-// Only AccountTypeAPIKey is in scope. OAuth/Bedrock hold no static API key to
-// present at all; AccountTypeUpstream (antigravity relay accounts) does carry
-// a base_url plus a static api_key, but it is deliberately left out of the
-// current supported set. New antigravity relay accounts are created with
-// type=apikey by the admin form, so only pre-existing type=upstream rows
-// cannot turn the probe on.
+// Explicit gateway accounts use either the configured New API authorization
+// or the Sub2API declaration endpoint. Other relay types retain their policy.
 func IsUpstreamBillingProbeIdentity(platform, accountType string) bool {
-	return accountType == AccountTypeAPIKey && domain.IsConcretePlatform(platform)
+	return (accountType == AccountTypeAPIKey && domain.IsConcretePlatform(platform)) ||
+		(accountType == AccountTypeGateway && platform == PlatformGateway)
 }
 
 func isUpstreamBillingProbeAccount(account *Account) bool {
