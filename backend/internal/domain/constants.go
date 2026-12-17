@@ -50,6 +50,10 @@ const (
 	PlatformFish      = "fish"
 	PlatformMistral   = "mistral"
 	PlatformQwen      = "qwen"
+	PlatformMiMo      = "mimo"
+	PlatformDoubao    = "doubao"
+	PlatformHunyuan   = "hunyuan"
+	PlatformOllamaCloud = "ollama_cloud"
 	PlatformComposite = "composite"
 )
 

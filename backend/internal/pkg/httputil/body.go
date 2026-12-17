@@ -187,7 +187,7 @@ func readRequestBodyWithBudget(req *http.Request, decodedLimits ...int64) (reque
 		return requestBodyBuffer{}, fmt.Errorf("decode Content-Encoding %q: %w", enc, err)
 	}
 
-	retained = retainMessagesPayload(req, raw.data, decoded.data, enc)
+	retainMessagesPayload(req, raw.data, decoded.data, enc)
 	req.Header.Del("Content-Encoding")
 	req.Header.Del("Content-Length")
 	req.ContentLength = int64(len(decoded.data))
