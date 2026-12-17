@@ -32,7 +32,6 @@ import admin from './admin'
 
 export default {
   ...consoleMessages,
-  billing,
   traffic,
   connections,
   securityRecords,
@@ -59,6 +58,7 @@ export default {
   ...supportTickets,
   ...batchImage,
   ...misc,
+  billing,
   requestTiming,
   admin,
 }
