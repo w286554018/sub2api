@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -54,11 +53,11 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return result, nil
 	}
 	var queuedID int64
-	if r.balanceMergeEnabled(cmd.UserID) && canQueueBalance(cmd, usage) {
+	if r.balanceMergeEnabled(cmd.UserID) && canQueueBalance(cmd, nil) {
 		queuedID, err = enqueueBalanceSettlement(ctx, tx, cmd)
 		result.BalanceQueued = queuedID != 0
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
@@ -73,7 +72,7 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
             SELECT user_id,id%128,amount_usd,1 FROM billing_balance_settlements WHERE id=$1
             ON CONFLICT(user_id,stripe) DO UPDATE SET
             amount_usd=p.amount_usd+EXCLUDED.amount_usd,event_count=p.event_count+1`, queuedID); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

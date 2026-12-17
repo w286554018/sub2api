@@ -55,6 +55,26 @@ func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingRe
 	return fields
 }
 
+// prependAPIKeyModelMapping adds an API key model rewrite to the usage mapping chain.
+func prependAPIKeyModelMapping(chain, requestedModel, apiKeyModel string) string {
+	requestedModel = strings.TrimSpace(requestedModel)
+	apiKeyModel = strings.TrimSpace(apiKeyModel)
+	if requestedModel == "" || apiKeyModel == "" || apiKeyModel == requestedModel {
+		return chain
+	}
+	parts := strings.Split(chain, "→")
+	if len(parts) == 0 || strings.TrimSpace(parts[0]) != requestedModel {
+		if strings.TrimSpace(chain) == "" {
+			return requestedModel + "→" + apiKeyModel
+		}
+		return requestedModel + "→" + apiKeyModel + "→" + chain
+	}
+	if len(parts) > 1 && strings.TrimSpace(parts[1]) == apiKeyModel {
+		return chain
+	}
+	return requestedModel + "→" + apiKeyModel + "→" + strings.Join(parts[1:], "→")
+}
+
 func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc *service.ContentModerationService, input service.ContentModerationCheckInput) *service.ContentModerationDecision {
 	if svc == nil || ctx == nil {
 		return nil

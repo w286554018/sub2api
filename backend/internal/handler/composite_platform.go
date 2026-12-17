@@ -231,20 +231,6 @@ func applyOpenAIReasoningEffortPolicyForModel(c *gin.Context, apiKey *service.AP
 	return service.ApplyAPIKeyOpenAIReasoningEffortPolicy(body, forced, maxEffort, mappings, overLimit, requestModel)
 }
 
-func applyOpenAIReasoningEffortPolicyForRequestWithFields(
-	c *gin.Context,
-	apiKey *service.APIKey,
-	body []byte,
-	model, reasoningEffort, reasoningEffortTop, outputConfigEffort string,
-) ([]byte, bool, error) {
-	bindRequestedReasoningEffortWithFields(c, body, strings.TrimSpace(model), reasoningEffort, reasoningEffortTop, outputConfigEffort)
-	maxEffort, mappings, overLimit, ok := openAIReasoningEffortPolicyForRequest(c, apiKey)
-	if !ok {
-		return body, false, nil
-	}
-	return service.ApplyOpenAIReasoningEffortPolicy(body, maxEffort, mappings, overLimit)
-}
-
 func respondOpenAIReasoningEffortPolicyError(c *gin.Context, err error, write func(*gin.Context, int, string, string)) {
 	if c == nil || err == nil || write == nil {
 		return

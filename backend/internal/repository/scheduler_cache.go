@@ -1524,7 +1524,10 @@ func (c *schedulerCache) readSchedulerAccountPayloads(ctx context.Context, write
 
 // schedulerMetaPlatformChanged 判断 GETSET 取回的旧精简记录是否属于另一个平台；
 // 旧值不是合法 JSON 或缺少字符串类型的顶层 Platform 时按已变化处理。
-func schedulerMetaPlatformChanged(previous *redis.StringCmd, platform string) bool {
+func schedulerMetaPlatformChanged(previous interface{ Result() (string, error) }, platform string) bool {
+	if previous == nil {
+		return false
+	}
 	raw, err := previous.Result()
 	if err != nil {
 		return false

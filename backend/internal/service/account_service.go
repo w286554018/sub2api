@@ -31,8 +31,9 @@ type OAuthRefreshPageOptions struct {
 	IncludeSetupToken   bool
 	RequireRefreshToken bool
 	// These providers use a cookie in place of a refresh token.
-	CookieCredentialPlatforms []string
-	ExcludeRetryCooldown      bool
+	CookieCredentialPlatforms      []string
+	ExcludeRetryCooldown           bool
+	IncludeRecoverableAuthFailures bool
 }
 
 // OAuthRefreshCandidatePage keeps cursor metadata from the raw SQL ID page.

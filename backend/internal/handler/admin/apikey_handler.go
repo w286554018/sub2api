@@ -191,7 +191,7 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 		ContextTokenLimit:   req.ContextTokenLimit,
 		ResetRateLimitUsage: req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage,
 	}
-	hasPolicy := req.AllowedAccountIDs != nil || req.ContextTokenLimit != nil || req.ModelMapping != nil || req.ReasoningEffort != nil || req.AllowLongContext != nil
+	hasModelPolicy := req.AllowedAccountIDs != nil || req.ContextTokenLimit != nil || req.ModelMapping != nil || req.ReasoningEffort != nil || req.AllowLongContext != nil
 	if err := input.Validate(); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -216,7 +216,7 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if resetKey != nil && req.GroupID == nil && !hasPolicy {
+	if resetKey != nil && req.GroupID == nil && !hasModelPolicy {
 		result.APIKey = resetKey
 	}
 

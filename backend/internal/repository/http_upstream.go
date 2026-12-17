@@ -1916,3 +1916,74 @@ func (d *decompressedBody) Close() error {
 
 // Pool keys can contain proxy credentials; log only an irreversible identifier.
 func safeUpstreamPoolID(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:16] }
+
+func (s *httpUpstreamService) trackOpenAIHTTP2ReadFailures(resp *http.Response, req *http.Request, profile service.HTTPUpstreamProfile, entry *upstreamClientEntry) {
+	if s == nil || resp == nil || req == nil || entry == nil || profile != service.HTTPUpstreamProfileOpenAI || entry.protocolMode != upstreamProtocolModeOpenAIH2 {
+		return
+	}
+	if openAIHTTP2ResponseBodyIsEmpty(resp, req) {
+		if req.Context().Err() == nil {
+			s.recordOpenAIHTTP2Success(profile, entry.protocolMode, entry.proxyKey)
+		}
+		return
+	}
+	if resp.Body == nil {
+		return
+	}
+	ctx := req.Context()
+	resp.Body = &openAIHTTP2FeedbackBody{ReadCloser: resp.Body, onReadDone: func(err error) {
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, io.EOF) {
+			s.recordOpenAIHTTP2Success(profile, entry.protocolMode, entry.proxyKey)
+		} else {
+			s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
+		}
+	}}
+}
+
+type upstreamResponseBodyStateKey struct{}
+
+type upstreamResponseBodyState struct {
+	response *http.Response
+	empty    bool
+}
+
+func ensureUpstreamResponseBodyState(req *http.Request) *http.Request {
+	if req == nil {
+		return nil
+	}
+	if _, ok := req.Context().Value(upstreamResponseBodyStateKey{}).(*upstreamResponseBodyState); ok {
+		return req
+	}
+	state := &upstreamResponseBodyState{}
+	return req.WithContext(context.WithValue(req.Context(), upstreamResponseBodyStateKey{}, state))
+}
+
+func observeUpstreamResponseBody(req *http.Request, resp *http.Response) {
+	if req == nil || resp == nil {
+		return
+	}
+	state, _ := req.Context().Value(upstreamResponseBodyStateKey{}).(*upstreamResponseBodyState)
+	if state == nil || state.response == resp {
+		return
+	}
+	state.empty = resp.Body == nil || resp.Body == http.NoBody
+	state.response = resp
+}
+
+func openAIHTTP2ResponseBodyIsEmpty(resp *http.Response, req *http.Request) bool {
+	if resp == nil {
+		return false
+	}
+	if req != nil {
+		if state, _ := req.Context().Value(upstreamResponseBodyStateKey{}).(*upstreamResponseBodyState); state != nil && state.response == resp {
+			return state.empty
+		}
+	}
+	if body, ok := resp.Body.(*cancelOnCloseBody); ok {
+		return body.ReadCloser == nil || body.ReadCloser == http.NoBody
+	}
+	return resp.Body == nil || resp.Body == http.NoBody
+}
