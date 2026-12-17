@@ -3975,7 +3975,7 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					resultPositions = append(resultPositions, len(parts))
 					resultIDs = append(resultIDs, toolUseID)
 					parts = append(parts, map[string]any{"functionResponse": response})
-				case "image", "document":
+				case "image":
 					if src, ok := bm["source"].(map[string]any); ok {
 						if bm["type"] == "document" && src["media_type"] != "application/pdf" && src["media_type"] != "text/plain" {
 							// Keep legacy file carriers for non-Anthropic targets.

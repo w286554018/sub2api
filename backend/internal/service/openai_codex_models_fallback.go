@@ -86,14 +86,14 @@ func localCodexFallbackModelIDs(group *Group, accounts []Account) []string {
 			// Same candidate set as the configured manifest: mapping keys,
 			// plus the default catalog only when an account can serve
 			// unmapped models.
-			modelIDs = supplementUnmappedOpenAIModels(accounts, openAIConfiguredCodexModelIDs(accounts))
+			modelIDs = supplementUnmappedOpenAIModels(accounts, nil, openAIConfiguredCodexModelIDs(accounts, nil))
 			if len(modelIDs) == 0 {
 				modelIDs = openai.DefaultModelIDs()
 			}
 		}
 	}
 	if len(modelIDs) == 0 {
-		modelIDs = openAIConfiguredCodexModelIDs(accounts)
+		modelIDs = openAIConfiguredCodexModelIDs(accounts, nil)
 	}
 	if len(modelIDs) == 0 {
 		modelIDs = openai.DefaultModelIDs()

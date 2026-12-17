@@ -56,9 +56,10 @@ func geminiResponsesAccountAllowed(ctx context.Context, account *Account) bool {
 }
 
 type geminiResponsesStoredState struct {
-	UserID   int64             `json:"user_id,omitempty"`
-	APIKeyID int64             `json:"api_key_id,omitempty"`
-	Items    []json.RawMessage `json:"items"`
+	StrictAPIKey bool              `json:"strict_api_key,omitempty"`
+	UserID       int64             `json:"user_id,omitempty"`
+	APIKeyID     int64             `json:"api_key_id,omitempty"`
+	Items        []json.RawMessage `json:"items"`
 }
 
 type geminiResponsesLocalStateEntry struct {

@@ -756,7 +756,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 
 	reader := newBoundedSSELineReader(resp.Body, s.cfg)
 	readLine := reader.ReadLineString
-	if responses != nil {
+	if opts.protocol == geminiOpenAIProtocolResponses {
 		// Use the existing bounded line pump for idle streams and cancellation.
 		scanner := bufio.NewScanner(resp.Body)
 		maxLineSize := defaultMaxLineSize

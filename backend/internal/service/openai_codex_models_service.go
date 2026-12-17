@@ -2034,14 +2034,14 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 	}
 	headers.Set("Version", headerVersion)
 
-	proxyURL := requiredProxyURL
-	requestProxy := account.OpenAIRequestProxyEnabled() && !requiredProxy
+	proxyURL := ""
+	requestProxy := account.OpenAIRequestProxyEnabled()
 	if requestProxy {
 		proxyURL, err = resolveOpenAIMaintenanceProxy(ctx, account, s.proxyRepo)
 		if err != nil {
 			return openAIModelsRequest{}, nil, err
 		}
-	} else if !requiredProxy && account.ProxyID != nil && account.Proxy != nil {
+	} else if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
 
