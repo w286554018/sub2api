@@ -675,7 +675,7 @@ func convertChatToolsToResponses(tools []ChatTool, functions []ChatFunction, ant
 
 	// Legacy functions[] are treated as function-type tools.
 	for _, f := range functions {
-		rt := ResponsesTool{
+		legacyTool := ResponsesTool{
 			Type:        "function",
 			Name:        f.Name,
 			Description: f.Description,
@@ -683,9 +683,9 @@ func convertChatToolsToResponses(tools []ChatTool, functions []ChatFunction, ant
 			Strict:      defaultStrictFalse(f.Strict),
 		}
 		if anthropicCache {
-			rt.CacheControl = f.CacheControl
+			legacyTool.CacheControl = f.CacheControl
 		}
-		out = append(out, rt)
+		out = append(out, legacyTool)
 	}
 
 	return out

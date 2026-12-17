@@ -478,12 +478,14 @@ type ResponsesAnnotation struct {
 
 // ResponsesContentPart is a typed content part in a Responses message.
 type ResponsesContentPart struct {
-	PromptCacheBreakpoint json.RawMessage       `json:"prompt_cache_breakpoint,omitempty"`
-	Type                  string                `json:"type"` // "input_text" | "output_text" | "refusal" | "input_image" | "input_file"
-	Text                  string                `json:"text,omitempty"`
-	Refusal               string                `json:"refusal,omitempty"`   // type=refusal
-	ImageURL              string                `json:"image_url,omitempty"` // data URI for input_image
-	Annotations           []ResponsesAnnotation `json:"annotations,omitempty"`
+	PromptCacheBreakpoint json.RawMessage        `json:"prompt_cache_breakpoint,omitempty"`
+	Type                  string                 `json:"type"` // "input_text" | "output_text" | "refusal" | "input_image" | "input_file"
+	Text                  string                 `json:"text,omitempty"`
+	Refusal               string                 `json:"refusal,omitempty"`   // type=refusal
+	ImageURL              string                 `json:"image_url,omitempty"` // data URI for input_image
+	AudioURL              string                 `json:"audio_url,omitempty"`
+	CacheControl          *AnthropicCacheControl `json:"cache_control,omitempty"`
+	Annotations           []ResponsesAnnotation  `json:"annotations,omitempty"`
 
 	// input_file fields.
 	Filename string `json:"filename,omitempty"`
@@ -951,15 +953,16 @@ type ChatURLCitation struct {
 
 // ChatMessage is a single message in the Chat Completions conversation.
 type ChatMessage struct {
-	Role             string           `json:"role"` // "system" | "user" | "assistant" | "tool" | "function"
-	Content          json.RawMessage  `json:"content,omitempty"`
-	Refusal          string           `json:"refusal,omitempty"`
-	ReasoningContent string           `json:"reasoning_content,omitempty"`
-	Reasoning        string           `json:"reasoning,omitempty"`
-	Name             string           `json:"name,omitempty"`
-	ToolCalls        []ChatToolCall   `json:"tool_calls,omitempty"`
-	ToolCallID       string           `json:"tool_call_id,omitempty"`
-	Annotations      []ChatAnnotation `json:"annotations,omitempty"`
+	Role             string                 `json:"role"` // "system" | "user" | "assistant" | "tool" | "function"
+	Content          json.RawMessage        `json:"content,omitempty"`
+	Refusal          string                 `json:"refusal,omitempty"`
+	CacheControl     *AnthropicCacheControl `json:"cache_control,omitempty"`
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	Reasoning        string                 `json:"reasoning,omitempty"`
+	Name             string                 `json:"name,omitempty"`
+	ToolCalls        []ChatToolCall         `json:"tool_calls,omitempty"`
+	ToolCallID       string                 `json:"tool_call_id,omitempty"`
+	Annotations      []ChatAnnotation       `json:"annotations,omitempty"`
 
 	// Legacy function calling
 	FunctionCall *ChatFunctionCall `json:"function_call,omitempty"`
