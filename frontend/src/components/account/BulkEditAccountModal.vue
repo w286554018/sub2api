@@ -1831,7 +1831,6 @@ import {
   openAIImageSizeTiersPayload,
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
-import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from '@/components/account/openaiServiceTierBilling'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -2690,7 +2689,6 @@ const mixedChannelConfirmed = ref(false)
 const showModelClearConfirm = ref(false)
 const pendingModelClearContext = ref<string | null>(null)
 const modelClearTargetCount = ref(0)
-let confirmedModelClearContext: string | null = null
 const modelClearContext = (built: Record<string, unknown>) => JSON.stringify({
   generation: dialogGeneration,
   admin: syncAdminId.value,
@@ -2705,14 +2703,7 @@ const clearsModelMapping = (built: Record<string, unknown>) => {
 const cancelModelClear = () => {
   showModelClearConfirm.value = false
   pendingModelClearContext.value = null
-  confirmedModelClearContext = null
 }
-const handleModelClearConfirm = () => {
-  const context = pendingModelClearContext.value
-  cancelModelClear()
-  if (context && props.show) void handleSubmit(context)
-}
-
 watch(syncAdminId, () => {
   dialogGeneration++
   cancelModelClear()
@@ -2872,9 +2863,7 @@ const handleSubmit = async (approvedClearContext?: string) => {
       showModelClearConfirm.value = true
       return
     }
-    confirmedModelClearContext = context
   } else {
-    confirmedModelClearContext = null
   }
 
   checkingSubmit.value = true
@@ -3012,7 +3001,7 @@ watch(
       enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
-      enableOpenAIIgnoreDefaultServiceTierDowngrade.value = false
+      openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false

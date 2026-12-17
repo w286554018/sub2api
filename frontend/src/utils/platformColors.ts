@@ -13,7 +13,6 @@ export type Platform =
   | 'openai'
   | 'antigravity'
   | 'gemini'
-  | 'kiro'
   | 'grok'
   | 'kimi'
   | 'zhipu'
@@ -27,8 +26,7 @@ export type Platform =
   | 'typesafe'
   | 'command_code'
   | 'cline'
-  | 'leonardo'
-  | 'fish'
+  | 'ollama_cloud'
   | 'composite'
 
 // ── Badge (bg + text + border, for inline badges with border) ───────
@@ -41,7 +39,6 @@ const BADGE: Record<Platform, string> = {
   openai: 'bg-green-500/10 text-green-600 border-green-500/30 dark:text-green-400',
   antigravity: 'bg-purple-500/10 text-purple-600 border-purple-500/30 dark:text-purple-400',
   gemini: 'bg-blue-500/10 text-blue-600 border-blue-500/30 dark:text-blue-400',
-  kiro: 'bg-violet-500/10 text-violet-600 border-violet-500/30 dark:text-violet-300',
   grok: 'bg-zinc-800/10 text-zinc-800 border-zinc-800/30 dark:bg-zinc-500/10 dark:text-zinc-200 dark:border-zinc-500/30',
   kimi: 'bg-pink-500/10 text-pink-600 border-pink-500/30 dark:text-pink-400',
   zhipu: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/30 dark:text-indigo-400',
@@ -53,8 +50,6 @@ const BADGE: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 border-violet-500/30 dark:text-violet-400',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 border-stone-500/30 dark:text-stone-300',
   composite: 'bg-cyan-500/10 text-cyan-700 border-cyan-500/30 dark:text-cyan-300',
-  leonardo: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/30 dark:text-indigo-400',
-  fish: 'bg-cyan-500/10 text-cyan-600 border-cyan-500/30 dark:text-cyan-400',
 }
 const BADGE_DEFAULT = 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-400'
 
@@ -68,7 +63,6 @@ const BADGE_LIGHT: Record<Platform, string> = {
   openai: 'bg-green-500/10 text-green-600 dark:bg-green-500/10 dark:text-green-300',
   antigravity: 'bg-purple-500/10 text-purple-600 dark:bg-purple-500/10 dark:text-purple-300',
   gemini: 'bg-blue-500/10 text-blue-600 dark:bg-blue-500/10 dark:text-blue-300',
-  kiro: 'bg-violet-500/10 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300',
   grok: 'bg-zinc-800/10 text-zinc-800 dark:bg-zinc-500/10 dark:text-zinc-200',
   kimi: 'bg-pink-500/10 text-pink-600 dark:bg-pink-500/10 dark:text-pink-300',
   zhipu: 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300',
@@ -80,8 +74,6 @@ const BADGE_LIGHT: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 dark:bg-stone-500/10 dark:text-stone-300',
   composite: 'bg-cyan-500/10 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300',
-  leonardo: 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300',
-  fish: 'bg-cyan-500/10 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-300',
 }
 
 // ── Border ──────────────────────────────────────────────────────────
@@ -94,7 +86,6 @@ const BORDER: Record<Platform, string> = {
   openai: 'border-green-500/20 dark:border-green-500/20',
   antigravity: 'border-purple-500/20 dark:border-purple-500/20',
   gemini: 'border-blue-500/20 dark:border-blue-500/20',
-  kiro: 'border-violet-500/20 dark:border-violet-500/20',
   grok: 'border-zinc-800/20 dark:border-zinc-500/20',
   kimi: 'border-pink-500/20 dark:border-pink-500/20',
   zhipu: 'border-indigo-500/20 dark:border-indigo-500/20',
@@ -106,8 +97,6 @@ const BORDER: Record<Platform, string> = {
   cline: 'border-violet-500/20 dark:border-violet-500/20',
   ollama_cloud: 'border-stone-500/20 dark:border-stone-500/20',
   composite: 'border-cyan-500/20 dark:border-cyan-500/20',
-  leonardo: 'border-indigo-500/20 dark:border-indigo-500/20',
-  fish: 'border-cyan-500/20 dark:border-cyan-500/20',
 }
 const BORDER_DEFAULT = 'border-gray-200 dark:border-dark-700'
 
@@ -121,7 +110,6 @@ const BORDER_STRONG: Record<Platform, string> = {
   openai: 'border-green-500/35 dark:border-green-500/30',
   antigravity: 'border-purple-500/35 dark:border-purple-500/30',
   gemini: 'border-blue-500/35 dark:border-blue-500/30',
-  kiro: 'border-violet-500/35 dark:border-violet-500/30',
   grok: 'border-zinc-800/35 dark:border-zinc-500/35',
   kimi: 'border-pink-500/35 dark:border-pink-500/30',
   zhipu: 'border-indigo-500/35 dark:border-indigo-500/30',
@@ -133,8 +121,6 @@ const BORDER_STRONG: Record<Platform, string> = {
   cline: 'border-violet-500/35 dark:border-violet-500/30',
   ollama_cloud: 'border-stone-500/35 dark:border-stone-500/30',
   composite: 'border-cyan-500/35 dark:border-cyan-500/30',
-  leonardo: 'border-indigo-500/35 dark:border-indigo-500/30',
-  fish: 'border-cyan-500/35 dark:border-cyan-500/30',
 }
 const BORDER_STRONG_DEFAULT = 'border-gray-300 dark:border-dark-600'
 
@@ -149,7 +135,6 @@ const ACCENT: Record<Platform, string> = {
   openai: '#22c55e', // green-500
   antigravity: '#a855f7', // purple-500
   gemini: '#3b82f6', // blue-500
-  kiro: '#8b5cf6', // violet-500
   grok: '#71717a', // zinc-500
   kimi: '#ec4899', // pink-500
   zhipu: '#6366f1', // indigo-500
@@ -161,8 +146,6 @@ const ACCENT: Record<Platform, string> = {
   cline: '#8b5cf6', // violet-500（Cline 品牌紫 #9F58FA）
   ollama_cloud: '#78716c', // stone-500
   composite: '#06b6d4', // cyan-500
-  leonardo: '#6366f1', // indigo-500
-  fish: '#06b6d4', // cyan-500
 }
 const ACCENT_DEFAULT = '#14b8a6' // primary-500 (teal)
 
@@ -176,7 +159,6 @@ const ACCENT_BAR: Record<Platform, string> = {
   openai: 'bg-gradient-to-r from-emerald-400 to-emerald-500',
   antigravity: 'bg-gradient-to-r from-purple-400 to-purple-500',
   gemini: 'bg-gradient-to-r from-blue-400 to-blue-500',
-  kiro: 'bg-gradient-to-r from-violet-500 to-fuchsia-500',
   grok: 'bg-gradient-to-r from-zinc-700 to-zinc-900',
   kimi: 'bg-gradient-to-r from-pink-400 to-pink-500',
   zhipu: 'bg-gradient-to-r from-indigo-400 to-indigo-500',
@@ -188,8 +170,6 @@ const ACCENT_BAR: Record<Platform, string> = {
   cline: 'bg-gradient-to-r from-violet-400 to-violet-500',
   ollama_cloud: 'bg-gradient-to-r from-stone-400 to-stone-500',
   composite: 'bg-gradient-to-r from-slate-500 to-cyan-500',
-  leonardo: 'bg-gradient-to-r from-indigo-400 to-indigo-500',
-  fish: 'bg-gradient-to-r from-cyan-400 to-cyan-500',
 }
 const ACCENT_BAR_DEFAULT = 'bg-gradient-to-r from-primary-400 to-primary-500'
 
@@ -203,7 +183,6 @@ const TEXT: Record<Platform, string> = {
   openai: 'text-emerald-600 dark:text-emerald-400',
   antigravity: 'text-purple-600 dark:text-purple-400',
   gemini: 'text-blue-600 dark:text-blue-400',
-  kiro: 'text-violet-600 dark:text-violet-300',
   grok: 'text-zinc-800 dark:text-zinc-200',
   kimi: 'text-pink-600 dark:text-pink-400',
   zhipu: 'text-indigo-600 dark:text-indigo-400',
@@ -215,8 +194,6 @@ const TEXT: Record<Platform, string> = {
   cline: 'text-violet-600 dark:text-violet-400',
   ollama_cloud: 'text-stone-600 dark:text-stone-300',
   composite: 'text-cyan-700 dark:text-cyan-300',
-  leonardo: 'text-indigo-600 dark:text-indigo-400',
-  fish: 'text-cyan-600 dark:text-cyan-400',
 }
 const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
 
@@ -230,7 +207,6 @@ const ICON: Record<Platform, string> = {
   openai: 'text-emerald-500 dark:text-emerald-400',
   antigravity: 'text-purple-500 dark:text-purple-400',
   gemini: 'text-blue-500 dark:text-blue-400',
-  kiro: 'text-violet-500 dark:text-violet-300',
   grok: 'text-zinc-800 dark:text-zinc-200',
   kimi: 'text-pink-500 dark:text-pink-400',
   zhipu: 'text-indigo-500 dark:text-indigo-400',
@@ -242,8 +218,6 @@ const ICON: Record<Platform, string> = {
   cline: 'text-violet-500 dark:text-violet-400',
   ollama_cloud: 'text-stone-500 dark:text-stone-300',
   composite: 'text-cyan-600 dark:text-cyan-300',
-  leonardo: 'text-indigo-500 dark:text-indigo-400',
-  fish: 'text-cyan-500 dark:text-cyan-400',
 }
 const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
 
@@ -257,7 +231,6 @@ const BUTTON: Record<Platform, string> = {
   openai: 'bg-green-600 text-white hover:bg-green-700 active:bg-green-800 dark:bg-green-600/80 dark:hover:bg-green-600',
   antigravity: 'bg-purple-500 text-white hover:bg-purple-600 active:bg-purple-700 dark:bg-purple-500/80 dark:hover:bg-purple-500',
   gemini: 'bg-blue-500 text-white hover:bg-blue-600 active:bg-blue-700 dark:bg-blue-500/80 dark:hover:bg-blue-500',
-  kiro: 'bg-violet-600 text-white hover:bg-violet-700 active:bg-violet-800 dark:bg-violet-500/80 dark:hover:bg-violet-500',
   grok: 'bg-zinc-800 text-white hover:bg-zinc-900 active:bg-black dark:bg-zinc-700 dark:hover:bg-zinc-600',
   kimi: 'bg-pink-500 text-white hover:bg-pink-600 active:bg-pink-700 dark:bg-pink-500/80 dark:hover:bg-pink-500',
   zhipu: 'bg-indigo-500 text-white hover:bg-indigo-600 active:bg-indigo-700 dark:bg-indigo-500/80 dark:hover:bg-indigo-500',
@@ -269,8 +242,6 @@ const BUTTON: Record<Platform, string> = {
   cline: 'bg-violet-500 text-white hover:bg-violet-600 active:bg-violet-700 dark:bg-violet-500/80 dark:hover:bg-violet-500',
   ollama_cloud: 'bg-stone-600 text-white hover:bg-stone-700 active:bg-stone-800 dark:bg-stone-600/80 dark:hover:bg-stone-600',
   composite: 'bg-cyan-700 text-white hover:bg-cyan-800 active:bg-cyan-900 dark:bg-cyan-600 dark:hover:bg-cyan-500',
-  leonardo: 'bg-indigo-500 text-white hover:bg-indigo-600 active:bg-indigo-700 dark:bg-indigo-500/80 dark:hover:bg-indigo-500',
-  fish: 'bg-cyan-500 text-white hover:bg-cyan-600 active:bg-cyan-700 dark:bg-cyan-500/80 dark:hover:bg-cyan-500',
 }
 const BUTTON_DEFAULT = 'bg-primary-500 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500'
 
@@ -284,7 +255,6 @@ const DISCOUNT: Record<Platform, string> = {
   openai: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
   antigravity: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
   gemini: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-  kiro: 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
   grok: 'bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200',
   kimi: 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300',
   zhipu: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
@@ -296,8 +266,6 @@ const DISCOUNT: Record<Platform, string> = {
   cline: 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
   ollama_cloud: 'bg-stone-100 text-stone-800 dark:bg-stone-900/40 dark:text-stone-300',
   composite: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300',
-  leonardo: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
-  fish: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300',
 }
 const DISCOUNT_DEFAULT = 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
 
@@ -311,7 +279,6 @@ const GRADIENT: Record<Platform, string> = {
   openai: 'from-emerald-500 to-emerald-600',
   antigravity: 'from-purple-500 to-purple-600',
   gemini: 'from-blue-500 to-blue-600',
-  kiro: 'from-violet-500 to-fuchsia-500',
   grok: 'from-zinc-700 to-zinc-900',
   kimi: 'from-pink-500 to-pink-600',
   zhipu: 'from-indigo-500 to-indigo-600',
@@ -323,8 +290,6 @@ const GRADIENT: Record<Platform, string> = {
   cline: 'from-violet-500 to-violet-600',
   ollama_cloud: 'from-stone-600 to-stone-800',
   composite: 'from-slate-600 to-cyan-600',
-  leonardo: 'from-indigo-500 to-indigo-600',
-  fish: 'from-cyan-500 to-cyan-600',
 }
 const GRADIENT_DEFAULT = 'from-primary-500 to-primary-600'
 
@@ -338,7 +303,6 @@ const GRADIENT_TEXT: Record<Platform, string> = {
   openai: 'text-emerald-100',
   antigravity: 'text-purple-100',
   gemini: 'text-blue-100',
-  kiro: 'text-violet-100',
   grok: 'text-zinc-100',
   kimi: 'text-pink-100',
   zhipu: 'text-indigo-100',
@@ -350,8 +314,6 @@ const GRADIENT_TEXT: Record<Platform, string> = {
   cline: 'text-violet-100',
   ollama_cloud: 'text-stone-100',
   composite: 'text-cyan-100',
-  leonardo: 'text-indigo-100',
-  fish: 'text-cyan-100',
 }
 const GRADIENT_TEXT_DEFAULT = 'text-primary-100'
 
@@ -364,7 +326,6 @@ const GRADIENT_SUBTEXT: Record<Platform, string> = {
   openai: 'text-emerald-200',
   antigravity: 'text-purple-200',
   gemini: 'text-blue-200',
-  kiro: 'text-violet-100',
   grok: 'text-zinc-300',
   kimi: 'text-pink-200',
   zhipu: 'text-indigo-200',
@@ -374,8 +335,7 @@ const GRADIENT_SUBTEXT: Record<Platform, string> = {
   typesafe: 'text-sky-200',
   command_code: 'text-neutral-200',
   cline: 'text-violet-200',
-  leonardo: 'text-indigo-200',
-  fish: 'text-cyan-200',
+  ollama_cloud: 'text-stone-200',
   composite: 'text-cyan-200',
 }
 const GRADIENT_SUBTEXT_DEFAULT = 'text-primary-200'
@@ -388,7 +348,6 @@ function isPlatform(p: string): p is Platform {
     p === 'openai' ||
     p === 'antigravity' ||
     p === 'gemini' ||
-    p === 'kiro' ||
     p === 'grok' ||
     p === 'kimi' ||
     p === 'zhipu' ||
@@ -399,8 +358,7 @@ function isPlatform(p: string): p is Platform {
     p === 'typesafe' ||
     p === 'command_code' ||
     p === 'cline' ||
-    p === 'leonardo' ||
-    p === 'fish' ||
+    p === 'ollama_cloud' ||
     p === 'composite'
   )
 }

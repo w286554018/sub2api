@@ -35,7 +35,7 @@
           <p v-if="wallets.length === 0" class="text-sm text-gray-500">{{ t(`${prefix}.noWallets`) }}</p>
           <div class="grid gap-3 rounded-lg bg-gray-50 p-4 dark:bg-dark-800 md:grid-cols-2">
             <div><label for="bepusdt-wallet-name" class="input-label">{{ t(`${prefix}.walletName`) }}</label><input id="bepusdt-wallet-name" v-model="walletForm.name" class="input" :disabled="busy" /></div>
-            <div><label for="bepusdt-wallet-network" class="input-label">{{ t(`${prefix}.walletNetwork`) }}</label><Select id="bepusdt-wallet-network" v-model="walletForm.trade_type" :disabled="busy" :aria-label="t(`${prefix}.walletNetwork`)" :options="BEPUSDT_TRADE_TYPES" /></div>
+            <div><label for="bepusdt-wallet-network" class="input-label">{{ t(`${prefix}.walletNetwork`) }}</label><select id="bepusdt-wallet-network" v-model="walletForm.trade_type" class="input" :disabled="busy"><option v-for="network in BEPUSDT_TRADE_TYPES" :key="network.value" :value="network.value">{{ network.label }}</option></select></div>
             <div class="md:col-span-2"><label for="bepusdt-wallet-address" class="input-label">{{ t(`${prefix}.walletAddress`) }}</label><input id="bepusdt-wallet-address" v-model="walletForm.address" class="input font-mono" :disabled="busy" autocomplete="off" /></div>
             <div><label for="bepusdt-wallet-remark" class="input-label">{{ t(`${prefix}.walletRemark`) }}</label><input id="bepusdt-wallet-remark" v-model="walletForm.remark" class="input" :disabled="busy" /></div>
             <label class="flex items-center gap-2"><input v-model="walletEnabled" type="checkbox" :disabled="busy" />{{ t('common.enabled') }}</label>
@@ -82,19 +82,7 @@
             <p v-if="check.error" class="mt-1 break-words">{{ check.error }}</p>
           </div>
         </section>
-        <section class="space-y-3 border-t border-gray-200 pt-5 dark:border-dark-600">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h3 class="font-medium">{{ t(`${prefix}.rates`) }}</h3><button type="button" class="btn btn-secondary" :disabled="busy" @click="run(bepusdtAPI.syncRates)">{{ t(`${prefix}.syncRates`) }}</button>
-          </div>
-          <p class="text-xs text-gray-500">{{ t(`${prefix}.ratesHint`) }}</p>
-          <div class="grid gap-2 sm:grid-cols-3"><p v-for="rate in latestRates" :key="`${rate.crypto}:${rate.fiat}`" class="text-sm">1 {{ rate.crypto }} = {{ rate.rate }} {{ rate.fiat }}</p></div>
-          <div class="flex flex-wrap items-end gap-3">
-            <div><label class="input-label">{{ t(`${prefix}.coin`) }}</label><Select v-model="rateForm.crypto" :aria-label="t(`${prefix}.coin`)" :options="['USDT', 'USDC', 'TRX', 'ETH', 'BNB', 'GRAM'].map(value => ({ value, label: value }))" /></div>
-            <div><label class="input-label">{{ t(`${prefix}.fiat`) }}</label><Select v-model="rateForm.fiat" :aria-label="t(`${prefix}.fiat`)" :options="['CNY', 'USD', 'EUR', 'GBP', 'JPY'].map(value => ({ value, label: value }))" /></div>
-            <div><label class="input-label">{{ t(`${prefix}.manualRate`) }}</label><input v-model="rateForm.rate" type="number" min="0" step="any" class="input" /></div>
-            <button type="button" class="btn btn-secondary" :disabled="busy || Number(rateForm.rate) <= 0" @click="run(() => bepusdtAPI.saveRate(rateForm.fiat, rateForm.crypto, rateForm.rate))">{{ t('common.save') }}</button>
-          </div>
-        </section>
+        <CryptoRateSettings :policies="ratePolicies" :busy="busy" :user-id="userId" @save="saveRatePolicy" @sync="run(bepusdtAPI.syncRates)" />
       </template>
     </div>
   </details>
@@ -103,8 +91,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Select from '@/components/common/Select.vue'
-import { bepusdtAPI, type CollectionConfig, type CryptoWallet, type CryptoRate } from '@/api/admin/bepusdt'
+import { bepusdtAPI, type CollectionConfig, type CryptoWallet, type CryptoRatePolicy, type CryptoRatePolicyView } from '@/api/admin/bepusdt'
+import CryptoRateSettings from './CryptoRateSettings.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import { BEPUSDT_TRADE_TYPES } from './providerConfig'

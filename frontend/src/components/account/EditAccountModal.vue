@@ -4340,7 +4340,6 @@
 </template>
 
 <script setup lang="ts">
-import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
 import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, readGeminiUpstreamProtocol, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
 
 import UpstreamCostGuardCard from './UpstreamCostGuardCard.vue'
@@ -4372,6 +4371,7 @@ import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import ProbePenaltySettings from './ProbePenaltySettings.vue'
 import OpenAIProxySettings from '@/components/account/OpenAIProxySettings.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
+import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY, isCustomOpenAIBaseUrl } from './openaiServiceTierBilling'
 
 import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
@@ -7579,7 +7579,7 @@ const handleSubmit = async () => {
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
       if (isCNApiKeyAccount.value) {
         newCredentials.account_mode = currentOpenCodeOrCNMode()
-        if (props.account.platform === 'ollama_cloud') {
+        if (props.account?.platform === 'ollama_cloud') {
           if (ollamaMonthlyCreditUsd !== null) newCredentials.monthly_credit_usd = ollamaMonthlyCreditUsd
           else delete newCredentials.monthly_credit_usd
         }
@@ -8214,6 +8214,7 @@ const handleSubmit = async () => {
         })
       }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
+      const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       const hadCodexTelemetryEnabled = currentExtra.codex_telemetry_enabled === true
       if (editingAccount.value.type === 'oauth' && !isSparkShadow.value && excelBPSEnabled.value) {
         newExtra.openai_excel_bps = true
@@ -8520,7 +8521,7 @@ const handleSubmit = async () => {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
         delete newExtra.upstream_billing_group_sync_enabled
-        if (props.account.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
+        if (props.account?.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
           // 编辑弹窗统一通过 credentials.model_mapping 维护模型限制；清理历史 extra.allowed_models，
           // 防止清空模型保存后被旧 extra.allowed_models 静默复活或绕过空清单拒绝。
           delete newExtra.allowed_models

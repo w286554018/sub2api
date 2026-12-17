@@ -19,12 +19,12 @@
       <form class="card space-y-4 p-5" @submit.prevent="create">
         <h2 class="text-lg font-semibold">{{ t('admin.requestCapture.create') }}</h2>
         <div class="grid gap-4 md:grid-cols-4">
-          <label class="space-y-1"><span class="input-label">{{ t('admin.requestCapture.targetType') }}</span><Select v-model="targetType" :options="targetTypeOptions" /></label>
+          <label class="space-y-1"><span class="input-label">{{ t('admin.requestCapture.targetType') }}</span><select v-model="targetType" class="input"><option v-for="kind in kinds" :key="kind" :value="kind">{{ t('admin.requestCapture.' + kind) }}</option></select></label>
           <label class="space-y-1 md:col-span-2"><span class="input-label">{{ t('admin.requestCapture.search') }}</span><input v-model="search" class="input" type="search" :placeholder="t('admin.requestCapture.searchHint')" /></label>
           <label class="space-y-1"><span class="input-label">{{ t('admin.requestCapture.duration') }}</span><input v-model.number="duration" class="input" type="number" min="1" max="1440" step="1" required /></label>
         </div>
         <div class="flex flex-wrap items-center gap-3">
-          <Select v-model="targetID" class="min-w-0 flex-1" :aria-label="t('admin.requestCapture.target')" :options="targetOptions" />
+          <select v-model.number="targetID" class="input min-w-0 flex-1" required :aria-label="t('admin.requestCapture.target')"><option :value="0" disabled>{{ t('admin.requestCapture.selectTarget') }}</option><option v-for="option in targets" :key="option.id" :value="option.id">#{{ option.id }} {{ option.label }}</option></select>
           <button type="button" class="btn btn-secondary" :disabled="targetPage <= 1 || searching" @click="loadTargets(targetPage - 1)">{{ t('admin.requestCapture.previous') }}</button>
           <button type="button" class="btn btn-secondary" :disabled="!targetMore || searching" @click="loadTargets(targetPage + 1)">{{ t('admin.requestCapture.next') }}</button>
         </div>
@@ -56,20 +56,13 @@
         <p v-if="detail.partial" class="text-sm text-amber-700">{{ t('admin.requestCapture.partial') }}: {{ detail.reason }}</p>
         <details><summary class="cursor-pointer text-sm">{{ t('admin.requestCapture.metadata') }}</summary><pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-3 text-xs dark:bg-dark-900">{{ metadata }}</pre></details>
         <div class="flex flex-wrap gap-2"><button v-for="item in stages" :key="item" class="btn" :class="stage === item ? 'btn-primary' : 'btn-secondary'" @click="selectStage(item)">{{ t('admin.requestCapture.' + item) }}</button></div>
-        <Select v-if="stageParts.length" :model-value="part?.name" :aria-label="t('admin.requestCapture.segment')" :options="partOptions" @change="selectPart" />
+        <select v-if="stageParts.length" :value="part?.name" class="input" :aria-label="t('admin.requestCapture.segment')" @change="selectPart(($event.target as HTMLSelectElement).value)"><option v-for="item in stageParts" :key="item.name" :value="item.name">{{ item.name }} / {{ t('admin.requestCapture.attempt') }} {{ item.attempt }} / {{ t('admin.requestCapture.turn') }} {{ item.turn }} / {{ bytes(item.bytes) }}</option></select>
         <p v-else class="text-sm text-gray-500">{{ t('admin.requestCapture.noPart') }}</p>
         <p v-if="part?.omitted" class="text-sm text-amber-700">{{ t('admin.requestCapture.omitted') }}: {{ part.omitted }}</p>
         <pre v-if="part" class="max-h-[36rem] overflow-auto whitespace-pre-wrap break-all rounded-lg bg-gray-950 p-4 text-xs leading-5 text-gray-100">{{ content }}</pre>
         <div v-if="part" class="flex gap-3"><button class="btn btn-secondary" :disabled="contentOffset === 0 || contentLoading" @click="readContent(0)">{{ t('admin.requestCapture.firstSegment') }}</button><button class="btn btn-secondary" :disabled="!contentMore || contentLoading" @click="readContent(nextOffset)">{{ t('admin.requestCapture.nextSegment') }}</button></div>
       </section>
     </div>
-    <BaseDialog :show="!!pendingRemoval" :title="t('admin.requestCapture.delete')" @close="pendingRemoval = null">
-      <p>{{ t('admin.requestCapture.deleteConfirm') }}</p>
-      <template #footer>
-        <button type="button" class="btn btn-secondary" @click="pendingRemoval = null">{{ t('common.cancel') }}</button>
-        <button type="button" class="btn btn-primary" data-testid="capture-delete-confirm" @click="confirmRemove">{{ t('common.confirm') }}</button>
-      </template>
-    </BaseDialog>
   </AppLayout>
 </template>
 
@@ -78,9 +71,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import SmartOpsNav from '@/components/admin/operations/SmartOpsNav.vue'
-import BaseDialog from '@/components/common/BaseDialog.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
+import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue'
 import { adminAPI } from '@/api'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
 import * as api from '@/api/admin/requestCaptures'
@@ -112,12 +103,6 @@ function captureOutcome(record: CaptureRecord) {
   return t('admin.requestCapture.containsErrors')
 }
 function bytes(value: number) { return (value / 1048576).toFixed(2) + ' MiB' }
-const targetTypeOptions = computed<SelectOption[]>(() => kinds.map(kind => ({ value: kind, label: t('admin.requestCapture.' + kind) })))
-const targetOptions = computed<SelectOption[]>(() => [
-  { value: 0, label: t('admin.requestCapture.selectTarget'), disabled: true },
-  ...targets.value.map(option => ({ value: option.id, label: `#${option.id} ${option.label}` })),
-])
-const partOptions = computed<SelectOption[]>(() => stageParts.value.map(item => ({ value: item.name, label: `${item.name} / ${t('admin.requestCapture.attempt')} ${item.attempt} / ${t('admin.requestCapture.turn')} ${item.turn} / ${bytes(item.bytes)}` })))
 function remaining(task: CaptureTask) { if (task.status !== 'running') return '-'; const seconds = Math.max(0, Math.ceil((Date.parse(task.expires_at) - now.value) / 1000)); return Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's' }
 function report(err: unknown) { const e = err as { message?: string; status?: number; name?: string; code?: string }; if (e.name === 'AbortError' || e.code === 'ERR_CANCELED') return; error.value = e.message || t('admin.requestCapture.failed'); if (e.status === 404 && e.message === 'Request capture is disabled') { settings.setRequestCaptureEnabledLocal(false); void router.replace('/admin/settings') } }
 async function loadTargets(page = 1) {
@@ -135,9 +120,7 @@ async function refresh() { if (loading.value || disposed) return; loading.value 
 async function action(fn: () => Promise<void>) { busy.value = true; error.value = ''; try { await fn(); await refresh() } catch (err) { report(err) } finally { busy.value = false } }
 async function create() { if (!targetID.value || !validDuration.value) return; await action(async () => { const task = await api.createTask({ target_type: targetType.value, target_id: targetID.value, duration_minutes: duration.value, save_media: saveMedia.value }); taskPage.value = 1; selectTask(task) }) }
 async function stop(task: CaptureTask) { await action(() => api.stopTask(task.id)) }
-const pendingRemoval = ref<CaptureTask | null>(null)
-function remove(task: CaptureTask) { pendingRemoval.value = task }
-async function confirmRemove() { const task = pendingRemoval.value; pendingRemoval.value = null; if (!task) return; await action(async () => { await api.deleteTask(task.id); if (selectedTask.value?.id === task.id) { selectedTask.value = undefined; detail.value = undefined; records.value = []; detailVersion++; contentVersion++ } }) }
+async function remove(task: CaptureTask) { if (!window.confirm(t('admin.requestCapture.deleteConfirm'))) return; await action(async () => { await api.deleteTask(task.id); if (selectedTask.value?.id === task.id) { selectedTask.value = undefined; detail.value = undefined; records.value = []; detailVersion++; contentVersion++ } }) }
 async function download(task: string, record?: string) { await action(() => api.exportCapture(task, record)) }
 function changeTaskPage(delta: number) { taskPage.value += delta; void refresh() }
 function selectTask(task: CaptureTask) { selectedTask.value = task; recordPage.value = 1; records.value = []; detail.value = undefined; detailVersion++; contentVersion++; void loadRecords() }

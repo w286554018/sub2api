@@ -5,7 +5,7 @@
 
 import { apiClient } from '../client'
 import { listPlatformIds } from '@/constants/platformCatalog'
-import type { AccountPlatform, AdminUser, UpdateUserRequest, PaginatedResponse, ApiKey, UserRole } from '@/types'
+import type { AccountPlatform, AdminUser, UpdateUserRequest, PaginatedResponse, ApiKey, UserRole, UserDisplaySnapshot } from '@/types'
 
 export interface AdminBindAuthIdentityChannelRequest {
   channel: string

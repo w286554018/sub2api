@@ -130,41 +130,48 @@
               <p v-if="!bans.length" class="text-xs text-gray-500">{{ tr('noBans') }}</p>
             </RiskSettingsSection>
           </div>
-          <p v-if="!bans.length" class="text-xs text-gray-500">{{ tr('noBans') }}</p>
-        </RiskSettingsSection>
-        <section class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
-          <h3 class="font-medium">{{ tr('events') }}</h3>
-          <p class="text-xs text-gray-500">{{ tr('eventsHint') }}</p>
-          <div class="flex flex-wrap items-center gap-2">
-            <input v-model="filterIP" class="input" :placeholder="tr('filterIP')" :aria-label="tr('filterIP')" />
-            <Select v-model="filterCategory" :aria-label="tr('category')" data-testid="risk-category" :options="categoryOptions" />
-            <Select v-model="filterReason" :aria-label="tr('filterReason')" :options="reasonOptions" />
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="refreshRecords">{{ tr('filter') }}</button>
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || !events.length" @click="confirmClear = !confirmClear">{{ tr('clearEvents') }}</button>
-          </div>
-          <div v-if="confirmClear" class="flex items-center gap-2 text-sm"><span>{{ tr('clearConfirm') }}</span><button type="button" class="btn btn-danger btn-sm" :disabled="busy" @click="clearEvents">{{ tr('confirm') }}</button><button type="button" class="btn btn-secondary btn-sm" @click="confirmClear = false">{{ tr('cancel') }}</button></div>
-          <div class="overflow-x-auto"><table class="w-full text-left text-xs">
-            <thead><tr><th class="p-2">{{ tr('time') }}</th><th class="p-2">IP / {{ tr('source') }}</th><th class="p-2">{{ tr('request') }}</th><th class="p-2">{{ tr('result') }}</th><th class="p-2">User-Agent</th></tr></thead>
-            <tbody><tr v-for="event in events" :key="event.id" class="border-t border-gray-100 align-top dark:border-dark-700">
-              <td class="whitespace-nowrap p-2">{{ date(event.at) }}</td>
-              <td class="p-2"><code>{{ event.ip }}</code><p>{{ event.country || '—' }} · {{ label(event.ip_source) }}</p><p class="text-gray-500">{{ tr('peer') }}: {{ event.peer }}</p></td>
-              <td class="p-2">{{ event.method }} {{ event.path }}<p>{{ label(event.category) }} · {{ event.status }}</p></td>
-              <td class="p-2">{{ label(event.decision) }}<p>{{ label(event.reason) }}</p><p class="text-gray-500">{{ event.error_reason }}</p></td>
-              <td class="max-w-xs break-all p-2">{{ event.user_agent || '—' }}</td>
-            </tr></tbody>
-          </table></div>
-          <p v-if="!events.length" class="text-xs text-gray-500">{{ tr('noEvents') }}</p>
-          <fieldset v-if="eventsTotal > 0" :disabled="busy" :aria-busy="busy" class="min-w-0">
-            <Pagination
-              :total="eventsTotal"
-              :page="eventsPage"
-              :page-size="eventsPageSize"
-              show-jump
-              @update:page="changeEventsPage"
-              @update:page-size="changeEventsPageSize"
-            />
-          </fieldset>
-        </section>
+          <section class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
+            <h3 class="font-medium">{{ tr('events') }}</h3>
+            <p class="text-xs text-gray-500">{{ tr('eventsHint') }}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <input v-model="filterIP" class="input" :placeholder="tr('filterIP')" :aria-label="tr('filterIP')" />
+              <select v-model="filterCategory" class="input" :aria-label="tr('category')" data-testid="risk-category"><option value="">{{ tr('allCategories') }}</option><option v-for="category in ['login', 'register', 'verification']" :key="category" :value="category">{{ label(category) }}</option></select>
+              <select v-model="filterReason" class="input" :aria-label="tr('filterReason')"><option value="">{{ tr('allReasons') }}</option><option v-for="reason in reasons" :key="reason" :value="reason">{{ label(reason) }}</option></select>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="refreshRecords">{{ tr('filter') }}</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || !events.length" @click="confirmClear = !confirmClear">{{ tr('clearEvents') }}</button>
+            </div>
+            <div v-if="confirmClear" class="flex items-center gap-2 text-sm"><span>{{ tr('clearConfirm') }}</span><button type="button" class="btn btn-danger btn-sm" :disabled="busy" @click="clearEvents">{{ tr('confirm') }}</button><button type="button" class="btn btn-secondary btn-sm" @click="confirmClear = false">{{ tr('cancel') }}</button></div>
+            <div class="overflow-x-auto"><table class="w-full min-w-[760px] text-left text-sm" data-testid="risk-events-table">
+              <thead><tr><th class="p-2">{{ tr('time') }}</th><th class="p-2">IP / {{ tr('source') }}</th><th class="p-2">{{ tr('request') }}</th><th class="p-2">{{ tr('result') }}</th><th scope="col" class="sticky right-0 bg-white p-2 text-right dark:bg-dark-900">{{ tr('ruleActions') }}</th></tr></thead>
+              <tbody><tr v-for="event in events" :key="event.id" class="border-t border-gray-100 align-top dark:border-dark-700">
+                <td class="whitespace-nowrap p-2">{{ date(event.at) }}</td>
+                <td class="p-2"><code>{{ event.ip }}</code><p class="text-xs text-gray-500">{{ event.country || '—' }} · {{ label(event.ip_source) }}</p></td>
+                <td class="max-w-72 p-2"><p class="break-all font-mono text-xs">{{ event.method }} {{ event.path }}</p><p class="mt-1 text-xs text-gray-500">{{ label(event.category) }} · {{ event.status }}</p></td>
+                <td class="p-2"><span class="inline-flex rounded-full px-2 py-1 text-xs" :class="decisionClass(event.decision)">{{ label(event.decision) }}</span><p class="mt-1 text-xs text-gray-500">{{ label(event.reason) }}</p></td>
+                <td class="sticky right-0 bg-white p-2 text-right dark:bg-dark-900"><button type="button" class="whitespace-nowrap text-primary-600 hover:underline dark:text-primary-400" :aria-label="`${tr('viewDetails')} ${event.ip}`" :data-testid="`risk-event-details-${event.id}`" @click="selectedEvent = event">{{ tr('viewDetails') }}</button></td>
+              </tr></tbody>
+            </table></div>
+            <p v-if="!events.length" class="text-xs text-gray-500">{{ tr('noEvents') }}</p>
+            <fieldset v-if="eventsTotal > 0" :disabled="busy" :aria-busy="busy" class="min-w-0">
+              <Pagination
+                :total="eventsTotal"
+                :page="eventsPage"
+                :page-size="eventsPageSize"
+                show-jump
+                @update:page="changeEventsPage"
+                @update:page-size="changeEventsPageSize"
+              />
+            </fieldset>
+          </section>
+        </div>
+        <BaseDialog :show="selectedEvent !== null" :title="tr('eventDetails')" width="wide" @close="selectedEvent = null">
+          <dl v-if="selectedEvent" class="grid gap-4 text-sm sm:grid-cols-2" data-testid="risk-event-detail">
+            <div v-for="field in eventDetailFields(selectedEvent)" :key="field.label" :class="field.wide ? 'sm:col-span-2' : ''">
+              <dt class="text-xs text-gray-500">{{ field.label }}</dt>
+              <dd class="mt-1 whitespace-pre-wrap break-all">{{ field.value || '—' }}</dd>
+            </div>
+          </dl>
+        </BaseDialog>
         <details class="text-sm"><summary class="cursor-pointer">{{ tr('recovery') }}</summary><p class="mt-2 text-xs text-gray-500">{{ tr('recoveryHint') }}</p></details>
       </template>
     </div>
@@ -172,11 +179,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, onDeactivated, ref, toRaw } from 'vue'
+import { computed, onMounted, onBeforeUnmount, onDeactivated, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Pagination from '@/components/common/Pagination.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
-import BlacklistDialog from './BlacklistDialog.vue'
+import IPRuleDialog from './IPRuleDialog.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import RiskSettingsSection from './RiskSettingsSection.vue'
 import { ipRiskAPI, type IPBan, type IPBlockRule, type IPRiskConfig, type IPRiskEvent, type IPRiskSnapshot } from './api'
 
@@ -202,14 +211,6 @@ onDeactivated(closeDialogs)
 watch(() => props.view, closeDialogs)
 const counterKeys = ['login_attempts', 'login_failures', 'register_attempts', 'register_failures', 'verification_attempts'] as const
 const reasons = [...counterKeys, 'ip_blacklist', 'country_blocked', 'country_not_allowed', 'country_unknown', 'user_agent_blocked', 'empty_user_agent', 'invalid_client_ip', 'risk_store_unavailable']
-const categoryOptions = computed<SelectOption[]>(() => [
-  { value: '', label: tr('allCategories') },
-  ...['login', 'register', 'verification'].map(value => ({ value, label: label(value) }))
-])
-const reasonOptions = computed<SelectOption[]>(() => [
-  { value: '', label: tr('allReasons') },
-  ...reasons.map(value => ({ value, label: label(value) }))
-])
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
 onMounted(() => { if (initiallyOpen) void load() })

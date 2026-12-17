@@ -200,17 +200,7 @@
     :filters="filters"
     :start-date="startDate"
     :end-date="endDate"
-    :model-options="modelNameOptions"
     @close="cleanupDialogVisible = false"
-  />
-  <ConfirmDialog
-    :show="errorCleanupConfirmVisible"
-    :title="t('admin.usage.cleanup.confirmTitle')"
-    :message="t('admin.usage.cleanup.errorConfirm')"
-    :confirm-text="t('admin.usage.cleanup.confirmSubmit')"
-    danger
-    @confirm="confirmErrorCleanup"
-    @cancel="errorCleanupConfirmVisible = false"
   />
   <!-- Balance history modal triggered from usage table user click -->
   <UserBalanceHistoryModal
@@ -235,7 +225,7 @@ import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'; import { adminAPI } from '@/api/admin'; import { adminUsageAPI } from '@/api/admin/usage'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
-import { formatReasoningEffort, getBrowserTimeZone } from '@/utils/format'
+import { formatReasoningEffort } from '@/utils/format'
 import { formatUsageCacheRate, showUsageCacheRate } from '@/utils/usageCacheRate'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import { resolveUsageStatsWindow, type UsageRateWindow, type UsageTrendRateContext } from '@/utils/usageRate'
@@ -244,13 +234,13 @@ import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; impo
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import ErrorRequestInsights from '@/components/admin/usage/ErrorRequestInsights.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
-import { clearErrorLogs, listErrorLogs } from '@/api/admin/ops'
-import type { OpsErrorListQueryParams, OpsErrorLog } from '@/api/admin/ops'
+import { listErrorLogs } from '@/api/admin/ops'
+import type { OpsErrorLog, OpsErrorInsights, OpsErrorListQueryParams } from '@/api/admin/ops'
+import { readOpsErrorReportLink } from './ops/utils/opsErrorReportLink'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -294,7 +284,6 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 const exportProgress = reactive({ show: false, progress: 0, current: 0, total: 0, estimatedTime: '' })
 const cleanupDialogVisible = ref(false)
-const errorCleanupConfirmVisible = ref(false)
 // Balance history modal state
 const showBalanceHistoryModal = ref(false)
 const balanceHistoryUser = ref<AdminUser | null>(null)
@@ -686,27 +675,11 @@ const openCleanupDialog = () => {
     appStore.showWarning(t('admin.usage.platformCleanupUnavailable'))
     return
   }
-  if (activeTab.value === 'errors') {
-    errorCleanupConfirmVisible.value = true
-    return
-  }
   if (!cleanupUsesCalendarDates.value) {
     appStore.showWarning(t('admin.usage.cleanup.calendarRangeRequired'))
     return
   }
   cleanupDialogVisible.value = true
-}
-const confirmErrorCleanup = async () => {
-  errorCleanupConfirmVisible.value = false
-  try {
-    const result = await clearErrorLogs(buildAdminErrorLogParams(false))
-    appStore.showSuccess(t('admin.usage.cleanup.errorSubmitSuccess', { count: result.deleted_rows }))
-    errPage.value = 1
-    await loadAdminErrors()
-  } catch (error) {
-    console.error('Failed to clear error logs:', error)
-    appStore.showError(t('admin.usage.cleanup.errorSubmitFailed'))
-  }
 }
 const getRequestTypeLabel = (log: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(log)
@@ -785,9 +758,8 @@ const DEFAULT_HIDDEN_COLUMNS = ['request_id', 'upstream_request_id', 'user_agent
 const HIDDEN_COLUMNS_KEY = 'usage-hidden-columns'
 const HIDDEN_COLUMNS_VERSION_KEY = 'usage-hidden-columns-version'
 // 隐藏列版本链：每级只把当级新增列加入隐藏集，不重置用户已显式打开的列。
-const HIDDEN_COLUMNS_V1 = 'request-id-hidden-by-default'
-const HIDDEN_COLUMNS_V2 = 'upstream-request-id-hidden-by-default'
-const HIDDEN_COLUMNS_CURRENT_VERSION = 'username-hidden-by-default'
+const HIDDEN_COLUMNS_PREV_VERSION = 'request-id-hidden-by-default'
+const HIDDEN_COLUMNS_CURRENT_VERSION = 'upstream-request-id-hidden-by-default'
 
 const allColumns = computed(() => [
   { key: 'user', label: t('admin.usage.user'), sortable: false },
@@ -915,13 +887,10 @@ const loadSavedColumns = () => {
       })
       const savedVersion = localStorage.getItem(HIDDEN_COLUMNS_VERSION_KEY)
       if (savedVersion !== HIDDEN_COLUMNS_CURRENT_VERSION) {
-        if (savedVersion !== HIDDEN_COLUMNS_V1 && savedVersion !== HIDDEN_COLUMNS_V2) {
+        if (savedVersion !== HIDDEN_COLUMNS_PREV_VERSION) {
           hiddenColumns.add('request_id')
         }
-        if (savedVersion !== HIDDEN_COLUMNS_V2) {
-          hiddenColumns.add('upstream_request_id')
-        }
-        hiddenColumns.add('username')
+        hiddenColumns.add('upstream_request_id')
         localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
         localStorage.setItem(HIDDEN_COLUMNS_VERSION_KEY, HIDDEN_COLUMNS_CURRENT_VERSION)
       }
@@ -991,36 +960,6 @@ const toRFC3339 = (value: string | undefined, endExclusive = false): string | un
   return date.toISOString()
 }
 
-const buildAdminErrorLogParams = (includePagination = true): OpsErrorListQueryParams => {
-  const params: OpsErrorListQueryParams = {
-    view: 'all',
-    // 日历日期走无窗口上限的日期合同；精确时间范围保留排他上界。
-    ...(filters.value.start_date?.includes('T') || filters.value.end_date?.includes('T')
-      ? {
-          start_time: toRFC3339(filters.value.start_date),
-          end_time: toRFC3339(filters.value.end_date, true),
-        }
-      : {
-          start_date: filters.value.start_date,
-          end_date: filters.value.end_date,
-          timezone: getBrowserTimeZone(),
-        }),
-    user_id: filters.value.user_id ?? undefined,
-    api_key_id: filters.value.api_key_id ?? undefined,
-    account_id: filters.value.account_id ?? undefined,
-    group_id: filters.value.group_id ?? undefined,
-    model: filters.value.model || undefined,
-    phase: filters.value.error_phase || undefined,
-    category: filters.value.error_category || undefined,
-    status_codes: filters.value.status_code == null ? undefined : String(filters.value.status_code),
-  }
-  if (includePagination) {
-    params.page = errPage.value
-    params.page_size = errPageSize.value
-  }
-  return params
-}
-
 let errRequestSeq = 0
 const loadAdminErrors = async () => {
   if (!canViewErrors.value) return
@@ -1030,16 +969,13 @@ const loadAdminErrors = async () => {
   errInsights.value = null
   try {
     const resp = await (props.observerMode ? observerUsageAPI.listErrors : listErrorLogs)({
-      ...(props.observerMode ? {
-        start_date: filters.value.start_date,
-        end_date: filters.value.end_date,
-        status_code: filters.value.status_code,
-        start_time: toRFC3339(filters.value.start_date),
-        end_time: toRFC3339(filters.value.end_date, true),
-      } : buildAdminErrorLogParams()),
+      ...(props.observerMode ? { start_date: filters.value.start_date, end_date: filters.value.end_date, status_code: filters.value.status_code } : {}),
       page: errPage.value,
       page_size: errPageSize.value,
       view: 'all',
+      usage_insights: props.observerMode ? undefined : true,
+      start_time: toRFC3339(filters.value.start_date),
+      end_time: toRFC3339(filters.value.end_date, true),
       user_id: filters.value.user_id ?? undefined,
       api_key_id: filters.value.api_key_id ?? undefined,
       account_id: filters.value.account_id ?? undefined,

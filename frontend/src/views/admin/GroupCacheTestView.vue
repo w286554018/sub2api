@@ -13,27 +13,27 @@
           <h2 id="cache-config-title" class="cache-heading">{{ t('admin.groupCacheTest.configuration') }}</h2>
           <form class="mt-4 space-y-4" @submit.prevent="start">
             <fieldset :disabled="busy || loading" class="space-y-4">
-              <label class="cache-field"><span>{{ t('admin.groupCacheTest.group') }}</span><Select v-model="groupId" data-testid="cache-group" :options="groupOptions" /></label>
-              <label class="cache-field"><span>{{ t('admin.groupCacheTest.key') }}</span><Select v-model="keyId" :disabled="keysLoading || !groupId" data-testid="cache-key" :options="keyOptions" /></label>
+              <label class="cache-field"><span>{{ t('admin.groupCacheTest.group') }}</span><select v-model="groupId" class="input" data-testid="cache-group"><option :value="null">{{ t('admin.groupCacheTest.selectGroup') }}</option><option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }} · {{ group.platform }}</option></select></label>
+              <label class="cache-field"><span>{{ t('admin.groupCacheTest.key') }}</span><select v-model="keyId" class="input" :disabled="keysLoading || !groupId" data-testid="cache-key"><option :value="null">{{ keysLoading ? t('admin.groupCacheTest.loading') : t('admin.groupCacheTest.selectKey') }}</option><option v-for="key in keys" :key="key.id" :value="key.id">{{ key.name }} · #{{ key.id }}</option></select></label>
               <p class="cache-hint">{{ t('admin.groupCacheTest.ownedKeyHint') }}</p>
               <p v-if="keyError" role="alert" class="text-sm text-red-600">{{ t('admin.groupCacheTest.keysError') }} <button type="button" class="underline" @click="loadKeys">{{ t('admin.groupCacheTest.reload') }}</button></p>
               <p v-else-if="groupId && !keysLoading && !keys.length" class="cache-hint">{{ t('admin.groupCacheTest.noKeys') }} <RouterLink to="/keys" class="text-primary-600 underline">{{ t('admin.groupCacheTest.manageKeys') }}</RouterLink></p>
-              <label class="cache-field"><span>{{ t('admin.groupCacheTest.protocol') }}</span><Select v-model="settings.protocol" data-testid="cache-protocol" :options="protocolOptions" /></label>
+              <label class="cache-field"><span>{{ t('admin.groupCacheTest.protocol') }}</span><select v-model="settings.protocol" class="input" data-testid="cache-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option><option value="messages">Messages</option></select></label>
               <label class="cache-field"><span>{{ t('admin.groupCacheTest.model') }}</span><input v-model.trim="settings.model" list="cache-models" class="input" maxlength="200" required autocomplete="off" :placeholder="t('admin.groupCacheTest.modelPlaceholder')" data-testid="cache-model" /><datalist id="cache-models"><option v-for="model in models" :key="model" :value="model" /></datalist></label>
               <div class="grid grid-cols-2 gap-3">
-                <label class="cache-field"><span>{{ t('admin.groupCacheTest.rounds') }}</span><Select v-model="settings.rounds" :options="roundOptions" /></label>
-                <label class="cache-field"><span>{{ t('admin.groupCacheTest.prefix') }}</span><Select v-model="settings.prefixBlocks" :options="prefixBlockOptions" /></label>
+                <label class="cache-field"><span>{{ t('admin.groupCacheTest.rounds') }}</span><select v-model.number="settings.rounds" class="input"><option v-for="count in [2, 3, 4, 5, 6]" :key="count" :value="count">{{ count }}</option></select></label>
+                <label class="cache-field"><span>{{ t('admin.groupCacheTest.prefix') }}</span><select v-model.number="settings.prefixBlocks" class="input"><option v-for="count in [16, 48, 96, 128]" :key="count" :value="count">{{ t('admin.groupCacheTest.blocks', { count }) }}</option></select></label>
               </div>
               <p class="cache-hint">{{ t('admin.groupCacheTest.prefixHint', { count: prefixLength.toLocaleString() }) }}</p>
               <details class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
                 <summary class="cursor-pointer text-sm font-medium">{{ t('admin.groupCacheTest.advanced') }}</summary>
                 <div class="mt-3 space-y-3">
                   <label class="cache-field"><span>{{ t('admin.groupCacheTest.interval') }}</span><input v-model.number="settings.intervalMs" class="input" type="number" min="0" max="10000" step="100" required /></label>
-                  <label class="cache-field"><span>{{ t('admin.groupCacheTest.timeout') }}</span><Select v-model="settings.timeoutMs" :options="timeoutOptions" /></label>
+                  <label class="cache-field"><span>{{ t('admin.groupCacheTest.timeout') }}</span><select v-model.number="settings.timeoutMs" class="input"><option :value="60000">60 s</option><option :value="120000">120 s</option><option :value="300000">300 s</option></select></label>
                   <label class="cache-field"><span>{{ t('admin.groupCacheTest.maxOutput') }}</span><input v-model.number="settings.maxOutputTokens" class="input" type="number" min="64" max="4096" required /></label>
                   <template v-if="settings.protocol !== 'messages'">
-                    <label class="cache-field"><span>{{ t('admin.groupCacheTest.reasoning') }}</span><Select v-model="settings.reasoningEffort" :options="reasoningOptions" /></label>
-                    <label class="cache-field"><span>{{ t('admin.groupCacheTest.tier') }}</span><Select v-model="settings.serviceTier" :options="tierOptions" /></label>
+                    <label class="cache-field"><span>{{ t('admin.groupCacheTest.reasoning') }}</span><select v-model="settings.reasoningEffort" class="input"><option value="">{{ t('admin.groupCacheTest.unspecified') }}</option><option v-for="effort in ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']" :key="effort" :value="effort">{{ effort }}</option></select></label>
+                    <label class="cache-field"><span>{{ t('admin.groupCacheTest.tier') }}</span><select v-model="settings.serviceTier" class="input"><option value="">{{ t('admin.groupCacheTest.unspecified') }}</option><option value="default">default</option><option value="priority">priority</option></select></label>
                   </template>
                   <p class="cache-hint">{{ t('admin.groupCacheTest.compatibility') }}</p>
                 </div>
@@ -90,8 +90,7 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { saveAs } from 'file-saver'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import SmartOpsNav from '@/components/admin/operations/SmartOpsNav.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
+import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as groupsAPI from '@/api/admin/groups'
 import * as keysAPI from '@/api/keys'
@@ -115,31 +114,6 @@ const comparableRounds = computed(() => selected.value?.rounds.slice(1).filter(r
 const matchedBills = computed(() => selected.value?.rounds.filter(r => r.bill?.actualCost != null).length ?? 0)
 const knownCost = computed(() => matchedBills.value ? selected.value!.rounds.reduce((sum, r) => sum + (r.bill?.actualCost ?? 0), 0) : null)
 const hasPendingBills = computed(() => selected.value?.rounds.some(r => !r.bill) ?? false)
-const groupOptions = computed<SelectOption[]>(() => [
-  { value: null, label: t('admin.groupCacheTest.selectGroup') },
-  ...groups.value.map(group => ({ value: group.id, label: `${group.name} · ${group.platform}` })),
-])
-const keyOptions = computed<SelectOption[]>(() => [
-  { value: null, label: keysLoading.value ? t('admin.groupCacheTest.loading') : t('admin.groupCacheTest.selectKey') },
-  ...keys.value.map(item => ({ value: item.id, label: `${item.name} · #${item.id}` })),
-])
-const protocolOptions: SelectOption[] = [
-  { value: 'responses', label: 'Responses' },
-  { value: 'chat', label: 'Chat Completions' },
-  { value: 'messages', label: 'Messages' },
-]
-const roundOptions: SelectOption[] = [2, 3, 4, 5, 6].map(count => ({ value: count, label: String(count) }))
-const prefixBlockOptions: SelectOption[] = [16, 48, 96, 128].map(count => ({ value: count, label: t('admin.groupCacheTest.blocks', { count }) }))
-const timeoutOptions: SelectOption[] = [60000, 120000, 300000].map(value => ({ value, label: `${value / 1000} s` }))
-const reasoningOptions: SelectOption[] = [
-  { value: '', label: t('admin.groupCacheTest.unspecified') },
-  ...['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(effort => ({ value: effort, label: effort })),
-]
-const tierOptions: SelectOption[] = [
-  { value: '', label: t('admin.groupCacheTest.unspecified') },
-  { value: 'default', label: 'default' },
-  { value: 'priority', label: 'priority' },
-]
 const number = (n: number | null | undefined) => n == null ? '—' : n.toLocaleString()
 const percent = (n: number | null) => n == null ? '—' : (n * 100).toFixed(1) + '%'
 const money = (n: number | null | undefined) => n == null ? '—' : '$' + n.toFixed(6)

@@ -4,9 +4,14 @@
       <div class="flex flex-wrap items-center gap-2"><h2 class="text-lg font-semibold">{{ t('autoConfig.apikeyFallback.title') }}</h2><NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.openaiAPIKeyFallback" :user-id="userId" /></div>
       <label class="flex items-center gap-2 text-sm"><input v-model="model.enabled" data-testid="apikey-fallback-enabled" type="checkbox" role="switch" class="h-4 w-4 rounded text-primary-600" />{{ t('autoConfig.enable') }}</label>
     </header>
-    <p class="text-sm leading-6 text-gray-500">{{ t('autoConfig.apikeyFallback.hint') }}</p>
-    <div class="grid min-w-0 gap-4 sm:grid-cols-2">
-      <label class="sm:col-span-2"><span class="mb-2 block text-sm font-medium">{{ t('autoConfig.apikeyFallback.metric') }}</span><Select v-model="model.metric" :options="metricOptions" :aria-label="t('autoConfig.apikeyFallback.metric')" data-testid="apikey-fallback-metric" class="w-full" /></label>
+    <p class="text-sm leading-6 text-gray-500">{{ t(model.pool_policy ? 'autoConfig.pool.configuredHint' : 'autoConfig.apikeyFallback.hint') }}</p>
+    <button v-if="!model.pool_policy" type="button" data-testid="pool-customize" class="btn btn-secondary" @click="model.pool_policy = defaultOAuthPoolPolicy(); policyExpanded = true">{{ t('autoConfig.pool.customize') }}</button>
+    <details :open="!model.pool_policy || policyExpanded" class="space-y-4" @toggle="policyExpanded = ($event.target as HTMLDetailsElement).open">
+      <summary v-if="model.pool_policy" data-testid="pool-settings-toggle" class="cursor-pointer rounded-lg bg-gray-50 p-3 text-sm font-medium dark:bg-dark-800">{{ t('autoConfig.pool.settings') }} · {{ t('autoConfig.pool.' + (model.pool_policy.observe_only ? 'observe' : 'execute')) }} · {{ t('autoConfig.pool.' + (model.pool_policy.recovery_action === 'keep' ? 'keep' : model.pool_policy.recovery_action === 'pause' ? 'pause' : 'close')) }}</summary>
+      <summary v-else class="hidden"></summary>
+    <OAuthPoolPolicyFields v-if="model.pool_policy" ref="policyFields" v-model="model.pool_policy" :groups="groups" />
+    <div v-if="!model.pool_policy || model.pool_policy.metric_enabled" class="grid min-w-0 gap-4 sm:grid-cols-2">
+      <label class="sm:col-span-2"><span class="mb-2 block text-sm font-medium">{{ t('autoConfig.apikeyFallback.metric') }}</span><select v-model="model.metric" data-testid="apikey-fallback-metric" class="input w-full"><option value="sla">{{ t('autoConfig.apikeyFallback.metrics.sla') }}</option><option value="health_score">{{ t('autoConfig.apikeyFallback.metrics.health_score') }}</option></select></label>
       <label><span class="mb-2 block text-sm font-medium">{{ t('autoConfig.apikeyFallback.threshold') }}</span><div class="flex items-center gap-2"><input v-model.number="model.threshold" data-testid="apikey-fallback-threshold" type="number" min="0" max="100" step="any" required class="input min-w-0 w-full" /><span class="shrink-0 text-sm text-gray-500">{{ model.metric === 'sla' ? '%' : t('autoConfig.apikeyFallback.scoreUnit') }}</span></div></label>
       <label><span class="mb-2 block text-sm font-medium">{{ t('autoConfig.apikeyFallback.window') }}</span><input v-model.number="model.window_minutes" data-testid="apikey-fallback-window" type="number" min="1" max="1440" step="1" required class="input w-full" /></label>
     </div>
@@ -69,7 +74,6 @@ import { useI18n } from 'vue-i18n'
 import { list } from '@/api/admin/accounts'
 import type { AccountListItem, Group } from '@/types'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
-import Select from '@/components/common/Select.vue'
 import QualityAccountSelector from './QualityAccountSelector.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import type { OpenAIAPIKeyFallbackConfig, OpenAIAPIKeyFallbackStatus } from '@/utils/openaiAPIKeyFallback'
@@ -78,7 +82,8 @@ const model = defineModel<OpenAIAPIKeyFallbackConfig>({ required: true })
 const props = defineProps<{ embedded?: boolean; userId: number | null | undefined; groups: Group[]; status?: OpenAIAPIKeyFallbackStatus | null; statusLoading: boolean; statusFailed: boolean }>()
 defineEmits<{ 'refresh-status': [] }>()
 const { t } = useI18n()
-const metricOptions = computed(() => ['sla', 'health_score'].map(value => ({ value, label: t('autoConfig.apikeyFallback.metrics.' + value) })))
+const policyExpanded = ref(false)
+const policyFields = ref<InstanceType<typeof OAuthPoolPolicyFields> | null>(null)
 const accounts = ref<AccountListItem[]>([])
 const loading = ref(true), failed = ref(false)
 const unavailableAccountIds = computed(() => model.value.account_ids.filter(id => !accounts.value.some(account => account.id === id)))

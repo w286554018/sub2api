@@ -190,14 +190,15 @@
               <p class="mt-1 truncate font-mono text-xs text-gray-700 dark:text-gray-300">
                 {{ codexModelCatalogMode === 'remote' ? codexModelCatalogUrl : codexModelCatalogPath }}
               </p>
-              <Select
+              <select
                 v-model="codexModelCatalogMode"
                 data-testid="codex-model-catalog-mode"
                 :aria-label="t('keys.useKeyModal.codexModelCatalog.mode')"
-                :options="codexModelCatalogModeOptions"
-                size="sm"
-                class="mt-2"
-              />
+                class="input mt-2 text-sm"
+              >
+                <option value="remote" :disabled="codexModelCatalogOversized">{{ t('keys.useKeyModal.codexModelCatalog.remote') }}</option>
+                <option value="file">{{ t('keys.useKeyModal.codexModelCatalog.local') }}</option>
+              </select>
               <p v-if="codexModelCatalogOversized" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
                 {{ t('keys.useKeyModal.codexModelCatalog.oversized') }}
               </p>
@@ -272,17 +273,17 @@ import { ref, computed, h, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { saveAs } from 'file-saver'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { buildCodexModelCatalogUrl, fetchCodexModelsManifest, OPENAI_CODEX_CATALOG_CLIENT_VERSION } from '@/api/codex'
 import type { GroupPlatform } from '@/types'
-import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
 import {
+  OPENAI_CODEX_MODEL,
   findCodexCatalogModel,
   formatCodexReasoningEffortTomlLine,
   parseCodexCatalogModels,
-  selectCodexConfigReasoningEffort
+  selectCodexConfigReasoningEffort,
+  selectOpenAICodexModel
 } from '@/utils/codexCatalogConfig'
 import { escapeTomlBasicString, normalizeCodexBaseUrl, resolveSiteProviderName } from '@/utils/codexQuickConfig'
 
@@ -291,7 +292,6 @@ interface Props {
   apiKey: string
   baseUrl: string
   platform: GroupPlatform | null
-  claudeCodeOnly?: boolean
   siteName?: string
   allowMessagesDispatch?: boolean
   templateOnly?: boolean
@@ -326,7 +326,7 @@ const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
 type CodexAuthMode = 'legacy' | 'api-key'
-const codexAuthMode = ref<CodexAuthMode>('api-key')
+const codexAuthMode = ref<CodexAuthMode>('legacy')
 type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
 const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
@@ -334,10 +334,6 @@ const codexModelManifestModelCount = ref(0)
 const codexModelCatalogMode = ref<'remote' | 'file'>('remote')
 const codexModelManifestResponseBytes = ref(0)
 const codexModelCatalogOversized = computed(() => codexModelManifestResponseBytes.value > 1024 * 1024)
-const codexModelCatalogModeOptions = computed(() => [
-  { value: 'remote', label: t('keys.useKeyModal.codexModelCatalog.remote'), disabled: codexModelCatalogOversized.value },
-  { value: 'file', label: t('keys.useKeyModal.codexModelCatalog.local') }
-])
 const codexModelCatalogUrl = computed(() => buildCodexModelCatalogUrl(props.baseUrl))
 const codexLocalCatalogToml = computed(() => codexModelCatalogMode.value === 'file'
   ? `model_catalog_json = "${CODEX_MODEL_CATALOG_CONFIG_PATH}"\n`
@@ -368,7 +364,6 @@ const codexManifestContext = computed(() => {
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
-  if (props.claudeCodeOnly) return 'claude'
   switch (props.platform) {
     case 'openai':
       return 'codex'
@@ -385,15 +380,15 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => [props.platform, props.claudeCodeOnly], () => {
+watch(() => props.platform, () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
-  codexAuthMode.value = 'api-key'
+  codexAuthMode.value = 'legacy'
 }, { immediate: true })
 
 watch(() => props.show, (show) => {
   if (show) {
-    codexAuthMode.value = 'api-key'
+    codexAuthMode.value = 'legacy'
   } else {
     resetCodexModelManifest()
   }
@@ -475,9 +470,6 @@ const SparkleIcon = {
 
 const clientTabs = computed((): TabConfig[] => {
   if (!props.platform) return []
-  if (props.claudeCodeOnly) {
-    return [{ id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon }]
-  }
   switch (props.platform) {
     case 'openai': {
       const tabs: TabConfig[] = [
@@ -1054,7 +1046,7 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
-  const model = selectCodexCatalogModel('gpt-6.1-sol')
+  const model = selectOpenAICodexModel(codexCatalogModelSlugs.value)
   const modelToml = escapeTomlBasicString(model)
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
   const supportsWebsockets = activeClientTab.value === 'codex-ws'
@@ -1064,10 +1056,10 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const configContent = `model_provider = "OpenAI"
 model = "${modelToml}"
 review_model = "${modelToml}"
-web_search = "live"
 service_tier = "fast"
-${reasoningEffortLine}disable_response_storage = true
-${codexLocalCatalogToml.value}
+${reasoningEffortLine}${codexLocalCatalogToml.value}
+[sandbox_workspace_write]
+network_access = true
 
 [model_providers.OpenAI]
 name = "${providerName}"
@@ -1076,14 +1068,16 @@ ${remoteCatalog ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelC
 ${supportsWebsockets ? 'supports_websockets = true\n' : ''}${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-${remoteCatalog ? 'api_key_model_discovery = true\n' : ''}${codexAuthMode.value === 'api-key' ? 'image_generation = true\n' : ''}${supportsWebsockets ? 'responses_websockets_v2 = true\n' : ''}goals = true`
+${remoteCatalog ? 'api_key_model_discovery = true\n' : ''}${supportsWebsockets ? 'responses_websockets_v2 = true\n' : ''}goals = true`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
 
 function generateCodexProviderAuthConfig(apiKey: string): string {
   if (codexAuthMode.value === 'api-key') {
-    return buildCodexApiKeyAuthConfig(apiKey)
+    return `requires_openai_auth = false
+experimental_bearer_token = "${escapeTomlBasicString(apiKey)}"
+http_headers = { "x-openai-actor-authorization" = "local-image-extension" }`
   }
 
   return 'requires_openai_auth = true'
@@ -1332,11 +1326,10 @@ function generateRoutedCodexFiles(
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
   const preferredModels: Partial<Record<GroupPlatform, string>> = {
-    openai: 'gpt-6.1-sol',
+    openai: OPENAI_CODEX_MODEL,
     anthropic: 'claude-sonnet-4-6',
     gemini: 'gemini-2.5-pro',
     antigravity: 'claude-sonnet-4-6',
-    kiro: 'claude-sonnet-4-6',
     grok: 'grok-4.5',
     kimi: 'kimi-k2.5',
     zhipu: 'glm-4.7',
@@ -1344,7 +1337,7 @@ function generateRoutedCodexFiles(
     minimax: 'MiniMax-M3',
     opencode_go: 'glm-5.3',
     ollama_cloud: 'gpt-oss:120b',
-    composite: 'gpt-6.1-sol'
+    composite: OPENAI_CODEX_MODEL
   }
   const preferredModel = preferredModels[platform] || ''
   const model = selectCodexCatalogModel(preferredModel)
@@ -1353,7 +1346,6 @@ function generateRoutedCodexFiles(
     openai: 'OpenAI',
     gemini: 'Gemini',
     antigravity: 'Antigravity',
-    kiro: 'Kiro',
     grok: 'Grok',
     kimi: 'Kimi',
     zhipu: 'Zhipu',
@@ -1488,7 +1480,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       options: { store: false },
       variants: { none: {}, low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
     },
-    'gpt-6.3-astra': { name: 'GPT-6.3 Astra', ...solAstraOptions },
     'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
     'gpt-6.3-astra': { name: 'GPT-6.3 Astra', ...solAstraOptions },
     'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },

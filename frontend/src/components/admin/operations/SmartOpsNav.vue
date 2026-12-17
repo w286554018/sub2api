@@ -48,14 +48,36 @@ const items = computed((): SmartOpsNavItem[] => [
   { path: '/admin/channel-config', label: 'channelConfig.title', noticeId: NEW_FEATURE_NOTICES.channelConfig },
   { path: '/admin/account-quality', label: 'qualityOps.title', noticeId: NEW_FEATURE_NOTICES.qualityRetestRest },
   { path: '/admin/controlled-experiments', label: 'controlledExperiments.title' },
-  { path: '/admin/token-guard', label: 'tokenGuard.title' },
   { path: '/admin/token-guard-v2', label: 'tokenGuardV2.title' },
   { path: '/admin/pelican-tests', label: 'pelicanTests.title' },
   { path: '/admin/group-cache-tests', label: 'admin.groupCacheTest.title' },
   ...(adminSettingsStore.requestCaptureEnabled ? [{ path: '/admin/request-captures', label: 'admin.requestCapture.title' }] : []),
-  ...(authStore.isAdmin ? [{ path: '/admin/ai-ops', label: 'aiOps.title', noticeId: NEW_FEATURE_NOTICES.aiOpsCodex }] : []),
-  { path: '/admin/harvest-flow', label: 'admin.harvestFlow.title' },
+  ...(authStore.isAdmin ? [
+    { path: '/admin/ai-ops', label: 'aiOps.title', noticeId: NEW_FEATURE_NOTICES.aiOpsCodex },
+    ...(!authStore.isSimpleMode ? [{ path: '/admin/usage-discount', label: 'usageDiscount.title', noticeId: NEW_FEATURE_NOTICES.usageDiscountPreview }] : []),
+    { path: '/admin/load-balancer', label: 'loadBalancer.title', noticeId: NEW_FEATURE_NOTICES.loadBalancer },
+  ] : []),
+  ...(authStore.isAdmin && !authStore.isSimpleMode ? [
+    { path: '/admin/collaboration', label: 'companySites.adminTitle', noticeId: NEW_FEATURE_NOTICES.companyCollaboration },
+  ] : []),
+  ...(authStore.isAdmin ? [{ path: '/admin/oauth-apps', label: 'apps.title' }] : []),
 ])
+
+// On narrow screens scroll only the tab strip, leaving the page scroll position alone.
+function revealActiveTab() {
+  const strip = nav.value
+  if (!strip) return
+  const current = strip.querySelector<HTMLElement>('a[aria-current="page"]')
+  if (!current || strip.scrollWidth <= strip.clientWidth) return
+  const bounds = strip.getBoundingClientRect()
+  const tab = current.getBoundingClientRect()
+  if (tab.left < bounds.left || tab.right > bounds.right) {
+    strip.scrollLeft += tab.left - bounds.left - (bounds.width - tab.width) / 2
+  }
+}
+
+watch([nav, activePath, items, locale], revealActiveTab, { flush: 'post' })
+useResizeObserver(nav, revealActiveTab)
 </script>
 
 <style scoped>
