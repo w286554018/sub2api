@@ -188,6 +188,7 @@ export default {
         fastMultiplier: 'Fast 倍率',
         flexMultiplier: 'Flex 倍率',
         ultrafastMultiplier: 'Ultra Fast 倍率',
+        ultrafastMultiplierHint: '请求使用 UltraFast 响应档位时应用的倍率。留空使用默认倍率。',
         reasoningEffortMultipliers: '自定义思考等级倍率（可选）',
         reasoningEffortMultipliersHint: '按请求最终转发的思考等级，对整次请求的费用与额度消耗应用对应倍率。未配置的等级按 1 倍计费，可与其他计费倍率叠加。',
         reasoningEffortMultiplierLabel: '{effort} 思考等级倍率',

@@ -10,6 +10,7 @@ export default {
         hint: 'Forecasts use settled balance spending and remain informational. They do not pause requests or change billing.',
         threshold: 'Forecast warning threshold (hours)',
         title: 'Balance exhaustion forecast',
+        invalid: 'Enter a valid forecast cap and warning threshold.',
       },
       title: 'System Settings',
       description: 'Manage registration, email verification, default values, and SMTP settings',

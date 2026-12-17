@@ -188,6 +188,7 @@ export default {
         fastMultiplier: 'Fast Multiplier',
         flexMultiplier: 'Flex Multiplier',
         ultrafastMultiplier: 'Ultrafast Multiplier',
+        ultrafastMultiplierHint: 'Applied when the request uses the UltraFast response tier. Leave empty to use the default multiplier.',
         reasoningEffortMultipliers: 'Custom Reasoning Effort Multipliers (optional)',
         reasoningEffortMultipliersHint: 'Apply the multiplier for the final forwarded reasoning effort to the entire request cost and quota usage. Unconfigured levels use 1×. These multiply with other billing multipliers.',
         reasoningEffortMultiplierLabel: '{effort} reasoning effort multiplier',

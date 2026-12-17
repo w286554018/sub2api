@@ -10,6 +10,7 @@ export default {
         hint: '预测仅使用已结算余额消耗，用于提示，不会暂停请求或改变计费。',
         threshold: '预测告警阈值（小时）',
         title: '余额耗尽预测',
+        invalid: '请输入有效的余额耗尽预测上限和预警阈值。',
       },
       title: '系统设置',
       description: '管理注册、邮箱验证、默认值和 SMTP 设置',

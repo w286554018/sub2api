@@ -242,6 +242,7 @@ export default {
       allGroups: '全部分组',
       ungroupedGroup: '未分配分组',
       oauthType: 'OAuth',
+      bpsOAuthType: 'BPS OAuth',
       // Schedulable toggle
       schedulable: '参与调度',
       schedulableHint: '开启后账号参与API请求调度',
@@ -264,6 +265,12 @@ export default {
       kiroCooldown: 'Kiro 冷却中',
       kiroCreditUnitPriceUsd: '每积分单价',
       kiroCreditUnitPriceUsdHint: '仅用于 Kiro 今日统计的 Credits 金额估算，0 表示不显示估算金额',
+      leonardoCreditUnitPriceUsd: '每积分单价（USD）',
+      leonardoCreditUnitPriceUsdHint: '仅用于今日统计中估算 Leonardo 积分消耗的金额，0 表示不显示估算。参考价（月费 ÷ 每月快速积分）：Essential $12 / 8,500 ≈ $0.0014，Premium $30 / 25,000 = $0.0012，Ultimate $60 / 60,000 = $0.001；按年付费更便宜。',
+      leonardoMaxQuality: '最大质量',
+      leonardoMaxShortEdge: '最大短边（像素）',
+      leonardoMaxUpscaleFactor: '最大放大倍数',
+      leonardoImageLimitsHint: '用于控制 Leonardo 积分消耗。请求的质量超过上限时按上限出图；请求尺寸的短边超过上限时，先出一张比例完全相同的小图，再超分放大到请求的尺寸（不拉伸、不裁剪），按交付尺寸计费。0 或“ 不限”表示不限制，放大倍数默认 2，可设 1 到 4。',
       fishMaxQuality: '最大质量',
       fishMaxQualityUnlimited: '不限',
       fishMaxQualityHint: '请求的质量超过上限时按上限出图，响应仍回显客户请求的档位。不限表示不限制。gpt-image-2.5 额外支持 xhigh 和 max，max 是最高档。',
@@ -328,6 +335,7 @@ export default {
         todayStats: '整个统计',
         groups: '分组',
         usageWindows: '用量窗口',
+        iqCheck: 'IQ 检查',
         proxy: '代理',
         lastUsed: '最近使用',
         createdAt: '创建时间',
@@ -880,9 +888,23 @@ export default {
         relayBaseUrlHint: '承接 fish 原生无法处理的请求（白名单外尺寸 / mask / n>8 / webp）。模型名经渠道映射改写（如 gpt-image-2 → gpt-image-1）。'
       },
 
+      leonardo: {
+        cookieLabel: 'Leonardo Cookie',
+        cookieHint: '登录 app.leonardo.ai 后，从开发者工具的 Application → Cookies 或请求 Cookie 标头复制完整 Cookie。必须包含 __Secure-better-auth.session_token，建议同时包含 session_data.* 分片。也支持直接填写会话令牌值。系统会自动用该 Cookie 换取并续期短时 JWT。',
+        cookiePlaceholder: '__Secure-better-auth.session_token=...; __Secure-better-auth.session_data.0=...',
+        cookieRequired: '需要 Leonardo Cookie',
+        relayApiKeyHint: '中继上游 API Key（以 Authorization: Bearer 发送）',
+        relayBaseUrlHint: 'OpenAI 兼容上游地址（官方 https://api.openai.com 或第三方中继）；原生账号失败时使用'
+      },
+
       usageWindow: {
         statsTitle: '5小时窗口用量统计',
         statsTitleDaily: '每日用量统计',
+        leonardoFast: 'Fast 积分',
+        leonardoFastDaily: 'Fast 积分（每日）',
+        leonardoRollover: '结转积分',
+        leonardoTopUp: '充值积分',
+        leonardoReset: '重置',
         geminiProDaily: 'Pro',
         geminiFlashDaily: 'Flash',
         gemini3Pro: 'G3P',
@@ -2696,7 +2718,8 @@ export default {
         usageTrend: '30天费用与请求趋势',
         noData: '该账号暂无使用数据',
         approxCost: '约{amount}',
-        kiroCredits: '消费Credits'
+        kiroCredits: '消费Credits',
+        leonardoCredits: '消耗积分'
       }
     },
 
