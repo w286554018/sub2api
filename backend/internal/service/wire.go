@@ -372,7 +372,6 @@ func ProvideAccountTestService(
 	if openAIGatewayService != nil {
 		openAIGatewayService.stopAstraSetup = func() {
 			stopScheduling()
-			service.StopAstraAutomaticSetup()
 		}
 	}
 	service.SetLeonardoTokenProvider(leonardoTokenProvider)
