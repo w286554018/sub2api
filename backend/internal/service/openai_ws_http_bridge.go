@@ -565,9 +565,21 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	imageInputSize string,
 	grokCacheIdentity string,
 	turn int,
-	replayCollector *openAIWSToolCallReplayCollector,
-	writeClientMessage func([]byte) error,
+	args ...any,
 ) (*OpenAIForwardResult, error) {
+	var replayCollector *openAIWSToolCallReplayCollector
+	var writeClientMessage func([]byte) error
+	for _, arg := range args {
+		switch value := arg.(type) {
+		case *openAIWSToolCallReplayCollector:
+			replayCollector = value
+		case func([]byte) error:
+			writeClientMessage = value
+		}
+	}
+	if replayCollector == nil {
+		replayCollector = &openAIWSToolCallReplayCollector{}
+	}
 	if s == nil {
 		return nil, errors.New("service is nil")
 	}
@@ -952,7 +964,6 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	eventCount := 0
 	tokenEventCount := 0
 	terminalEventCount := 0
-	replayCollector := &openAIWSToolCallReplayCollector{}
 	if budget, _ := ctx.Value(openAIWSBridgeReplayCollectorKey{}).(*openAIWSBridgeReplayBudget); budget != nil {
 		replayCollector.all.reserve = budget.reserve
 		replayCollector.reserve = budget.reserve

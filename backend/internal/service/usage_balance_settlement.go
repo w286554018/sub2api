@@ -117,9 +117,6 @@ func (p *UsageRecordWorkerPool) startBalanceSettlements(ctx context.Context, cfg
 	if cfg == nil {
 		return
 	}
-	if lanes, ok := billing.(*upstreamUsageBillingLanes); ok {
-		billing = lanes.repo
-	}
 	store, ok := billing.(balanceSettlementStore)
 	if !ok || cache == nil {
 		if cfg.Billing.BalanceMergeSettlementEnabled {

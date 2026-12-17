@@ -873,12 +873,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		requestedReasoningEffort *string
 	}
 	ingressSessionOriginalModel := ""
-	activeTurnMetadata := ""
-	activeWindowID := ""
-	if c != nil {
-		activeTurnMetadata = strings.TrimSpace(c.GetHeader(openAIWSTurnMetadataHeader))
-		activeWindowID = strings.TrimSpace(c.GetHeader("x-codex-window-id"))
-	}
 
 	applyPayloadMutation := func(current []byte, path string, value any) ([]byte, error) {
 		next, err := sjson.SetBytes(current, path, value)
@@ -1245,7 +1239,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return hooks.BeforePayloadParse(turn, raw, effectiveModel)
 	}
 
-	var displayFilter openAIRecoveryDisplayFilter
 	var displayMu sync.Mutex
 	writeClientMessage := func(message []byte) error {
 		displayMu.Lock()
@@ -2676,7 +2669,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	currentClientPayload := firstPayload.clientPayloadRaw
 	currentPayload := firstPayload.payloadRaw
 	// Admission hooks need the unmodified client frame before upstream mapping.
-	currentClientWindowID := firstPayload.clientWindowID
 	currentOriginalModel := firstPayload.originalModel
 	currentImageBillingModel := firstPayload.imageBillingModel
 	currentImageSizeTier := firstPayload.imageSizeTier
@@ -3642,7 +3634,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 		currentClientPayload = nextPayload.clientPayloadRaw
 		currentPayload = nextPayload.payloadRaw
-		currentClientWindowID = nextPayload.clientWindowID
 		currentOriginalModel = nextPayload.originalModel
 		currentImageBillingModel = nextPayload.imageBillingModel
 		currentImageSizeTier = nextPayload.imageSizeTier
