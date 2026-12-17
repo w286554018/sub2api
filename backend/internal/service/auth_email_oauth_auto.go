@@ -162,7 +162,7 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		return nil, false, err
 	}
 	if s.settingService.IsRegistrationEmailBlacklisted(ctx, email) {
-		return nil, ErrEmailBlocked
+		return nil, false, ErrEmailBlocked
 	}
 	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
 	if err != nil {

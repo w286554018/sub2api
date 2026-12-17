@@ -163,9 +163,9 @@ func crossedDownward(oldV, newV, threshold float64) bool {
 }
 
 // dispatchBalanceLowEmail sends within the bounded notification task.
-func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL string) {
+func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL, deductionKey string) {
 	s.runBalanceEmail(ctx, user, func(ctx context.Context, snapshot *User) {
-		s.sendResolvedBalanceEmail(ctx, snapshot, newBalance, threshold, rechargeURL)
+		s.sendResolvedBalanceEmail(ctx, snapshot, newBalance, threshold, rechargeURL, deductionKey)
 	})
 }
 

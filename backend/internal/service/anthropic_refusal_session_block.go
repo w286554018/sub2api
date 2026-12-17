@@ -196,7 +196,7 @@ func (s *GatewayService) MarkAnthropicRefusalSessionBlocked(ctx context.Context,
 	}
 	blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	if err := store.SetCyberSessionBlocked(blockCtx, "", keys, ttl); err != nil {
+	if err := store.SetCyberSessionBlocked(blockCtx, CyberSessionBlock{APIKeyID: apiKeyID, Keys: keys}, ttl); err != nil {
 		logger.LegacyPrintf("service.gateway", "anthropic refusal session block write failed: err=%v", err)
 	}
 }

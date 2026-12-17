@@ -35,7 +35,11 @@ func (s *BalanceNotifyService) sendResolvedBalanceEmail(ctx context.Context, use
 	if len(recipients) == 0 {
 		return
 	}
-	s.sendBalanceLowEmails(ctx, recipients, user.ID, user.Username, user.Email, balance, threshold, s.getSiteName(ctx), rechargeURL)
+	deductionKey := ""
+	if len(deductionKeys) > 0 {
+		deductionKey = deductionKeys[0]
+	}
+	s.sendBalanceLowEmails(ctx, recipients, user.ID, user.Username, user.Email, balance, threshold, s.getSiteName(ctx), rechargeURL, deductionKey)
 }
 
 // runBalanceEmail shares admission and retry cooldown across rejection and

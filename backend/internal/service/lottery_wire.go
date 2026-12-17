@@ -18,7 +18,7 @@ func ProvideAdminService(
 	auth APIKeyAuthCacheInvalidator, client *dbent.Client, settings *SettingService, assigner DefaultSubscriptionAssigner,
 	subs UserSubscriptionRepository, privacy PrivacyClientFactory, blocker AccountRuntimeBlocker, affiliate *AffiliateService,
 	routes CompositeModelRouteRepository, resolver *CompositeRouteResolver, channels ChannelCacheInvalidator,
-	quota UserPlatformQuotaRepository, lottery *LotteryService,
+	quota UserPlatformQuotaRepository, lottery *LotteryService, pricing ...*BillingService,
 ) AdminService {
 	s := NewAdminService(cfg, users, groups, accounts, proxies, keys, codes, rates, rpm, billing, prober, latency, auth, client, settings, assigner, subs, privacy, blocker, affiliate, routes, resolver, channels, quota)
 	impl, ok := s.(*adminServiceImpl)
@@ -26,6 +26,8 @@ func ProvideAdminService(
 		panic("unexpected AdminService implementation")
 	}
 	impl.lottery = lottery
-	impl.billingService = pricing
+	if len(pricing) > 0 {
+		impl.billingService = pricing[0]
+	}
 	return s
 }

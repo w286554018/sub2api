@@ -994,10 +994,7 @@ func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, gro
 	default:
 		accounts, err = s.AccountRepo.ListSchedulableByPlatform(ctx, platform)
 	}
-	if s.Config.SimpleModeGroupIsolationEnabled() {
-		return s.AccountRepo.ListSchedulableUngroupedByPlatform(ctx, platform)
-	}
-	return s.AccountRepo.ListSchedulableByPlatform(ctx, platform)
+	return accounts, err
 }
 
 func (s *BatchImagePublicService) ensureGroupAllowsBatchImage(ctx context.Context, groupID *int64) error {
