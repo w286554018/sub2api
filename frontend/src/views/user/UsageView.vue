@@ -375,7 +375,6 @@ const applyErrorFilters = () => {
 let logsController: AbortController | undefined
 let chartReqSeq = 0
 let statsReqSeq = 0
-let errorReqSeq = 0
 let modelStatsReqSeq = 0
 
 const formatLocalDate = (date: Date): string =>
