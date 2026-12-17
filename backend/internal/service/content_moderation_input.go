@@ -328,8 +328,8 @@ func (collector moderationTextCollector) collectLastResponsesInput(input gjson.R
 	case input.Type == gjson.String:
 		collector.addModerationText(parts, input.String())
 	case input.IsArray():
-		last, ok := lastJSONArrayElement(input)
-		if !ok {
+		array := input.Array()
+		if len(array) == 0 {
 			return
 		}
 		// Agent turns commonly end in a tool result or an assistant item.
@@ -363,13 +363,27 @@ func (collector moderationTextCollector) collectResponsesAuditItem(item gjson.Re
 			collector.collectContentValue(item, parts, images)
 		}
 	}
-	*parts = append(*parts, candidate...)
-	if collector.keywordParts != nil && len(candidateKeywords) > 0 {
-		*collector.keywordParts = append(*collector.keywordParts, candidateKeywords...)
+}
+
+func (collector moderationTextCollector) isResponsesUserTextItem(item gjson.Result) bool {
+	role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
+	if role == "user" {
+		return collector.responseItemHasModerationText(item)
 	}
-	if images != nil && len(candidateImages) > 0 {
-		*images = append(*images, candidateImages...)
+	if role != "" {
+		return false
 	}
+	return collector.responseItemHasModerationText(item)
+}
+
+func (collector moderationTextCollector) responseItemHasModerationText(item gjson.Result) bool {
+	var parts []string
+	var images []string
+	collector.collectContentValue(item.Get("content"), &parts, &images)
+	if item.Get("type").String() == "input_text" || item.Get("text").Exists() {
+		collector.collectContentValue(item, &parts, &images)
+	}
+	return normalizeContentModerationText(strings.Join(parts, "\n")) != "" || len(images) > 0
 }
 
 func (collector moderationTextCollector) collectLastGeminiContent(contents gjson.Result, parts *[]string, images *[]string) {

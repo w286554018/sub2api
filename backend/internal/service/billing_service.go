@@ -97,6 +97,7 @@ type BillingCache interface {
 
 // ModelPricing 模型价格配置（per-token价格，与LiteLLM格式一致）
 type ModelPricing struct {
+	domesticLedgerModel string // canonical ID of the reviewed domestic pricing baseline
 	// UltrafastMultiplier is independent of the operator's Fast pricing.
 	UltrafastMultiplier                float64
 	InputPricePerToken                 float64 // 每token输入价格 (USD)
