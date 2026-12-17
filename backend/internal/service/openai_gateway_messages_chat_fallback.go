@@ -68,7 +68,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 		return nil, rejectGatewayRequest(c, writeAnthropicError, err.Error(), err)
 	}
 	chatReq.Model = upstreamModel
-	if openai.IsGPT61SolModelSpelling(upstreamModel) || openai.GPT62ModelID(upstreamModel) != "" {
+	if openai.IsGPT61SolModelSpelling(upstreamModel) || openai.GPT62ModelID(upstreamModel) != "" || openai.GPT63ModelID(upstreamModel) != "" {
 		chatReq.Temperature = nil
 		chatReq.TopP = nil
 	}
@@ -121,6 +121,13 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	// so the converted Chat Completions body never contains one and the policy
 	// would always be a no-op on this path.
 
+	// Ollama Cloud → DeepSeek 出站（chatReq.Model 已是模型映射后的 upstreamModel）：
+	// 与 raw 路径同序——先归一化 request（历史 assistant 消息
+	// reasoning_content → reasoning）、再 clamp max_tokens（>65535 → 65535）。
+	// 官方 DeepSeek/glm 等未命中时字节级透传。
+	chatBody = applyRawChatCompletionsReasoningCompatRequest(account, upstreamModel, chatBody)
+	chatBody = clampOllamaCloudUpstreamMaxTokens(account, chatBody)
+
 	logger.L().Debug("openai messages: forwarding via raw chat completions",
 		zap.Int64("account_id", account.ID),
 		zap.String("original_model", originalModel),
@@ -134,6 +141,9 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	if err != nil {
 		return nil, err
 	}
+	// 发送前记录最终映射模型（端点由 sendCCUpstreamRequest 统一记录），
+	// 失败路径的错误日志才能带上真实的 account-mapped model。
+	SetOpsUpstreamModel(c, upstreamModel)
 	resp, err := s.sendCCUpstreamRequest(ctx, c, account, targetURL, chatBody, clientStream, apiKey, account.GetOpenAIUserAgent(), "")
 	if err != nil {
 		return nil, err

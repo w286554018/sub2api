@@ -33,6 +33,8 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 
 	var contentParts, refusalParts, reasoningParts []string
 	var toolCalls []ChatToolCall
+	var annotations []ChatAnnotation
+	textRuneOffset := 0
 
 	for _, item := range resp.Output {
 		switch item.Type {
@@ -169,6 +171,8 @@ func ResponsesEventToChatChunks(evt *ResponsesStreamEvent, state *ResponsesEvent
 		return resToChatHandleCreated(evt, state)
 	case "response.output_text.delta":
 		return resToChatHandleTextDelta(evt, state)
+	case "response.output_text.annotation.added":
+		return resToChatHandleTextAnnotationAdded(evt, state)
 	case "response.refusal.delta":
 		return resToChatHandleRefusalDelta(evt, state)
 	case "response.output_item.added":
@@ -268,6 +272,40 @@ func resToChatHandleTextDelta(evt *ResponsesStreamEvent, state *ResponsesEventTo
 	state.SawText = true
 	content := evt.Delta
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Content: &content})}
+}
+
+func resToChatHandleTextAnnotationAdded(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	if evt == nil || evt.Annotation == nil {
+		return nil
+	}
+	chatAnn, ok := responsesAnnotationToChat(*evt.Annotation, 0)
+	if !ok {
+		return nil
+	}
+	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
+		Annotations: []ChatAnnotation{chatAnn},
+	})}
+}
+
+func responsesAnnotationToChat(ann ResponsesAnnotation, runeOffset int) (ChatAnnotation, bool) {
+	if ann.Type != "url_citation" || strings.TrimSpace(ann.URL) == "" {
+		return ChatAnnotation{}, false
+	}
+	startIdx := ann.StartIndex
+	endIdx := ann.EndIndex
+	if runeOffset > 0 && (startIdx > 0 || endIdx > 0) {
+		startIdx += runeOffset
+		endIdx += runeOffset
+	}
+	return ChatAnnotation{
+		Type: "url_citation",
+		URLCitation: &ChatURLCitation{
+			URL:        ann.URL,
+			Title:      ann.Title,
+			StartIndex: startIdx,
+			EndIndex:   endIdx,
+		},
+	}, true
 }
 
 func resToChatHandleRefusalDelta(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {

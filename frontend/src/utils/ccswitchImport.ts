@@ -6,7 +6,7 @@ import { encodeUtf8Base64, escapeTomlBasicString } from '@/utils/codexQuickConfi
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-6.1-sol'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'gemini' | 'codex-http' | 'codex-websocket'
 
 export interface CcSwitchImportConfig {
   app: string
@@ -128,7 +128,7 @@ name = "${escapeTomlBasicString(input.providerName)}"
 base_url = "${escapeTomlBasicString(config.endpoint)}"
 model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(config.endpoint))}"
 wire_api = "responses"
-${buildCodexApiKeyAuthConfig(input.apiKey)}
+${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
 `
     const payload = JSON.stringify({ auth: { OPENAI_API_KEY: input.apiKey }, config: codexConfig })
     entries.push(['config', encodeUtf8Base64(payload)])

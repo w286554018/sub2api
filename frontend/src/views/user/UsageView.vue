@@ -358,6 +358,7 @@ const applyErrorFilters = () => {
 let logsController: AbortController | undefined
 let chartReqSeq = 0
 let statsReqSeq = 0
+let errorReqSeq = 0
 let modelStatsReqSeq = 0
 
 const formatLocalDate = (date: Date): string =>
@@ -505,6 +506,7 @@ const loadLogs = async () => {
 
 const loadStats = async () => {
   const seq = ++statsReqSeq
+  usageStats.value = null
   endpointStatsLoading.value = true
   try {
     const stats = await usageAPI.getStats(normalizedFilters.value)

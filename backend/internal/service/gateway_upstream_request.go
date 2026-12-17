@@ -60,17 +60,24 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		return nil, nil, fmt.Errorf("kiro direct account must use the kiro forwarding path")
 	}
 
-	// 确定目标URL
+	// 确定目标URL。Anthropic 上游 base 协议化（仅 APIKey 账号有自定义 base 语义）：
+	// CN/多协议账号（api_protocol=anthropic/adaptive）用 GetAnthropicProtocolBaseURL
+	// 拼 {base}/v1/messages，不带 ?beta=true（第三方端点不接受该参数，与 OpenAI 族
+	// nativeAnthropicTargetURL 对齐）；classic anthropic 账号保持
+	// GetBaseURL()+"/v1/messages?beta=true" 现状。认证 / max_tokens clamp 与本次
+	// 实际选用的 base 同源（getAnthropicGatewayBaseURL）。
 	targetURL := claudeAPIURL
 	baseURL := ""
 	if account.Type == AccountTypeAPIKey {
 		baseURL = getAnthropicGatewayBaseURL(account)
-		if baseURL != "" {
-			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
-			if err != nil {
-				return nil, nil, err
-			}
-			targetURL = buildAnthropicMessagesURL(validatedURL)
+		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
+		if err != nil {
+			return nil, nil, err
+		}
+		if protocolTargetURL != "" {
+			targetURL = protocolTargetURL
+		} else if account.Platform != PlatformAnthropic {
+			return nil, nil, fmt.Errorf("account %d (%s) has no anthropic base url and cannot default to api.anthropic.com", account.ID, account.Platform)
 		}
 	} else if account.IsCustomBaseURLEnabled() {
 		customURL := account.GetCustomBaseURL()
@@ -1083,4 +1090,39 @@ func (s *GatewayService) validateUpstreamBaseURL(raw string) (string, error) {
 		return "", fmt.Errorf("invalid base_url: %w", err)
 	}
 	return normalized, nil
+}
+
+// anthropicUpstreamTargetURL 组装 Anthropic 上游端点（path 以 "/" 开头，如
+// "/v1/messages"、"/v1/messages/count_tokens"）。CN/多协议账号（
+// GetAnthropicProtocolBaseURL 非空）经 anthropicProtocolEndpointURL 拼接（与 OpenAI 族
+// nativeAnthropicTargetURL 同一规则，ollama / 按模型分流平台版本感知）、不附加
+// ?beta=true（第三方端点不接受该参数）；
+// classic anthropic 账号的 messages 端点经 buildAnthropicMessagesURL 拼接：Cloudflare
+// 账号 REST 端点（api.cloudflare.com/client/v4/accounts/<id>/ai）拒绝 ?beta=true 时
+// 自动省略，其余 classic 端点保持 {base}{path}?beta=true 现状。返回空串表示无自定义
+// base（走官方默认 claudeAPIURL / claudeAPICountTokensURL），由调用方保持默认。
+func (s *GatewayService) anthropicUpstreamTargetURL(account *Account, path string) (string, error) {
+	protocolBase := strings.TrimSpace(account.GetAnthropicProtocolBaseURL())
+	if protocolBase != "" {
+		validatedURL, err := s.validateUpstreamBaseURL(protocolBase)
+		if err != nil {
+			return "", err
+		}
+		return anthropicProtocolEndpointURL(account, validatedURL, path), nil
+	}
+	if account != nil && account.Platform != PlatformAnthropic && strings.TrimSpace(account.GetCredential("base_url")) == "" {
+		return "", fmt.Errorf("account %d (%s) has no anthropic base url and cannot default to api.anthropic.com", account.ID, account.Platform)
+	}
+	baseURL := account.GetBaseURL()
+	if baseURL == "" {
+		return "", nil
+	}
+	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+	if err != nil {
+		return "", err
+	}
+	if path == "/v1/messages" {
+		return buildAnthropicMessagesURL(validatedURL), nil
+	}
+	return validatedURL + path + "?beta=true", nil
 }

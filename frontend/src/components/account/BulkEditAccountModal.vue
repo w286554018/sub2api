@@ -1820,6 +1820,7 @@ import {
   openAIImageSizeTiersPayload,
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
+import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from '@/components/account/openaiServiceTierBilling'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -2112,6 +2113,7 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
@@ -2418,6 +2420,14 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     const baseUrlValue = baseUrl.value.trim()
     if (baseUrlValue) {
       credentials.base_url = baseUrlValue
+      if (props.selectedPlatforms.length > 0 && props.selectedPlatforms.every((p) => p === 'ollama_cloud')) {
+        const anthropicBase = baseUrlValue.replace(/\/v1\/?$/, '') || baseUrlValue
+        credentials.api_base_urls = {
+          chat_completions: baseUrlValue,
+          responses: baseUrlValue,
+          anthropic: anthropicBase
+        }
+      }
       credentialsChanged = true
     }
   }
@@ -2519,6 +2529,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       const modelMapping = buildModelMappingObject()
       credentials.model_mapping = modelMapping ?? {}
       credentialsChanged = true
+    }
+    if (props.selectedPlatforms.includes('ollama_cloud')) {
+      ensureExtra().allowed_models = null
     }
   }
 
@@ -2930,6 +2943,7 @@ watch(
       enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
+      enableOpenAIIgnoreDefaultServiceTierDowngrade.value = false
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
@@ -2968,6 +2982,7 @@ watch(
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
+      openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'

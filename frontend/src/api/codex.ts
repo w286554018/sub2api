@@ -17,9 +17,13 @@ function normalizeCodexBaseUrl(baseUrl: string): string {
 
 export function buildCodexModelsManifestUrl(
   baseUrl: string,
-  clientVersion = DEFAULT_CODEX_CLIENT_VERSION
+  clientVersion?: string
 ): string {
-  const params = new URLSearchParams({ client_version: clientVersion })
+  // Downloads use the gateway's automatically maintained identity. Only real
+  // clients that need version-specific negotiation should supply a version.
+  const params = new URLSearchParams(clientVersion
+    ? { client_version: clientVersion }
+    : { format: 'codex' })
   return `${buildCodexModelCatalogUrl(baseUrl)}?${params.toString()}`
 }
 

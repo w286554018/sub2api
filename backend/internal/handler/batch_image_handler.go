@@ -95,6 +95,12 @@ func (h *BatchImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, req *
 		h.openAI.openAISecurityAuditError(c, decision)
 		return false
 	}
+	c.Request = c.Request.WithContext(service.WithAccountModerationHook(c.Request.Context(), func(accountID int64) error {
+		if dec := checkSelectedAccountModeration(c, accountID); dec != nil && !dec.AllowNextStage {
+			return &accountModerationBlockedError{decision: dec}
+		}
+		return nil
+	}))
 	return true
 }
 

@@ -32,6 +32,7 @@ var (
 		PlatformOpenAI, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo,
 		PlatformCommandCode,
 		PlatformCline,
+		PlatformOllamaCloud,
 		PlatformFish,
 		PlatformMistral,
 		PlatformQwen,

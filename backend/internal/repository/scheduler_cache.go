@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/redis/go-redis/v9"
 	"github.com/tidwall/gjson"
@@ -1289,6 +1290,30 @@ func decodeCachedAccountPayload(payload string) (*service.Account, error) {
 	return &account, nil
 }
 
+// schedulerAccountCacheWrite 是一个已编码、待写入的账号载荷。
+type schedulerAccountCacheWrite struct {
+	keyID       string
+	platform    string
+	fullPayload []byte
+	metaPayload []byte
+}
+
+// schedulerCachedAccountPayload 是写前从 Redis 读回的旧载荷；present 为 false 表示键不存在。
+type schedulerCachedAccountPayload struct {
+	full        string
+	fullPresent bool
+	meta        string
+	metaPresent bool
+}
+
+// schedulerAccountCacheChange 描述一个账号相对 Redis 中旧载荷的变化。
+// platformChanged 仅在读到旧精简记录且平台不一致时为 true，用于保留旧平台 bucket 的失效语义。
+type schedulerAccountCacheChange struct {
+	fullChanged     bool
+	metaChanged     bool
+	platformChanged bool
+}
+
 // writeAccountIDs 分块写入整账号与精简记录，返回成功编码并写入的有序账号 ID。
 // 每块在追加下一个账号前才执行，最后一块总是非空；所涉平台的修订号追加在最后一块末尾，
 // 与最后一批精简记录同一次往返发出，且排在全部精简记录写入之后。
@@ -1341,6 +1366,8 @@ func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service
 		return nil
 	}
 
+	writes := make([]schedulerAccountCacheWrite, 0, len(accounts))
+	accountIDs := make([]int64, 0, len(accounts))
 	for _, account := range accounts {
 		fullPayload, metaPayload, err := marshalSchedulerCacheAccount(account)
 		if err != nil {
@@ -1365,20 +1392,85 @@ func (c *schedulerCache) writeAccountIDs(ctx context.Context, accounts []service
 		// Keep the hot LastUsedAt side key untouched: a lagging snapshot rebuild
 		// must not overwrite a newer scheduler update.
 		accountIDs = append(accountIDs, account.ID)
-		if !slices.Contains(platforms, account.Platform) {
-			platforms = append(platforms, account.Platform)
-		}
-		pending++
 	}
-
-	if pending == 0 {
+	if len(writes) == 0 {
 		return accountIDs, nil
 	}
-	for _, platform := range platforms {
-		pipe.Set(ctx, schedulerAccountMetaRevisionKeyForPlatform(platform), newSchedulerAccountMetaRevision(), 0)
+
+	changes, unconditional, lastWriteChunk := c.planSchedulerAccountWrites(ctx, writes, chunkSize)
+	if lastWriteChunk < 0 {
+		return accountIDs, nil
 	}
-	if err := exec(); err != nil {
-		return nil, err
+
+	type metaWrite struct {
+		platform string
+		previous *redis.StatusCmd
+	}
+	execFailed := false
+	platformChanged := false
+	defer func() {
+		if execFailed {
+			c.scheduleGlobalAccountMetaRevision(ctx)
+		}
+	}()
+	platforms := make([]string, 0, 2)
+	for chunkIndex, start := 0, 0; start < len(writes); chunkIndex, start = chunkIndex+1, start+chunkSize {
+		end := min(start+chunkSize, len(writes))
+		chunk := writes[start:end]
+		pipe := c.rdb.Pipeline()
+		metaWrites := make([]metaWrite, 0, len(chunk))
+		queued := 0
+		for offset := range chunk {
+			change := changes[start+offset]
+			if !change.fullChanged && !change.metaChanged {
+				continue
+			}
+			write := chunk[offset]
+			if change.fullChanged {
+				pipe.Set(ctx, schedulerAccountKey(write.keyID), write.fullPayload, 0)
+				queued++
+			}
+			if change.metaChanged {
+				if unconditional {
+					metaWrites = append(metaWrites, metaWrite{
+						platform: write.platform,
+						previous: pipe.SetArgs(ctx, schedulerAccountMetaKey(write.keyID), write.metaPayload, redis.SetArgs{Get: true}),
+					})
+				} else {
+					pipe.Set(ctx, schedulerAccountMetaKey(write.keyID), write.metaPayload, 0)
+					platformChanged = platformChanged || change.platformChanged
+				}
+				queued++
+			}
+			if !slices.Contains(platforms, write.platform) {
+				platforms = append(platforms, write.platform)
+			}
+		}
+		if queued == 0 {
+			continue
+		}
+		if chunkIndex == lastWriteChunk {
+			for _, platform := range platforms {
+				pipe.Set(ctx, schedulerAccountMetaRevisionKeyForPlatform(platform), newSchedulerAccountMetaRevision(), 0)
+			}
+		}
+		cmds, err := pipe.Exec(ctx)
+		if err != nil && !errors.Is(err, redis.Nil) {
+			execFailed = true
+			return nil, err
+		}
+		// SET ... GET 在键原本不存在时返回 redis.Nil，不算失败；其余命令的错误逐条检查。
+		for _, cmd := range cmds {
+			if cmdErr := cmd.Err(); cmdErr != nil && !errors.Is(cmdErr, redis.Nil) {
+				execFailed = true
+				return nil, cmdErr
+			}
+		}
+		for _, write := range metaWrites {
+			if schedulerMetaPlatformChanged(write.previous, write.platform) {
+				platformChanged = true
+			}
+		}
 	}
 	if platformChanged {
 		c.advanceGlobalAccountMetaRevision(ctx)
@@ -1393,6 +1485,11 @@ func schedulerMetaPlatformChanged(previous *redis.StringCmd, platform string) bo
 	if err != nil {
 		return false
 	}
+	return schedulerMetaPlatformChangedValue(raw, platform)
+}
+
+// schedulerMetaPlatformChangedValue 是 schedulerMetaPlatformChanged 的载荷版本，供写前读取的旧精简记录复用。
+func schedulerMetaPlatformChangedValue(raw string, platform string) bool {
 	if !gjson.Valid(raw) {
 		return true
 	}
@@ -1513,7 +1610,7 @@ func (c *schedulerCache) mgetChunked(ctx context.Context, keys []string) ([]any,
 }
 
 func buildSchedulerMetadataAccount(account service.Account) service.Account {
-	return service.Account{
+	metadata := service.Account{
 		ID:                      account.ID,
 		Name:                    account.Name,
 		Platform:                account.Platform,
@@ -1543,6 +1640,21 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		Credentials:             filterSchedulerCredentials(account.Credentials),
 		Extra:                   filterSchedulerExtra(account.Extra),
 	}
+	// Media admission runs on this projection before full-account hydration.
+	// Preserve the live JWT tier precedence without copying tokens to metadata.
+	if account.IsGrokOAuth() {
+		tier := xai.SubscriptionTierFromJWT(account.GetCredential("access_token"))
+		if tier == "" {
+			tier = account.GetCredential("subscription_tier")
+		}
+		if tier != "" {
+			if metadata.Credentials == nil {
+				metadata.Credentials = make(map[string]any)
+			}
+			metadata.Credentials["subscription_tier"] = tier
+		}
+	}
+	return metadata
 }
 
 func filterSchedulerAccountGroups(accountGroups []service.AccountGroup) []service.AccountGroup {
@@ -1717,6 +1829,14 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_passthrough_model_filter",
 		// 生图尺寸档位在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的档位。
 		service.AccountExtraOpenAIImageSizeTiers,
+		// ollama_cloud 空 mapping 的出站白名单必须进投影：候选过滤的
+		// Account.IsModelSupported 以它为白名单（无清单即 deny-all）。
+		// 裁掉它，白名单账号会在选号阶段被整体误判为 model_not_supported，
+		// 表现为 ollama_cloud 分组恒 no available accounts。
+		service.OllamaCloudAllowedModelsExtraKey,
+		// ollama_cloud legacy 账号的 5h/7d 调度阈值停调跑在本投影上：
+		// 缺该快照键会导致快照态 decodeOllamaCloudUsageSnapshot 恒为 nil 而失去停调保护。
+		service.OllamaCloudUsageSnapshotExtraKey,
 		"codex_fingerprint_mode",
 		"codex_fingerprint_seed",
 		"codex_telemetry_enabled",
@@ -1738,6 +1858,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		service.OpenAIAutoResetCreditEnabledExtraKey,
 		service.OpenAIAutoResetCredit5hThresholdExtraKey,
 		service.OpenAIAutoResetCredit7dThresholdExtraKey,
+		service.OpenAIAutoResetCredit5hDisabledExtraKey,
+		service.OpenAIAutoResetCredit7dDisabledExtraKey,
 		service.OpenAIAutoResetCreditStateExtraKey,
 		"model_rate_limits",
 		service.QualityModelIsolationKey,
@@ -1745,6 +1867,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		service.UpstreamBillingProbeExtraKey,
 		service.GrokMediaEligibleExtraKey,
 		"grok_billing_snapshot",
+		"grok_usage_snapshot",
 		// fish 按余额选号：过滤与零头优先排序都跑在本投影上；
 		// fish_max_quality 决定按哪个画质档估价。
 		service.FishWalletBalanceExtraKey,

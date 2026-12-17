@@ -25,6 +25,7 @@ func extractContentModerationKeywordText(protocol string, body []byte) string {
 
 type moderationTextCollector struct {
 	filterReminders bool
+	keywordParts    *[]string
 }
 
 func extractContentModerationInput(protocol string, body []byte, filterReminders, recovered bool) ContentModerationInput {
@@ -34,11 +35,15 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 	}
 	var parts []string
 	var images []string
+	var imagesPtr *[]string
+	if includeImages {
+		imagesPtr = &images
+	}
 	switch protocol {
 	case ContentModerationProtocolAnthropicMessages:
-		collector.collectLastAnthropicUserMessage(gjson.GetBytes(body, "messages"), &parts, &images)
+		collector.collectLastAnthropicUserMessage(gjson.GetBytes(body, "messages"), &parts, imagesPtr)
 	case ContentModerationProtocolOpenAIChat:
-		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, &images)
+		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, imagesPtr)
 	case ContentModerationProtocolOpenAIResponses:
 		if recovered {
 			// A rebuilt task can end in a gateway-authored historical user
@@ -49,18 +54,18 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 			collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
 		}
 	case ContentModerationProtocolGemini:
-		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, &images)
+		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, imagesPtr)
 	case ContentModerationProtocolOpenAIImages:
 		collector.addModerationText(&parts, gjson.GetBytes(body, "prompt").String())
-		collector.collectContentValue(gjson.GetBytes(body, "images"), &parts, &images)
+		collector.collectContentValue(gjson.GetBytes(body, "images"), &parts, imagesPtr)
 	case ContentModerationProtocolTypeSafeSystemOne:
 		// System One carries no client-harness reminder blocks, so a literal
 		// <system-reminder> is ordinary user text and must never be skipped.
-		moderationTextCollector{}.collectSystemOneInput(body, &parts)
+		moderationTextCollector{keywordParts: keywordParts}.collectSystemOneInput(body, &parts)
 	default:
-		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
-		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, &images)
-		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, &images)
+		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, imagesPtr)
+		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, imagesPtr)
+		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, imagesPtr)
 	}
 	out := ContentModerationInput{
 		Text:   normalizeContentModerationText(strings.Join(parts, "\n")),
@@ -162,54 +167,101 @@ func (collector moderationTextCollector) collectSystemOneText(value gjson.Result
 	}
 }
 
+func lastJSONArrayElement(arr gjson.Result) (gjson.Result, bool) {
+	var last gjson.Result
+	var found bool
+	arr.ForEach(func(_, item gjson.Result) bool {
+		last = item
+		found = true
+		return true
+	})
+	return last, found
+}
+
 func (collector moderationTextCollector) collectLastRoleMessage(messages gjson.Result, role string, parts *[]string, images *[]string) {
 	if !messages.IsArray() {
 		return
 	}
-	array := messages.Array()
-	if len(array) == 0 {
+	last, ok := lastJSONArrayElement(messages)
+	if !ok {
 		return
 	}
-	last := array[len(array)-1]
 	if strings.ToLower(strings.TrimSpace(last.Get("role").String())) != role {
 		return
 	}
 	var candidate []string
+	var candidateKeywords []string
 	var candidateImages []string
-	collector.collectContentValue(last.Get("content"), &candidate, &candidateImages)
-	if normalizeContentModerationText(strings.Join(candidate, "\n")) == "" && len(candidateImages) == 0 {
+	sub := moderationTextCollector{filterReminders: collector.filterReminders}
+	if collector.keywordParts != nil {
+		sub.keywordParts = &candidateKeywords
+	}
+	var candidateImagesPtr *[]string
+	if images != nil {
+		candidateImagesPtr = &candidateImages
+	}
+	sub.collectContentValue(last.Get("content"), &candidate, candidateImagesPtr)
+	hasText := normalizeContentModerationText(strings.Join(candidate, "\n")) != "" ||
+		(len(candidateKeywords) > 0 && normalizeContentModerationText(strings.Join(candidateKeywords, "\n")) != "")
+	if !hasText && len(candidateImages) == 0 {
 		return
 	}
 	*parts = append(*parts, candidate...)
-	*images = append(*images, candidateImages...)
+	if collector.keywordParts != nil && len(candidateKeywords) > 0 {
+		*collector.keywordParts = append(*collector.keywordParts, candidateKeywords...)
+	}
+	if images != nil {
+		*images = append(*images, candidateImages...)
+	}
 }
 
 func (collector moderationTextCollector) collectLastAnthropicUserMessage(messages gjson.Result, parts *[]string, images *[]string) {
 	if !messages.IsArray() {
 		return
 	}
-	array := messages.Array()
-	if len(array) == 0 {
-		return
-	}
 	// Anthropic requests may append a system message after the user turn. It
 	// does not represent a new model/tool turn, so retain the latest user
 	// content while continuing to reject assistant/tool-ended loops.
-	lastUser := len(array) - 1
-	for lastUser >= 0 && strings.ToLower(strings.TrimSpace(array[lastUser].Get("role").String())) == "system" {
-		lastUser--
-	}
-	if lastUser < 0 || strings.ToLower(strings.TrimSpace(array[lastUser].Get("role").String())) != "user" {
+	var lastNonSystem gjson.Result
+	var lastRole string
+	var found bool
+	messages.ForEach(func(_, item gjson.Result) bool {
+		r := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
+		if r == "system" {
+			return true
+		}
+		lastNonSystem = item
+		lastRole = r
+		found = true
+		return true
+	})
+	if !found || lastRole != "user" {
 		return
 	}
 	var candidate []string
+	var candidateKeywords []string
 	var candidateImages []string
-	collector.collectAnthropicUserContentValue(array[lastUser].Get("content"), &candidate, &candidateImages)
-	if normalizeContentModerationText(strings.Join(candidate, "\n")) == "" && len(candidateImages) == 0 {
+	sub := moderationTextCollector{filterReminders: collector.filterReminders}
+	if collector.keywordParts != nil {
+		sub.keywordParts = &candidateKeywords
+	}
+	var candidateImagesPtr *[]string
+	if images != nil {
+		candidateImagesPtr = &candidateImages
+	}
+	sub.collectAnthropicUserContentValue(lastNonSystem.Get("content"), &candidate, candidateImagesPtr)
+	hasText := normalizeContentModerationText(strings.Join(candidate, "\n")) != "" ||
+		(len(candidateKeywords) > 0 && normalizeContentModerationText(strings.Join(candidateKeywords, "\n")) != "")
+	if !hasText && len(candidateImages) == 0 {
 		return
 	}
 	*parts = append(*parts, candidate...)
-	*images = append(*images, candidateImages...)
+	if collector.keywordParts != nil && len(candidateKeywords) > 0 {
+		*collector.keywordParts = append(*collector.keywordParts, candidateKeywords...)
+	}
+	if images != nil {
+		*images = append(*images, candidateImages...)
+	}
 }
 
 func (collector moderationTextCollector) collectAnthropicUserContentValue(value gjson.Result, parts *[]string, images *[]string) {
@@ -217,8 +269,11 @@ func (collector moderationTextCollector) collectAnthropicUserContentValue(value 
 	case !value.Exists():
 		return
 	case value.Type == gjson.String:
-		if !collector.filterReminders || !isAnthropicSystemReminderText(value.String()) {
-			collector.addModerationText(parts, value.String())
+		raw := value.String()
+		if !collector.filterReminders || !isAnthropicSystemReminderText(raw) {
+			collector.addModerationText(parts, raw)
+		} else if collector.keywordParts != nil {
+			collector.addKeywordOnlyText(raw)
 		}
 	case value.IsArray():
 		value.ForEach(func(_, item gjson.Result) bool {
@@ -229,8 +284,13 @@ func (collector moderationTextCollector) collectAnthropicUserContentValue(value 
 		typ := strings.ToLower(strings.TrimSpace(value.Get("type").String()))
 		switch typ {
 		case "", "text", "input_text", "message":
-			if value.Get("text").Exists() && (!collector.filterReminders || !isAnthropicSystemReminderText(value.Get("text").String())) {
-				collector.addModerationText(parts, value.Get("text").String())
+			if value.Get("text").Exists() {
+				raw := value.Get("text").String()
+				if !collector.filterReminders || !isAnthropicSystemReminderText(raw) {
+					collector.addModerationText(parts, raw)
+				} else if collector.keywordParts != nil {
+					collector.addKeywordOnlyText(raw)
+				}
 			}
 			if value.Get("content").Exists() {
 				collector.collectAnthropicUserContentValue(value.Get("content"), parts, images)
@@ -252,8 +312,8 @@ func (collector moderationTextCollector) collectLastResponsesInput(input gjson.R
 	case input.Type == gjson.String:
 		collector.addModerationText(parts, input.String())
 	case input.IsArray():
-		array := input.Array()
-		if len(array) == 0 {
+		last, ok := lastJSONArrayElement(input)
+		if !ok {
 			return
 		}
 		// Agent turns commonly end in a tool result or an assistant item.
@@ -287,56 +347,59 @@ func (collector moderationTextCollector) collectResponsesAuditItem(item gjson.Re
 			collector.collectContentValue(item, parts, images)
 		}
 	}
-}
-
-func (collector moderationTextCollector) isResponsesUserTextItem(item gjson.Result) bool {
-	role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
-	if role == "user" {
-		return collector.responseItemHasModerationText(item)
+	*parts = append(*parts, candidate...)
+	if collector.keywordParts != nil && len(candidateKeywords) > 0 {
+		*collector.keywordParts = append(*collector.keywordParts, candidateKeywords...)
 	}
-	if role != "" {
-		return false
+	if images != nil && len(candidateImages) > 0 {
+		*images = append(*images, candidateImages...)
 	}
-	return collector.responseItemHasModerationText(item)
-}
-
-func (collector moderationTextCollector) responseItemHasModerationText(item gjson.Result) bool {
-	var parts []string
-	var images []string
-	collector.collectContentValue(item.Get("content"), &parts, &images)
-	if item.Get("type").String() == "input_text" || item.Get("text").Exists() {
-		collector.collectContentValue(item, &parts, &images)
-	}
-	return normalizeContentModerationText(strings.Join(parts, "\n")) != "" || len(images) > 0
 }
 
 func (collector moderationTextCollector) collectLastGeminiContent(contents gjson.Result, parts *[]string, images *[]string) {
 	if !contents.IsArray() {
 		return
 	}
-	array := contents.Array()
-	if len(array) == 0 {
+	last, ok := lastJSONArrayElement(contents)
+	if !ok {
 		return
 	}
-	last := array[len(array)-1]
 	role := strings.ToLower(strings.TrimSpace(last.Get("role").String()))
 	if role != "" && role != "user" {
 		return
 	}
 	var candidate []string
+	var candidateKeywords []string
 	var candidateImages []string
+	sub := moderationTextCollector{filterReminders: collector.filterReminders}
+	if collector.keywordParts != nil {
+		sub.keywordParts = &candidateKeywords
+	}
+	var candidateImagesPtr *[]string
+	if images != nil {
+		candidateImagesPtr = &candidateImages
+	}
 	if arr := last.Get("parts"); arr.IsArray() {
 		arr.ForEach(func(_, part gjson.Result) bool {
-			collector.addModerationText(&candidate, part.Get("text").String())
-			addGeminiModerationImage(&candidateImages, part)
+			sub.addModerationText(&candidate, part.Get("text").String())
+			if candidateImagesPtr != nil {
+				addGeminiModerationImage(candidateImagesPtr, part)
+			}
 			return true
 		})
 	}
-	if normalizeContentModerationText(strings.Join(candidate, "\n")) == "" && len(candidateImages) == 0 {
+	hasText := normalizeContentModerationText(strings.Join(candidate, "\n")) != "" ||
+		(len(candidateKeywords) > 0 && normalizeContentModerationText(strings.Join(candidateKeywords, "\n")) != "")
+	if !hasText && len(candidateImages) == 0 {
 		return
 	}
 	*parts = append(*parts, candidate...)
-	*images = append(*images, candidateImages...)
+	if collector.keywordParts != nil && len(candidateKeywords) > 0 {
+		*collector.keywordParts = append(*collector.keywordParts, candidateKeywords...)
+	}
+	if images != nil {
+		*images = append(*images, candidateImages...)
+	}
 }
 
 func (collector moderationTextCollector) collectContentValue(value gjson.Result, parts *[]string, images *[]string) {
@@ -352,20 +415,22 @@ func (collector moderationTextCollector) collectContentValue(value gjson.Result,
 		})
 	case value.IsObject():
 		typ := strings.ToLower(strings.TrimSpace(value.Get("type").String()))
-		addModerationImage(images, value.Get("image_url.url").String())
-		addModerationImage(images, value.Get("image_url").String())
-		addModerationImage(images, value.Get("url").String())
-		// Anthropic URL image sources ({"type":"url","url":...}) are forwarded
-		// upstream as-is, so they must be moderated like any other image URL.
-		addModerationImage(images, value.Get("source.url").String())
-		addModerationImageData(images, value.Get("source.media_type").String(), value.Get("source.data").String())
-		addModerationImageData(images, value.Get("source.mediaType").String(), value.Get("source.data").String())
-		addModerationImageData(images, value.Get("media_type").String(), value.Get("data").String())
-		addModerationImageData(images, value.Get("mime_type").String(), value.Get("data").String())
-		addModerationImageData(images, value.Get("mimeType").String(), value.Get("data").String())
-		addModerationImage(images, value.Get("source.data").String())
-		addModerationImage(images, value.Get("data").String())
-		addModerationImage(images, value.Get("base64").String())
+		if images != nil {
+			addModerationImage(images, value.Get("image_url.url").String())
+			addModerationImage(images, value.Get("image_url").String())
+			addModerationImage(images, value.Get("url").String())
+			// Anthropic URL image sources ({"type":"url","url":...}) are forwarded
+			// upstream as-is, so they must be moderated like any other image URL.
+			addModerationImage(images, value.Get("source.url").String())
+			addModerationImageData(images, value.Get("source.media_type").String(), value.Get("source.data").String())
+			addModerationImageData(images, value.Get("source.mediaType").String(), value.Get("source.data").String())
+			addModerationImageData(images, value.Get("media_type").String(), value.Get("data").String())
+			addModerationImageData(images, value.Get("mime_type").String(), value.Get("data").String())
+			addModerationImageData(images, value.Get("mimeType").String(), value.Get("data").String())
+			addModerationImage(images, value.Get("source.data").String())
+			addModerationImage(images, value.Get("data").String())
+			addModerationImage(images, value.Get("base64").String())
+		}
 		switch typ {
 		case "", "text", "input_text", "message":
 			if value.Get("text").Exists() {
@@ -445,10 +510,24 @@ func limitContentModerationImages(images []string) []string {
 	return []string{images[int(idx.Int64())]}
 }
 
+func (collector moderationTextCollector) addKeywordOnlyText(text string) {
+	if collector.keywordParts == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	*collector.keywordParts = append(*collector.keywordParts, text)
+}
+
 func (collector moderationTextCollector) addModerationText(parts *[]string, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
+	}
+	if collector.keywordParts != nil {
+		*collector.keywordParts = append(*collector.keywordParts, text)
 	}
 	if collector.filterReminders && strings.Contains(text, "<system-reminder>") {
 		return
