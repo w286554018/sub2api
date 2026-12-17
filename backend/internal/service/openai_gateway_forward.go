@@ -2328,7 +2328,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 
 	// DeepSeek / Kimi 原生 Responses 端点为无状态实现：强制 store=false、清除
 	// previous_response_id，避免携带状态字段被上游拒绝。
-	body = normalizeDeepSeekResponsesRequestBody(account, body)
+	var normalizeErr error
+	body, normalizeErr = normalizeDeepSeekResponsesRequestBody(account, body)
+	if normalizeErr != nil {
+		return nil, normalizeErr
+	}
 	body = filterCodexCompactDeviceFields(c, account, body)
 	body = applyCodexBodyFieldOrder(c, account, targetURL, body)
 	wireBody, contentEncoding, err := compressCodexRequestBody(c, account, targetURL, body)

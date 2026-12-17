@@ -698,7 +698,11 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 	targetURL = appendOpenAIResponsesRequestPathSuffix(targetURL, openAIResponsesRequestPathSuffix(c))
 
 	// DeepSeek / Kimi 原生 Responses 端点为无状态实现（见 normalizeDeepSeekResponsesRequestBody）。
-	body = normalizeDeepSeekResponsesRequestBody(account, body)
+	var normalizeErr error
+	body, normalizeErr = normalizeDeepSeekResponsesRequestBody(account, body)
+	if normalizeErr != nil {
+		return nil, normalizeErr
+	}
 	body = filterCodexCompactDeviceFields(c, account, body)
 	body = applyCodexBodyFieldOrder(c, account, targetURL, body)
 	wireBody, contentEncoding, err := compressCodexRequestBody(c, account, targetURL, body)

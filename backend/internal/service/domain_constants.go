@@ -121,8 +121,6 @@ const (
 	DefaultMistralTestModel = "mistral-small-latest"
 	DefaultQwenBaseURL      = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 	DefaultQwenTestModel    = "qwen3.8-max"
-	// Ollama Cloud：Chat Completions / Responses 共用带 /v1 的基址。
-	DefaultOllamaCloudBaseURL = "https://ollama.com/v1"
 )
 
 // 国产供应商 Anthropic 协议端点的默认 base_url（上游路径为 {base}/v1/messages）。
@@ -140,8 +138,6 @@ const (
 	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
 	// Command Code 的 Anthropic 端点为 /provider/v1/messages（Claude 系模型只在此端点提供）。
 	DefaultCommandCodeAnthropicBaseURL = "https://api.commandcode.ai/provider"
-	// Ollama Cloud Anthropic 基址不含 /v1：nativeAnthropicTargetURL 会再拼 /v1/messages。
-	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
 )
 
 // IsCNProvider 报告 platform 是否为国产 OpenAI 兼容供应商（kimi/zhipu/deepseek/minimax），
