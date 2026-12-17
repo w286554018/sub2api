@@ -1104,6 +1104,15 @@ func (s *GatewayService) validateUpstreamBaseURL(raw string) (string, error) {
 	return normalized, nil
 }
 
+// anthropicUpstreamBaseForAuth returns the Anthropic base selected for this
+// account so auth and clamp decisions stay aligned with the actual endpoint.
+func anthropicUpstreamBaseForAuth(account *Account) string {
+	if base := strings.TrimSpace(account.GetAnthropicProtocolBaseURL()); base != "" {
+		return base
+	}
+	return account.GetBaseURL()
+}
+
 // anthropicUpstreamTargetURL 组装 Anthropic 上游端点（path 以 "/" 开头，如
 // "/v1/messages"、"/v1/messages/count_tokens"）。CN/多协议账号（
 // GetAnthropicProtocolBaseURL 非空）经 anthropicProtocolEndpointURL 拼接（与 OpenAI 族

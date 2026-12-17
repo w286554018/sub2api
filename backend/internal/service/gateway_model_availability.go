@@ -40,6 +40,23 @@ type ModelAvailabilityDiagnosis struct {
 	EarliestRateLimitResetAt *time.Time
 }
 
+func accountCooldownRemaining(ctx context.Context, account *Account, requestedModel string) time.Duration {
+	if account == nil {
+		return 0
+	}
+	remaining := account.GetModelRateLimitRemainingTimeWithContext(ctx, requestedModel)
+	now := time.Now()
+	for _, until := range []*time.Time{account.RateLimitResetAt, account.OverloadUntil, account.TempUnschedulableUntil} {
+		if until == nil {
+			continue
+		}
+		if wait := until.Sub(now); wait > remaining {
+			remaining = wait
+		}
+	}
+	return remaining
+}
+
 // AllModelAccountsRateLimited only reports a proven persisted rate-limit
 // bottleneck, not inference from the scheduler's reduced candidate pool.
 func (d ModelAvailabilityDiagnosis) AllModelAccountsRateLimited() bool {

@@ -37,6 +37,24 @@ type GeminiResponsesStateCache interface {
 	GetGeminiResponsesState(ctx context.Context, responseID string) ([]byte, error)
 }
 
+type geminiResponsesContinuationKey struct{}
+type geminiResponsesServingAccountKey struct{}
+type geminiResponsesStrictAPIKeyContextKey struct{}
+
+func WithGeminiResponsesContinuation(ctx context.Context, accountID int64) context.Context {
+	return context.WithValue(ctx, geminiResponsesContinuationKey{}, accountID)
+}
+
+func GeminiResponsesContinuationAccount(ctx context.Context) int64 {
+	id, _ := ctx.Value(geminiResponsesContinuationKey{}).(int64)
+	return id
+}
+
+func geminiResponsesAccountAllowed(ctx context.Context, account *Account) bool {
+	id := GeminiResponsesContinuationAccount(ctx)
+	return id == 0 || account != nil && account.ID == id && account.Platform == PlatformGemini
+}
+
 type geminiResponsesStoredState struct {
 	UserID   int64             `json:"user_id,omitempty"`
 	APIKeyID int64             `json:"api_key_id,omitempty"`

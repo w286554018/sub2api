@@ -2049,3 +2049,33 @@ func (l *fallbackLimiter) Allow() bool {
 	l.count++
 	return true
 }
+
+func (s *SchedulerSnapshotService) RegisterBucketInvalidationListener(listener func(*int64)) {
+	if listener == nil {
+		return
+	}
+	s.catalogInvalidationMu.Lock()
+	defer s.catalogInvalidationMu.Unlock()
+	s.catalogInvalidationListeners = append(s.catalogInvalidationListeners, listener)
+}
+
+func (s *SchedulerSnapshotService) invalidateModelCatalogBuckets(buckets []SchedulerBucket) {
+	seen := make(map[int64]bool)
+	for _, bucket := range buckets {
+		if seen[bucket.GroupID] {
+			continue
+		}
+		seen[bucket.GroupID] = true
+		id := bucket.GroupID
+		s.notifyModelCatalogInvalidation(&id)
+	}
+}
+
+func (s *SchedulerSnapshotService) notifyModelCatalogInvalidation(id *int64) {
+	s.catalogInvalidationMu.RLock()
+	listeners := append([]func(*int64){}, s.catalogInvalidationListeners...)
+	s.catalogInvalidationMu.RUnlock()
+	for _, listener := range listeners {
+		listener(id)
+	}
+}

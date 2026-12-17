@@ -980,7 +980,9 @@ type GatewayService struct {
 	userGroupRateCache       *gocache.Cache
 	userGroupRateSF          singleflight.Group
 	modelsListCache          *gocache.Cache
+	modelCatalogMu           sync.RWMutex
 	modelsListCacheTTL       time.Duration
+	modelAvailabilityDiagCache modelAvailabilityDiagnosisCache
 	settingService           *SettingService
 	responseHeaderFilter     *responseheaders.CompiledHeaderFilter
 	debugModelRouting        atomic.Bool
