@@ -21,6 +21,17 @@ type openAICompatSessionResponseBinding struct {
 	ExpiresAt            time.Time
 }
 
+type openAICompatContinuationRecoveryKey struct{}
+
+func openAICompatContinuationRecoveryTried(ctx context.Context) bool {
+	tried, _ := ctx.Value(openAICompatContinuationRecoveryKey{}).(bool)
+	return tried
+}
+
+func markOpenAICompatContinuationRecoveryTried(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAICompatContinuationRecoveryKey{}, true)
+}
+
 func (b openAICompatSessionResponseBinding) sessionExpiresAt() time.Time { return b.ExpiresAt }
 func (b openAICompatSessionResponseBinding) sessionCost() int {
 	return len(b.ResponseID) + len(b.TurnState)

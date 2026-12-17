@@ -1907,14 +1907,15 @@ func isCodexToolCallItemType(typ string) bool {
 	default:
 		return false
 	}
-	if callIDVal, exists := item["call_id"]; exists {
-		callID, ok := callIDVal.(string)
-		if !ok || strings.TrimSpace(callID) != "" {
-			return false
-		}
+}
+
+func isCodexVideoCallItemType(typ string) bool {
+	switch strings.TrimSpace(typ) {
+	case "video_metadata_call", "video_metadata_call_output", "video_read_call", "video_read_call_output":
+		return true
+	default:
+		return false
 	}
-	name, ok := item["name"].(string)
-	return ok && strings.TrimSpace(name) != ""
 }
 
 // isCodexToolCallInputType 仅匹配 call-input 类型（不含 output），这些类型的
