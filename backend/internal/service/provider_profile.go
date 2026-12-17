@@ -46,9 +46,6 @@ type ProviderProfile struct {
 	// ModelCatalog 表示上游 {Chat Completions 基址}/models 为每个模型给出
 	// supported_endpoints；按模型分流时据此判断模型支持哪些协议（见 model_protocol_catalog.go）。
 	ModelCatalog bool
-	// DefaultAPIProtocol 是账号未显式配置 api_protocol 时的上游协议；空值时按模型分流
-	// 的供应商为 adaptive，其余为 chat_completions。
-	DefaultAPIProtocol string
 }
 
 // providerDefaultTestModel 返回账号连接测试未指定模型时的默认模型；非多协议供应商或
@@ -283,13 +280,6 @@ var providerProfiles = map[string]*ProviderProfile{
 }
 
 // ollamaCloudEndpoints 是 Ollama Cloud 各额度模式共用的官方端点（Responses 为 non-stateful）。
-var ollamaCloudEndpoints = ProviderEndpoints{
-	BaseURLs: map[string]string{
-		APIProtocolChatCompletions: DefaultOllamaCloudBaseURL,
-		APIProtocolResponses:       DefaultOllamaCloudBaseURL,
-		APIProtocolAnthropic:       DefaultOllamaCloudAnthropicBaseURL,
-	},
-}
 
 // LookupProviderProfile 返回 platform 对应的多协议供应商 profile；非此类平台返回 nil。
 func LookupProviderProfile(platform string) *ProviderProfile {

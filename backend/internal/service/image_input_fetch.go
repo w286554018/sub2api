@@ -78,13 +78,6 @@ func inputImageDialControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// isPublicUnicastIP 判定 IP 是否为可对外路由的单播地址。
-func isPublicUnicastIP(ip net.IP) bool {
-	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() ||
-		ip.IsInterfaceLocalMulticast())
-}
-
 // validateInputImageURL 校验参考图 URL：只接受 https、域名主机（禁止
 // IP 字面量）、443 端口。
 func validateInputImageURL(raw string) (*url.URL, error) {

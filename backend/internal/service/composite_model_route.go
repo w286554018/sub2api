@@ -50,10 +50,6 @@ type CompositeModelOwnership struct {
 	// handler：Anthropic / Gemini / Antigravity 的 OAuth 在那里有原生或兼容
 	// 转发，API Key 上游可能兼容多种格式，唯独这类凭据只能走 OpenAI 网关。
 	OpenAIGatewayOAuthClaimed bool
-	CandidatePlatforms        []string
-	// RequiredClaimStrength 是构成归属时采用的声明层级：存在强声明平台时为
-	// CompositeClaimExplicit，否则为 CompositeClaimWildcard。
-	RequiredClaimStrength CompositeClaimStrength
 }
 
 type CompositeModelOwnershipResolver func(context.Context, int64, string) (CompositeModelOwnership, error)

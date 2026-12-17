@@ -335,37 +335,9 @@ func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []b
 	if c.disabled || c.overflow {
 		return
 	}
-	forEachOpenAIWSReplayOutputItem(eventType, message, func(item gjson.Result) bool {
-		c.all.addItem(item)
-		if !c.all.overflow {
-			c.addItem(item)
-		}
-		c.overflow = c.overflow || c.all.overflow
-		if c.overflow {
-			c.all = openAIWSReplayOutput{}
-			c.items, c.seen = nil, nil
-		}
-		return !c.overflow
-	})
-}
-
-func forEachOpenAIWSReplayOutputItem(eventType string, message []byte, add func(gjson.Result) bool) {
-	body := openAIWSPayloadStringView(message)
-	switch strings.TrimSpace(eventType) {
-	case "response.output_item.done":
-		add(gjson.Get(body, "item"))
-	case "response.completed", "response.done":
-		output := gjson.GetBytes(message, "response.output")
-		if !output.IsArray() {
-			return
-		}
-		items := output.Array()
-		if len(items) == 0 {
-			return
-		}
-		if openAIAgentCompletedResponse(message, true) {
-			// A nonempty terminal is authoritative, including updated message
-			// contents and exclusions from previously streamed done items.
+	if (eventType == "response.completed" || eventType == "response.done") && openAIAgentCompletedResponse(message, true) {
+		output := gjson.Get(openAIWSPayloadStringView(message), "response.output")
+		if output.IsArray() && len(output.Array()) > 0 {
 			c.finalItems = nil
 			output.ForEach(func(_, item gjson.Result) bool {
 				item = c.videoReplayItem(item)
