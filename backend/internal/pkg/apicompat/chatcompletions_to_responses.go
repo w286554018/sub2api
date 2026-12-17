@@ -663,7 +663,7 @@ func convertChatToolsToResponses(tools []ChatTool, functions []ChatFunction, ant
 		if t.Type != "function" || t.Function == nil {
 			continue
 		}
-		rt := ResponsesTool{
+		rt = ResponsesTool{
 			Type:        "function",
 			Name:        t.Function.Name,
 			Description: t.Function.Description,
