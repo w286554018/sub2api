@@ -765,6 +765,8 @@ export default {
         codeAssist: 'Code Assist',
         antigravityOauth: 'Antigravity OAuth',
         grokOauth: 'Grok OAuth',
+        leonardoOauth: 'Leonardo 网页 Cookie，直连 GraphQL',
+        leonardoApikeyRelay: 'OpenAI 兼容中继回退',
         kiroApikey: '通过 API Key 直连 AWS',
         kiroApikeyRelay: '通过外部 API Key + Base URL 中转',
         fishOauthToken: 'API Key',

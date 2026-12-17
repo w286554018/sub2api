@@ -408,6 +408,8 @@ export default {
         codeAssist: 'Code Assist',
         antigravityOauth: 'Antigravity OAuth',
         grokOauth: 'Grok OAuth',
+        leonardoOauth: 'Leonardo web Cookie, direct GraphQL',
+        leonardoApikeyRelay: 'OpenAI-compatible relay fallback',
         kiroApikey: 'Connect to AWS directly via API Key',
         kiroApikeyRelay: 'Relay via external API Key + Base URL',
         fishOauthToken: 'API Key',
