@@ -276,6 +276,7 @@ func flattenOpenAIResponsesNamespaces(c *gin.Context, body []byte) ([]byte, erro
 
 type openAIResponsesInputNamespaceStripOptions struct {
 	keepToolCallNamespaces        bool
+	compactPath                   bool
 	keepExternalMessageNamespaces bool
 }
 

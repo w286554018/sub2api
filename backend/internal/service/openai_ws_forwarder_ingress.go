@@ -403,6 +403,10 @@ func openAIWSGetIngressReader(c *gin.Context, conn *coderws.Conn) *openAIWSIngre
 	}
 	r := &openAIWSIngressReader{conn: conn, frames: make(chan openAIWSClientRead, openAIWSIngressReaderFrameLimit), done: make(chan struct{})}
 	c.Set(openAIWSIngressReaderKey, r)
+	clockCtx := context.Background()
+	if c.Request != nil {
+		clockCtx = c.Request.Context()
+	}
 	go func() {
 		defer close(r.done)
 		for {
@@ -1490,6 +1494,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			boundaryPayload, contextWindowBoundary, boundaryErr := normalizeOpenAIWSContextWindowBoundary(
 				currentBridgePayload.payloadRaw,
 				lastBridgeWindowID,
+				openAIWSPayloadCodexWindowID(currentBridgePayload.payloadRaw),
 			)
 			if boundaryErr != nil {
 				return fmt.Errorf("normalize Codex websocket http bridge context-window boundary: %w", boundaryErr)
@@ -1690,6 +1695,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					return fmt.Errorf("resolve Grok websocket cache identity: %w", err)
 				}
 			}
+			collector := &openAIWSBridgeReplayBudget{
+				reserve:  history.reserve,
+				disabled: !cacheTurn,
+			}
 			bridgePayloadRaw = s.guardOpenAICodexWSFrameTurnState(c, account, bridgePayloadRaw)
 			bridgePayloadBytes = len(bridgePayloadRaw)
 			bridgeCtx := context.WithValue(ctx, openAIWSAgentSourceKey{}, currentBridgePayload.clientPayloadRaw)
@@ -1713,6 +1722,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					currentBridgePayload.imageInputSize,
 					grokCacheIdentity,
 					turn,
+					collector,
 					writeClientMessage,
 				)
 			}
@@ -2195,7 +2205,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if err := s.acquireOpenAIRPMForSend(ctx, latest); err != nil {
 			return nil, err
 		}
-		if err := regionalMeterValidatePayload(ctx, upstreamPayload); err != nil {
+		if err := regionalMeterValidatePayload(ctx, payload); err != nil {
 			return nil, err
 		}
 		if err := regionalMeterBeforeSend(ctx); err != nil {
@@ -2206,7 +2216,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				return nil, err
 			}
 		}
-		if err := agentRecovery.beginSocket(latest, clientPayload, upstreamPayload, wsURL, lease.conn.agentRecoveryHeaders, "ctx_pool"); err != nil {
+		if err := agentRecovery.beginSocket(latest, clientPayload, payload, wsURL, lease.conn.agentRecoveryHeaders, "ctx_pool"); err != nil {
 			if latencyGenerationStartedTurn != turn {
 				return nil, openAIWSUnsentAgentTurn(err, clientPayload, originalModel, turn)
 			}
@@ -2221,7 +2231,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 		latencyGenerationStartedTurn = turn
-		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(upstreamPayload), s.openAIWSWriteTimeout()); err != nil {
+		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(payload), s.openAIWSWriteTimeout()); err != nil {
 			return nil, wrapOpenAIWSIngressTurnError(
 				"write_upstream",
 				fmt.Errorf("write upstream websocket request: %w", err),
@@ -2955,6 +2965,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		boundaryPayload, contextWindowBoundary, boundaryErr := normalizeOpenAIWSContextWindowBoundary(
 			currentPayload,
 			lastTurnWindowID,
+			openAIWSPayloadCodexWindowID(currentPayload),
 		)
 		if boundaryErr != nil {
 			return fmt.Errorf("normalize Codex websocket context-window boundary: %w", boundaryErr)
