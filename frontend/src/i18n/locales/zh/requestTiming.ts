@@ -24,6 +24,8 @@ export default {
   "missing": "未采集",
   "yes": "是",
   "no": "否",
+  "legacyFirst": "服务器首字节时间（旧版）",
+  "legacyTotal": "服务器总耗时（旧版）",
   "serverFirst": "服务端首字",
   "serverTotal": "服务端总耗时",
   "requestTotal": "应用内完整请求耗时",

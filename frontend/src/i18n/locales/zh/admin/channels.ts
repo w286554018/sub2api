@@ -188,7 +188,6 @@ export default {
         fastMultiplier: 'Fast 倍率',
         flexMultiplier: 'Flex 倍率',
         ultrafastMultiplier: 'Ultra Fast 倍率',
-        ultrafastMultiplierHint: '覆盖默认 Ultra Fast 倍率。留空时，GPT-6.2 Sol 和 Astra 在 2027 年 3 月 1 日 08:00 UTC 前为 3 倍，从该时刻起为 6 倍。',
         reasoningEffortMultipliers: '自定义思考等级倍率（可选）',
         reasoningEffortMultipliersHint: '按请求最终转发的思考等级，对整次请求的费用与额度消耗应用对应倍率。未配置的等级按 1 倍计费，可与其他计费倍率叠加。',
         reasoningEffortMultiplierLabel: '{effort} 思考等级倍率',

@@ -3,6 +3,14 @@ import ipRisk from './ipRisk'
 export default {
     settings: {
       ipRisk,
+      balanceForecast: {
+        cap: '预测上限（小时）',
+        description: '根据过去 24 小时已结算余额消耗估算剩余时间。默认关闭，与金额告警独立。',
+        enabled: '启用余额耗尽预测',
+        hint: '预测仅使用已结算余额消耗，用于提示，不会暂停请求或改变计费。',
+        threshold: '预测告警阈值（小时）',
+        title: '余额耗尽预测',
+      },
       title: '系统设置',
       description: '管理注册、邮箱验证、默认值和 SMTP 设置',
       tabs: {
@@ -1231,15 +1239,6 @@ export default {
         refundEnabled: '允许退款',
         allowUserRefund: '允许用户退款',
         enableConflict: '{method} 已有启用中的服务商实例：{provider}。请先停用现有实例后再启用或切换。',
-      },
-      balanceForecast: {
-        title: "余额耗尽预测提醒",
-        description: "按最近 24 小时已结算的余额消费估算剩余时间；默认关闭，与金额提醒独立。",
-        enabled: "启用预测提醒",
-        threshold: "提前提醒（小时，最多 168）",
-        cap: "每个连续预警期通知上限（1–10）",
-        hint: "默认提前 12 小时、最多 3 次；每小时至多一轮。复用充值链接、已验证通知邮箱和退订偏好。低样本或结算覆盖不足时不发送；发送结果不确定也占用额度。剩余时长持续一小时高于阈值的 120% 后，才开始新的预警期。",
-        invalid: "预测提前时间须为 0–168 小时之间的正数，通知上限须为 1–10 的整数。",
       },
       balanceNotify: {
         title: '余额不足提醒',

@@ -188,7 +188,6 @@ export default {
         fastMultiplier: 'Fast Multiplier',
         flexMultiplier: 'Flex Multiplier',
         ultrafastMultiplier: 'Ultrafast Multiplier',
-        ultrafastMultiplierHint: 'Overrides the default Ultra Fast multiplier. When empty, GPT-6.2 Sol and Astra use 3× before March 1, 2027 at 08:00 UTC and 6× starting then.',
         reasoningEffortMultipliers: 'Custom Reasoning Effort Multipliers (optional)',
         reasoningEffortMultipliersHint: 'Apply the multiplier for the final forwarded reasoning effort to the entire request cost and quota usage. Unconfigured levels use 1×. These multiply with other billing multipliers.',
         reasoningEffortMultiplierLabel: '{effort} reasoning effort multiplier',

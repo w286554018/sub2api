@@ -65,6 +65,7 @@ export default {
   loadBalancer,
   videoTasks,
   connectHub,
+  billing,
   errorInsights,
   imageUsage,
   coupon,
@@ -264,7 +265,6 @@ export default {
   ...channelMonitorV3,
   ...supportTickets,
   ...batchImage,
-  billing: { ...dashboard.billing, ...billing },
   admin,
   ...misc,
 }
