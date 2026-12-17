@@ -189,6 +189,7 @@ type ContentModerationConfig struct {
 	BlockedKeywords      []string                                    `json:"blocked_keywords"`
 	KeywordBlockingMode  string                                      `json:"keyword_blocking_mode"`
 	ModelFilter          ContentModerationModelFilter                `json:"model_filter"`
+	ExcludedAccountIDs   []int64                                     `json:"excluded_account_ids,omitempty"`
 	// CyberPolicyExcludeFromBanCount 为 true 时，cyber_policy 命中不参与自动封号计数：
 	// 当次不判定封号，且历史 cyber 行在 CountFlaggedByUserSince 中被排除。
 	// 默认 false（计入，与历史行为一致；旧配置 JSON 无此字段时反序列化为 false）。
@@ -233,6 +234,8 @@ type ContentModerationConfigView struct {
 	KeywordBlockingMode            string                                      `json:"keyword_blocking_mode"`
 	ModelFilter                    ContentModerationModelFilter                `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount bool                                        `json:"cyber_policy_exclude_from_ban_count"`
+	ExcludedAccountIDs             []int64                                     `json:"excluded_account_ids"`
+	ExcludedAccounts               []ContentModerationExcludedAccount          `json:"excluded_accounts"`
 }
 
 type ContentModerationAPIKeyStatus struct {
@@ -337,6 +340,7 @@ type UpdateContentModerationConfigInput struct {
 	KeywordBlockingMode            *string                                      `json:"keyword_blocking_mode"`
 	ModelFilter                    *ContentModerationModelFilter                `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount *bool                                        `json:"cyber_policy_exclude_from_ban_count"`
+	ExcludedAccountIDs             *[]int64                                     `json:"excluded_account_ids"`
 }
 
 type ContentModerationModelFilter struct {
@@ -953,6 +957,9 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 
 func (s *ContentModerationService) Check(ctx context.Context, input ContentModerationCheckInput) (decision *ContentModerationDecision, err error) {
 	input.noBodyRetention = HasRecoveredContextPrivacy(ctx)
+	if input.UpstreamAccount != nil {
+		input.AccountID = input.UpstreamAccount.ID
+	}
 	allow := &ContentModerationDecision{Allowed: true, Action: ContentModerationActionAllow}
 	if s == nil || s.settingRepo == nil || s.repo == nil {
 		slog.Debug("content_moderation.skip_unavailable",
@@ -1004,9 +1011,15 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 		cfg = cloneContentModerationConfig(cfg)
 		cfg.AutoBanEnabled = false
 	}
-	inGroupScope := cfg.includesGroup(input.GroupID)
-	inModelScope := cfg.includesModel(input.Model)
-	slog.Info("content_moderation.config_loaded",
+	inGroupScope := runtimeSnapshot.includesGroup(input.GroupID)
+	if input.UpstreamConfig != nil {
+		inGroupScope = cfg.includesGroup(input.GroupID)
+	}
+	inModelScope := runtimeSnapshot.includesModel(input.Model)
+	if input.UpstreamConfig != nil {
+		inModelScope = cfg.includesModel(input.Model)
+	}
+	slog.Debug("content_moderation.config_loaded",
 		"user_id", input.UserID,
 		"api_key_id", input.APIKeyID,
 		"group_id", contentModerationLogGroupID(input.GroupID),
@@ -1084,9 +1097,22 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			return allow, nil
 		}
 	}
+	keywordEnabled := (moderationState == nil || !moderationState.KeywordExempt) && cfg.Mode == ContentModerationModePreBlock &&
+		cfg.KeywordBlockingMode != ContentModerationKeywordModeAPIOnly &&
+		len(cfg.BlockedKeywords) > 0
+	needImages := cfg.Mode != ContentModerationModePreBlock ||
+		cfg.KeywordBlockingMode != ContentModerationKeywordModeKeywordOnly ||
+		cfg.PreHashCheckEnabled
+	content, keywordText := extractContentModerationInputFast(
+		input.Protocol,
+		input.Body,
+		keywordEnabled,
+		needImages,
+		input.noBodyRetention,
+	)
+
 	if cfg.Mode == ContentModerationModePreBlock {
-		if (moderationState == nil || !moderationState.KeywordExempt) && cfg.KeywordBlockingMode != ContentModerationKeywordModeAPIOnly && len(cfg.BlockedKeywords) > 0 {
-			keywordText := extractContentModerationInput(input.Protocol, input.Body, false, input.noBodyRetention).Text
+		if keywordEnabled && keywordText != "" {
 			if keyword, hit := runtimeSnapshot.matchBlockedKeyword(keywordText); hit {
 				if input.noBodyRetention {
 					keyword = "[Recovered context withheld]"
@@ -1132,10 +1158,9 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			return allow, nil
 		}
 	}
-	content := extractContentModerationInput(input.Protocol, input.Body, true, input.noBodyRetention)
+
 	if content.IsEmpty() {
-		slog.Info("content_moderation.skip_empty_input",
-			"request_id", input.RequestID,
+		slog.Debug("content_moderation.skip_empty_input",
 			"user_id", input.UserID,
 			"api_key_id", input.APIKeyID,
 			"group_id", contentModerationLogGroupID(input.GroupID),
@@ -1145,15 +1170,6 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 		return allow, nil
 	}
 	content.Normalize()
-	slog.Info("content_moderation.input_extracted",
-		"request_id", input.RequestID,
-		"user_id", input.UserID,
-		"api_key_id", input.APIKeyID,
-		"group_id", contentModerationLogGroupID(input.GroupID),
-		"endpoint", input.Endpoint,
-		"protocol", input.Protocol,
-		"text_runes", len([]rune(content.Text)),
-		"image_count", len(content.Images))
 	hashText := content.Hash()
 	if cfg.PreHashCheckEnabled && s.hashCache != nil {
 		matched, err := s.hashCache.HasFlaggedInputHash(ctx, hashText)
@@ -1337,9 +1353,20 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 		return allow
 	}
 
+	if result.EngineMeta != nil {
+		copyResult := *result
+		copyMeta := *result.EngineMeta
+		copyMeta.CategorySettings = maps.Clone(result.EngineMeta.CategorySettings)
+		copyMeta.MatchedCategories = append([]string(nil), result.EngineMeta.MatchedCategories...)
+		copyResult.EngineMeta = &copyMeta
+		result = &copyResult
+	}
 	flagged, highestCategory, highestScore, matched := evaluateModerationScores(result.CategoryScores, cfg)
 	if result.EngineMeta != nil {
 		result.EngineMeta.MatchedCategories = matched
+	}
+	if !flagged && hashText != "" && !nonReusable && s != nil {
+		s.storeCleanInputCache(hashText, evalDigest)
 	}
 	action := ContentModerationActionAllow
 	blocked := false
@@ -1604,13 +1631,15 @@ func (s *ContentModerationService) worker(id int) {
 }
 
 func (s *ContentModerationService) runWorker(workerCtx context.Context, id int) {
-	for s.waitForAsyncWork(workerCtx) {
+	for !s.stopped() && s.waitForAsyncWork(workerCtx) {
 		ctx, cancel := context.WithTimeout(workerCtx, maxContentModerationTimeoutMS*time.Millisecond+10*time.Second)
 		runtimeSnapshot, err := s.loadRuntimeSnapshot(ctx)
 		if err != nil || runtimeSnapshot == nil || runtimeSnapshot.config == nil || id >= runtimeSnapshot.config.WorkerCount {
 			cancel()
 			select {
 			case <-workerCtx.Done():
+				return
+			case <-s.stopCh:
 				return
 			case <-time.After(time.Second):
 			}
@@ -1692,6 +1721,8 @@ func (s *ContentModerationService) waitForAsyncWork(ctx context.Context) bool {
 		// queues retain bounded polling without fetching settings while idle.
 		select {
 		case <-ctx.Done():
+			return false
+		case <-s.stopCh:
 			return false
 		case <-wake:
 		case <-ticker.C:
@@ -2669,6 +2700,7 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 		binding.GroupIDs = append([]int64(nil), binding.GroupIDs...)
 		clone.UpstreamAccountBindings[id] = binding
 	}
+	clone.ExcludedAccountIDs = append([]int64(nil), cfg.ExcludedAccountIDs...)
 	clone.BlockedKeywords = append([]string(nil), cfg.BlockedKeywords...)
 	clone.Thresholds = cloneFloatMap(cfg.Thresholds)
 	clone.CategorySettings = maps.Clone(cfg.CategorySettings)
@@ -2771,6 +2803,7 @@ func (cfg *ContentModerationConfig) normalize(engine ...string) {
 	if cfg.TypeSafe != nil {
 		cfg.TypeSafe = cfg.engineProfile(ContentModerationEngineTypeSafe)
 	}
+	cfg.ExcludedAccountIDs = normalizeExcludedAccountIDs(cfg.ExcludedAccountIDs)
 	cfg.BlockedKeywords = normalizeBlockedKeywords(cfg.BlockedKeywords)
 	cfg.KeywordBlockingMode = normalizeKeywordBlockingMode(cfg.KeywordBlockingMode)
 	cfg.ModelFilter = normalizeContentModerationModelFilter(cfg.ModelFilter)
@@ -3010,6 +3043,8 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		GroupIDs:                       append([]int64(nil), cfg.GroupIDs...),
 		UpstreamAccountScope:           cfg.UpstreamAccountScope,
 		UpstreamAccountIDs:             append([]int64(nil), cfg.UpstreamAccountIDs...),
+		ExcludedAccountIDs:             append([]int64(nil), cfg.ExcludedAccountIDs...),
+		ExcludedAccounts:               []ContentModerationExcludedAccount{},
 		RecordNonHits:                  cfg.RecordNonHits,
 		Thresholds:                     cloneFloatMap(cfg.Thresholds),
 		CategorySettings:               mergeModerationCategorySettings(cfg.Engine, nil, cfg.CategorySettings),
@@ -3591,6 +3626,7 @@ type CyberPolicyRecordInput struct {
 	UpstreamStatus    int
 	UpstreamInTok     int
 	UpstreamOutTok    int
+	AccountID         int64
 }
 
 // RecordCyberPolicyEvent 把一次 cyber_policy 硬阻断写入风控中心日志、计入违规计数、

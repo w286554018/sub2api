@@ -39,6 +39,32 @@ type PrereadBody struct {
 	reader *bytes.Reader
 }
 
+type messagesPayloadKey struct{}
+
+// MessagesPayload separates immutable wire bytes from the decoded policy view.
+type MessagesPayload struct {
+	Wire, Decoded []byte
+	Encoding      string
+}
+
+// OriginalMessagesPayload returns the first entity read, before decompression
+// or admission rewrites. The decoded view is only for routing and policy checks.
+func OriginalMessagesPayload(ctx context.Context) (MessagesPayload, bool) {
+	p, ok := ctx.Value(messagesPayloadKey{}).(MessagesPayload)
+	return p, ok
+}
+
+func retainMessagesPayload(req *http.Request, raw, decoded []byte, encoding string) bool {
+	if req.URL == nil || !strings.HasSuffix(req.URL.Path, "/messages") {
+		return false
+	}
+	if _, ok := req.Context().Value(messagesPayloadKey{}).(MessagesPayload); ok {
+		return false
+	}
+	*req = *req.WithContext(context.WithValue(req.Context(), messagesPayloadKey{}, MessagesPayload{Wire: raw, Decoded: decoded, Encoding: encoding}))
+	return true
+}
+
 type decodedBodyLimitKey struct{}
 
 // WithDecodedBodyLimit applies a route's wire limit to decompression as well.
@@ -151,6 +177,7 @@ func readRequestBodyWithBudget(req *http.Request, decodedLimits ...int64) (reque
 
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "" || enc == "identity" {
+		retainMessagesPayload(req, raw.data, raw.data, enc)
 		return raw, nil
 	}
 
@@ -160,6 +187,7 @@ func readRequestBodyWithBudget(req *http.Request, decodedLimits ...int64) (reque
 		return requestBodyBuffer{}, fmt.Errorf("decode Content-Encoding %q: %w", enc, err)
 	}
 
+	retained = retainMessagesPayload(req, raw.data, decoded.data, enc)
 	req.Header.Del("Content-Encoding")
 	req.Header.Del("Content-Length")
 	req.ContentLength = int64(len(decoded.data))
@@ -251,10 +279,29 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 	}
 	requestcapture.FromContext(req.Context()).ClientRequest(body.data, req.Header.Get("Content-Type"), req.Header)
 	normalized, err := normalizeLenientJSONRequestBody(req.Context(), body.data, maxNormalizedBytes)
-	if err != nil || normalized.charged > 0 {
+	if _, retained := OriginalMessagesPayload(req.Context()); !retained && (err != nil || normalized.charged > 0) {
 		body.release(req.Context())
 	}
 	return normalized.data, err
+}
+
+// ReadJSONRequestBodyWithOriginal retains the decoded payload while preparing a
+// separate compatibility view for routing. Both allocations remain charged to
+// the request memory budget until the request ends.
+func ReadJSONRequestBodyWithOriginal(req *http.Request, maxBytes int64) (normalized, original []byte, err error) {
+	if req == nil {
+		return nil, nil, nil
+	}
+	body, err := readRequestBodyWithBudget(req, maxBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	view, err := normalizeLenientJSONRequestBody(req.Context(), body.data, maxBytes)
+	if err != nil {
+		body.release(req.Context())
+		return nil, nil, err
+	}
+	return view.data, body.data, nil
 }
 
 func decompressRequestBody(encoding string, raw []byte) ([]byte, error) {

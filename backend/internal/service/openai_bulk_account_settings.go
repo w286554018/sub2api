@@ -10,17 +10,18 @@ import (
 )
 
 type bulkOpenAISettings struct {
-	requestTimezone         bool
-	excelBPS                bool
-	longContextBilling      bool
-	endpointCapabilities    bool
-	responsesMode           bool
-	capabilitiesIncludeChat bool
-	forcedResponsesMode     bool
+	requestTimezone                   bool
+	excelBPS                          bool
+	longContextBilling                bool
+	ignoreDefaultServiceTierDowngrade bool
+	endpointCapabilities              bool
+	responsesMode                     bool
+	capabilitiesIncludeChat           bool
+	forcedResponsesMode               bool
 }
 
 func (s bulkOpenAISettings) any() bool {
-	return s.requestTimezone || s.excelBPS || s.longContextBilling || s.endpointCapabilities || s.responsesMode
+	return s.requestTimezone || s.excelBPS || s.longContextBilling || s.ignoreDefaultServiceTierDowngrade || s.endpointCapabilities || s.responsesMode
 }
 
 func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISettings, error) {

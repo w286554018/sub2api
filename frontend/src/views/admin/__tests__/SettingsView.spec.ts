@@ -16,6 +16,7 @@ import NewFeatureBadge from "@/components/common/NewFeatureBadge.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import { NEW_FEATURE_NOTICES } from "@/constants/newFeatureNotices";
+import ThemeCustomizer from "@/components/admin/theme/ThemeCustomizer.vue";
 
 enableAutoUnmount(afterEach);
 
@@ -268,6 +269,7 @@ vi.mock("vue-i18n", async () => {
     "admin.settings.openaiExperimentalScheduler.previousResponseWeight": "previous_response 粘性",
     "admin.settings.openaiExperimentalScheduler.sessionStickyWeight": "session_hash 粘性",
     "admin.settings.upstreamBillingProbe.title": "上游倍率自动探测",
+    "admin.settings.upstreamBillingProbe.balanceRecoveryHint": "余额不足 403 充值后自动恢复；人工关闭调度保持关闭。",
     "admin.settings.upstreamBillingProbe.description": "定期获取 OpenAI API Key 所连接上游 Sub2API 站点声明的计费倍率。",
     "admin.settings.upstreamBillingProbe.enabled": "启用全局自动探测",
     "admin.settings.upstreamBillingProbe.enabledHint": "开启后，仅对账号自身已启用自动检测的账号执行定时探测。",
@@ -472,6 +474,8 @@ const baseSettingsResponse = {
   ops_realtime_monitoring_enabled: false,
   ops_query_mode_default: "auto",
   ops_metrics_interval_seconds: 60,
+  balance_merge_settlement_enabled: false,
+  balance_merge_settlement_user_ids: [],
   min_claude_code_version: "",
   max_claude_code_version: "",
   allow_ungrouped_key_scheduling: false,
@@ -570,6 +574,8 @@ function mountView() {
   return mount(SettingsView, {
     global: {
       stubs: {
+        teleport: true,
+        ThemeCustomizer: true,
         AppLayout: AppLayoutStub,
         Toggle: ToggleStub,
         Icon: true,
@@ -676,6 +682,24 @@ describe("admin SettingsView Resend provider", () => {
     getProviders.mockResolvedValue({ data: [] });
     fetchPublicSettings.mockResolvedValue(undefined);
     adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it('persists the error balance display mode and resolves its settings anchor', async () => {
+    settingsRoute.query = { tab: 'features' };
+    settingsRoute.hash = '#settings-section-error-requests';
+    const wrapper = mountView();
+    await flushPromises();
+    const selector = '[name="error-requests-balance-mode"]';
+    expect(wrapper.get<HTMLInputElement>(`${selector}[value="hide"]`).element.checked).toBe(true);
+    await wrapper.get(`${selector}[value="collapse"]`).setValue();
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ error_requests_balance_mode: 'collapse' }));
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    expect(reloaded.get<HTMLInputElement>(`${selector}[value="collapse"]`).element.checked).toBe(true);
+    expect(reloaded.get('#settings-section-error-requests').isVisible()).toBe(true);
   });
 
   async function openEmailTab(wrapper: ReturnType<typeof mountView>) {
@@ -1035,6 +1059,79 @@ describe("admin SettingsView payment visible method controls", () => {
     }));
   });
 
+  it("edits the balance merge allowlist, validates and reloads normalized IDs", async () => {
+    let saved = { ...baseSettingsResponse };
+    getSettings.mockImplementation(async () => structuredClone(saved));
+    updateSettings.mockImplementation(async payload => {
+      saved = { ...saved, ...JSON.parse(JSON.stringify(payload)) };
+      return structuredClone(saved);
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const input = wrapper.get('[data-testid="balance-merge-settlement-user-ids"]');
+    const toggle = wrapper.get('[data-testid="balance-merge-settlement-toggle"]');
+    const save = async () => {
+      await wrapper.get("form").trigger("submit");
+      await flushPromises();
+    };
+    await save();
+    expect(updateSettings.mock.calls[0]?.[0]).not.toHaveProperty("balance_merge_settlement_enabled");
+    updateSettings.mockClear();
+    await toggle.setValue(true);
+    await save();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      balance_merge_settlement_enabled: true, balance_merge_settlement_user_ids: [],
+    }));
+    updateSettings.mockClear();
+    await input.setValue(",，");
+    await save();
+    expect(updateSettings).not.toHaveBeenCalled();
+    await input.setValue("41 -7");
+    await save();
+    expect(updateSettings).not.toHaveBeenCalled();
+    await input.setValue("41，42 41");
+    await save();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      balance_merge_settlement_enabled: true, balance_merge_settlement_user_ids: [41, 42],
+    }));
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    expect(reloaded.get<HTMLInputElement>('[data-testid="balance-merge-settlement-user-ids"]').element.value).toBe("41, 42");
+    await reloaded.get('[data-testid="balance-merge-settlement-user-ids"]').setValue("");
+    await reloaded.get("form").trigger("submit");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      balance_merge_settlement_enabled: true, balance_merge_settlement_user_ids: [],
+    }));
+    await reloaded.get('[data-testid="balance-merge-settlement-toggle"]').setValue(false);
+    await reloaded.get("form").trigger("submit");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      balance_merge_settlement_enabled: false, balance_merge_settlement_user_ids: [],
+    }));
+    reloaded.unmount();
+  });
+
+  it("shares the balance merge notice across gateway entries and reloads", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    const badges = wrapper.findAllComponents(NewFeatureBadge)
+      .filter(badge => badge.props("noticeId") === NEW_FEATURE_NOTICES.balanceMergeSettlement);
+    expect(badges).toHaveLength(2);
+    await badges[1]!.trigger("click");
+    await flushPromises();
+    expect(badges.flatMap(badge => badge.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    expect(reloaded.findAllComponents(NewFeatureBadge)
+      .filter(badge => badge.props("noticeId") === NEW_FEATURE_NOTICES.balanceMergeSettlement)
+      .flatMap(badge => badge.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
+    reloaded.unmount();
+  });
+
   it("shares one dismissible notice between the feature tab and its settings section", async () => {
     const wrapper = mountView();
     await flushPromises();
@@ -1068,8 +1165,8 @@ describe("admin SettingsView payment visible method controls", () => {
     await tabBadge("gateway").trigger("click");
     await flushPromises();
 
-    // The four gateway notices each occupy their own place in tab flow.
-    for (let remaining = 3; remaining > 0; remaining--) {
+    // The five gateway notices each occupy their own place in tab flow.
+    for (let remaining = 4; remaining > 0; remaining--) {
       expect(tabBadge("gateway").exists()).toBe(true);
       await tabBadge("gateway").trigger("click");
       await flushPromises();
@@ -1616,6 +1713,52 @@ describe("admin SettingsView payment visible method controls", () => {
     wrapper.unmount();
   });
 
+  it("requires explicit Catfk opt-in on the payment tab even with an existing shop URL", async () => {
+    const shopURL = "https://catfk.com/shop/store/category";
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, payment_enabled: false, catfk_shop_url: shopURL });
+    const wrapper = mountView();
+    await flushPromises();
+
+    await openPaymentTab(wrapper);
+    const toggle = wrapper.get('[data-testid="catfk-enabled-toggle"]');
+    const badges = () => wrapper.findAllComponents(NewFeatureBadge)
+      .filter(badge => badge.props('noticeId') === NEW_FEATURE_NOTICES.catfkRecharge)
+      .flatMap(badge => badge.findAll('[data-testid="new-feature-badge"]'));
+    expect(badges()).toHaveLength(2);
+    await wrapper.get('#catfk-enabled-label + [data-testid="new-feature-badge"]').trigger('click');
+    expect(badges()).toHaveLength(0);
+    expect(toggle.isVisible()).toBe(true);
+    expect((toggle.element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.find("#catfk-shop-url").exists()).toBe(false);
+
+    await toggle.setValue(true);
+    const input = wrapper.get("#catfk-shop-url");
+    expect((input.element as HTMLInputElement).value).toBe(shopURL);
+    await input.setValue(" https://catfk.com/shop/new ");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      catfk_enabled: true, catfk_shop_url: "https://catfk.com/shop/new", payment_enabled: false,
+    }));
+    wrapper.unmount();
+  });
+
+  it("keeps the configured shop URL when disabling Catfk", async () => {
+    const shopURL = "https://catfk.com/shop/store";
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, catfk_enabled: true, catfk_shop_url: shopURL });
+    const wrapper = mountView();
+    await flushPromises();
+    await openPaymentTab(wrapper);
+    expect(wrapper.get("#catfk-shop-url").isVisible()).toBe(true);
+    await wrapper.get('[data-testid="catfk-enabled-toggle"]').setValue(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      catfk_enabled: false, catfk_shop_url: shopURL,
+    }));
+    wrapper.unmount();
+  });
+
   it("submits the compact home page toggle", async () => {
     const wrapper = mountView();
     await flushPromises();
@@ -1750,6 +1893,26 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(getOpenAIResponseHeaderTimeoutSettings).toHaveBeenCalledTimes(2);
     expect(wrapper.find('[data-testid="openai-header-timeout-save"]').exists()).toBe(true);
     expect(updateOpenAIResponseHeaderTimeoutSettings).not.toHaveBeenCalled();
+  });
+
+  it("shows the site theme panel on the appearance tab without the settings save button", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.findComponent(ThemeCustomizer).exists()).toBe(false);
+
+    const tab = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.tabs.appearance"));
+    expect(tab).toBeDefined();
+    await tab!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.findComponent(ThemeCustomizer).exists()).toBe(true);
+    const save = wrapper
+      .findAll('button[type="submit"]')
+      .find((node) => node.text().includes("admin.settings.saveSettings"));
+    expect(save?.isVisible()).toBe(false);
+    wrapper.unmount();
   });
 
   it("renders panel rate limit card and saves settings", async () => {
@@ -2565,6 +2728,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const card = wrapper.get('[data-testid="upstream-billing-probe-settings"]');
     expect(card.isVisible()).toBe(true);
     expect(card.text()).toContain("上游倍率自动探测");
+    expect(card.get('[data-testid="upstream-balance-recovery-hint"]').text()).toContain("人工关闭调度保持关闭");
     expect(
       (card.get('[data-testid="upstream-billing-probe-enabled"]').element as HTMLInputElement)
         .checked,

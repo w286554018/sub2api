@@ -29,7 +29,23 @@ type moderationTextCollector struct {
 }
 
 func extractContentModerationInput(protocol string, body []byte, filterReminders, recovered bool) ContentModerationInput {
-	collector := moderationTextCollector{filterReminders: filterReminders}
+	return extractContentModerationInputCore(protocol, body, filterReminders, true, nil, recovered)
+}
+
+// extractContentModerationInputFast 单次遍历请求体，同时产出语义审核输入（过滤 <system-reminder>）与本地关键词文本（保留 <system-reminder>）。
+func extractContentModerationInputFast(protocol string, body []byte, includeKeywords, includeImages bool, recoveredContext ...bool) (ContentModerationInput, string) {
+	recovered := len(recoveredContext) > 0 && recoveredContext[0]
+	var kwParts []string
+	var kwPtr *[]string
+	if includeKeywords {
+		kwPtr = &kwParts
+	}
+	content := extractContentModerationInputCore(protocol, body, true, includeImages, kwPtr, recovered)
+	return content, normalizeContentModerationText(strings.Join(kwParts, "\n"))
+}
+
+func extractContentModerationInputCore(protocol string, body []byte, filterReminders, includeImages bool, keywordParts *[]string, recovered bool) ContentModerationInput {
+	collector := moderationTextCollector{filterReminders: filterReminders, keywordParts: keywordParts}
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return ContentModerationInput{}
 	}
@@ -48,10 +64,10 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 		if recovered {
 			// A rebuilt task can end in a gateway-authored historical user
 			// marker. Audit its recovered context, not only that final marker.
-			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "instructions"), &parts, &images)
-			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "input"), &parts, &images)
+			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "instructions"), &parts, imagesPtr)
+			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "input"), &parts, imagesPtr)
 		} else {
-			collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
+			collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, imagesPtr)
 		}
 	case ContentModerationProtocolGemini:
 		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, imagesPtr)

@@ -24,6 +24,7 @@ import (
 )
 
 type Account struct {
+	InitialProxyIDs          []int64                       `json:"-"` // Server-owned, create-only pool selection.
 	InitialAPIKeyDisposition *OAuthAPIKeyDispositionConfig `json:"-"`
 	AuthConnectionID         string
 	AuthConnectionRevision   int64
@@ -318,12 +319,15 @@ func accountLoadPreferenceRate(account *Account, loadRate int) int {
 }
 
 func (a *Account) IsSchedulable() bool {
+	if a.ValidateInitialProxy() != nil {
+		return false
+	}
 	// Fail closed until the four gateway protocols and their final admission
 	// checks are implemented together. Manual switches cannot bypass this gate.
 	if a.IsGateway() || a.Platform == PlatformGateway {
 		return false
 	}
-	if !a.IsActive() || !a.Schedulable || a.PerformancePaused {
+	if !a.IsActive() || !a.Schedulable || a.PerformancePaused || HasUpstreamCostGuardHold(a.Extra) {
 		return false
 	}
 	now := time.Now()
@@ -435,6 +439,20 @@ func (a *Account) SkipGrokForbiddenPause() bool {
 		return false
 	}
 	return a.getExtraBool(grokSkipForbiddenPauseExtraKey)
+}
+
+const grokSkipServerErrorPauseExtraKey = "grok_skip_server_error_pause"
+
+// SkipGrokServerErrorPause reports the per-account opt-out for the default
+// account-wide pause after a bare Grok upstream 5xx (GrokFailureServer). A
+// missing or non-boolean value preserves the legacy pause. Empty model output,
+// model capacity, rate limits, billing, credential errors and administrator
+// temp-unschedulable rules are classified separately and keep their handling.
+func (a *Account) SkipGrokServerErrorPause() bool {
+	if a == nil || !a.IsGrok() {
+		return false
+	}
+	return a.getExtraBool(grokSkipServerErrorPauseExtraKey)
 }
 
 // IsKimi / IsZhipu / IsDeepseek 标识国产 OpenAI 兼容供应商账号。
@@ -2014,6 +2032,9 @@ func (a *Account) IsCodingPlan() bool {
 // （按入站协议选择供应商原生端点）。responses 协议仅 deepseek / kimi / minimax 支持
 // （官方原生 Responses 端点，适配 Codex）；zhipu 无此端点。
 func (a *Account) GetAPIProtocol() string {
+	if a != nil && a.Platform == PlatformGemini {
+		return a.GeminiUpstreamProtocol()
+	}
 	if a == nil || !a.IsMultiProtocolAPIKey() {
 		return APIProtocolChatCompletions
 	}
@@ -2073,6 +2094,9 @@ func (a *Account) IsAdaptiveAPIProtocol() bool {
 // adaptive 账号优先使用 api_base_urls 中的分协议地址，缺失时按平台和
 // account_mode 使用官方默认端点。base_url 继续作为 Chat Completions 地址兼容旧字段。
 func (a *Account) GetCNProtocolBaseURL(protocol string) string {
+	if a.UsesGeminiUpstreamBridge() {
+		return a.geminiProtocolBaseURL(protocol)
+	}
 	if a == nil || !a.IsMultiProtocolAPIKey() {
 		return ""
 	}
@@ -2467,6 +2491,8 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 			return false
 		}
 		capability = OpenAIEndpointCapabilityChatCompletions
+	case OpenAIEndpointCapabilityFiles:
+		return a.supportsOpenAIFiles()
 	case OpenAIEndpointCapabilityDeepseekTools:
 		// 支持状态由 accounts.extra 的探测标记 / 强制覆盖决定，未探测时按
 		// base_url host 兜底（官方支持、第三方默认不支持）。
@@ -2770,6 +2796,9 @@ func (a *Account) IsExcelBPSIgnoreEncryptedContentEnabled() bool {
 }
 
 func (a *Account) IsExcelBPSMihomoEnabled() bool {
+	if a.RequireInitialProxy() {
+		return false
+	}
 	if !a.IsExcelBPSEnabled() {
 		return false
 	}
@@ -3510,6 +3539,22 @@ func (a *Account) GetCacheTTLOverrideTarget() string {
 		}
 	}
 	return "5m"
+}
+
+// GetRequestCacheTTLOverrideTarget 返回请求体里应强制写入的 cache_control.ttl。
+//
+// 与 IsCacheTTLOverrideEnabled 不同，这里对 API Key 账号同样生效：该开关原本只
+// 用于 OAuth/SetupToken 账号的计费归集（上游按订阅计费，usage 里的 TTL 只是账面
+// 数字），而 API Key 账号是上游按真实 TTL 收钱的——先把请求里的 ttl 改成目标值，
+// 上游回报的 usage 自然就是改后的 TTL，计费无需再归集。
+func (a *Account) GetRequestCacheTTLOverrideTarget() (string, bool) {
+	if a == nil || a.Platform != PlatformAnthropic || a.Extra == nil {
+		return "", false
+	}
+	if enabled, ok := a.Extra["cache_ttl_override_enabled"].(bool); !ok || !enabled {
+		return "", false
+	}
+	return a.GetCacheTTLOverrideTarget(), true
 }
 
 // GetQuotaLimit 获取 API Key 账号的配额限制（美元）

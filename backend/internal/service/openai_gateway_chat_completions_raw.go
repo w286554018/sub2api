@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
@@ -488,10 +490,12 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 					imageTracker.ObserveSSEData([]byte(payload))
 				}
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
-				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
-				if firstTokenMs == nil && !usageOnlyChunk {
-					elapsed := int(requesttiming.Now(c.Request.Context()).Sub(startTime).Milliseconds())
-					firstTokenMs = &elapsed
+				if firstTokenMs == nil {
+					var chunk apicompat.ChatCompletionsChunk
+					if json.Unmarshal([]byte(payload), &chunk) == nil && openAIChatChunkStartsTTFT(chunk) {
+						elapsed := int(requesttiming.Now(c.Request.Context()).Sub(startTime).Milliseconds())
+						firstTokenMs = &elapsed
+					}
 				}
 			}
 		}
@@ -629,17 +633,6 @@ func ensureOpenAIChatStreamUsage(body []byte) ([]byte, error) {
 	return updated, nil
 }
 
-func isOpenAIChatUsageOnlyStreamChunk(payload string) bool {
-	if strings.TrimSpace(payload) == "" {
-		return false
-	}
-	if !gjson.Get(payload, "usage").Exists() {
-		return false
-	}
-	choices := gjson.Get(payload, "choices")
-	return choices.Exists() && choices.IsArray() && len(choices.Array()) == 0
-}
-
 // extractCCStreamUsage 从单个 CC 流式 chunk 的 payload 中提取 usage 字段。
 // CC 协议中 usage 仅出现在末尾 chunk（且仅当 include_usage 生效时），
 // 但上游可能在多个 chunk 中重复——总是用最新值。
@@ -710,7 +703,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		writeChatCompletionsError(c, http.StatusBadGateway, "api_error", "Failed to parse upstream response")
 		return nil, err
 	}
-	respBody = applyRawChatCompletionsReasoningCompatResponse(account, respBody)
+	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 	respBody = s.replaceModelInResponseBody(respBody, upstreamModel, originalModel)
 
 	if s.responseHeaderFilter != nil {

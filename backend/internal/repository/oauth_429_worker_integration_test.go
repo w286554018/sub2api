@@ -160,6 +160,12 @@ func TestOAuth429WorkerIndependentPair(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, a, _ := oauth429Fixture(t, tc.history)
+			if tc.applied {
+				// Reproduce the disjoint initial whitelist seen on real OAuth imports.
+				_, err := integrationDB.ExecContext(t.Context(), `UPDATE accounts SET credentials=credentials||
+ '{"model_mapping":{"gpt-6-astra":"gpt-6-astra"},"model_mapping_mode":"whitelist","oauth_initial_selected_models":["gpt-6-astra"]}'::jsonb WHERE id=$1`, a.ID)
+				require.NoError(t, err)
+			}
 			runner, calls, upstream := oauth429Runner(t, repo, tc.answers)
 			oauth429Prime(t, repo, a.ID, "gpt-6-astra")
 			before, err := repo.GetByID(t.Context(), a.ID)
@@ -356,7 +362,7 @@ func TestOAuth429ReviewRespectsModelIsolationPolicy(t *testing.T) {
 
 func TestOAuth429WorkerAdmitsEachModelIndependently(t *testing.T) {
 	repo, a, _ := oauth429Fixture(t, nil)
-	for _, model := range []string{"gpt-6-luna", "gpt-6.1-terra"} {
+	for _, model := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol"} {
 		for i := 0; i < 30; i++ {
 			require.False(t, oauth429Observe(t, repo, a.ID, model, i))
 		}
@@ -364,7 +370,7 @@ func TestOAuth429WorkerAdmitsEachModelIndependently(t *testing.T) {
 	var excluded int
 	require.NoError(t, integrationDB.QueryRowContext(t.Context(), "SELECT count(*) FROM oauth_429_tasks WHERE account_id=$1", a.ID).Scan(&excluded))
 	require.Zero(t, excluded)
-	for _, model := range []string{"gpt-6-astra", "gpt-6-sol"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.1-sol"} {
 		oauth429Prime(t, repo, a.ID, model)
 	}
 	var pending int

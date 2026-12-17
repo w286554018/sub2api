@@ -30,6 +30,7 @@ export interface DefaultSubscriptionSetting {
 // ── 平台限额类型 ──────────────────────────────────────────────────
 /** 可设置默认限额的平台：平台清单中的全部具体平台（与后端 AllowedQuotaPlatforms 同源）。 */
 export type PlatformType = AccountPlatform
+export const QUOTA_PLATFORMS = listPlatformIds()
 export type QuotaWindowType = "daily" | "weekly" | "monthly"
 
 /** 单平台三档限额；null = 不限制，undefined = 未填（等价 null） */
@@ -39,9 +40,13 @@ export interface PlatformQuotaLimits {
   monthly: number | null
 }
 
-/** 全平台默认限额 map（key = PlatformType） */
-export type DefaultPlatformQuotasMap = Partial<Record<PlatformType, PlatformQuotaLimits>>
-
+/**
+ * 全平台默认限额 map（key = PlatformType）。
+ * 可能额外含后端新加、前端尚未收录的平台 key：整体替换语义下 normalize/sanitize
+ * 必须原样保留这些 key，否则一次保存就会静默删除该平台的默认配额。
+ */
+export type DefaultPlatformQuotasMap = Partial<Record<PlatformType, PlatformQuotaLimits>> &
+  Record<string, PlatformQuotaLimits | undefined>
 
 export type SchedulingThresholdPlatformType =
   | "openai"
@@ -53,11 +58,14 @@ export type SchedulingThresholdPlatformType =
   | "opencode_go"
   | "command_code"
   | "mistral"
+  | "ollama_cloud"
 
 export type AccountSchedulingThresholdsMap = Record<SchedulingThresholdPlatformType, number>
 
 // 与后端 AllowedSchedulingThresholdPlatforms 保持一致（deepseek 为余额型，
 // 走余额检测而非用量阈值；minimax Coding/Token Plan、OpenCode GO、Command Code 与 Mistral 有滚动/月度窗口）。
+// 走余额检测而非用量阈值；minimax Coding/Token Plan 与 OpenCode GO 有滚动窗口；
+// ollama_cloud 仅 legacy 账号有 5h/7d 滚动窗口，credits 型月度信用池无窗口不停调）。
 export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] = [
   "openai",
   "anthropic",
@@ -68,6 +76,7 @@ export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] =
   "opencode_go",
   "command_code",
   "mistral",
+  "ollama_cloud",
 ]
 
 export function normalizeAccountSchedulingThresholdsMap(
@@ -567,6 +576,12 @@ export interface SystemSettings {
   linuxdo_connect_client_secret_configured: boolean;
   linuxdo_connect_redirect_url: string;
 
+  // QQ Connect OAuth settings
+  qq_connect_enabled: boolean;
+  qq_connect_app_id: string;
+  qq_connect_app_key_configured: boolean;
+  qq_connect_redirect_url: string;
+
   // DingTalk Connect OAuth settings
   dingtalk_connect_enabled: boolean;
   dingtalk_connect_client_id: string;
@@ -664,6 +679,8 @@ export interface SystemSettings {
   ops_metrics_interval_seconds: number;
 
   // Claude Code version check
+  balance_merge_settlement_enabled: boolean;
+  balance_merge_settlement_user_ids: number[];
   min_claude_code_version: string;
   max_claude_code_version: string;
 
@@ -718,6 +735,8 @@ export interface SystemSettings {
   web_search_emulation_enabled?: boolean;
 
   // Payment configuration
+  catfk_enabled?: boolean;
+  catfk_shop_url?: string;
   payment_enabled: boolean;
   risk_control_enabled: boolean;
 
@@ -812,6 +831,7 @@ export interface SystemSettings {
   // Subscription feature switch (user sidebar "My Subscriptions" entry)
   subscription_enabled: boolean;
   api_key_multi_group_enabled?: boolean;
+  api_key_group_quality_routing_enabled?: boolean;
 
   // Model Plaza feature switches + description
   model_plaza_enabled: boolean;
@@ -827,11 +847,13 @@ export interface SystemSettings {
 
   // Affiliate (邀请返利) feature switch
   affiliate_enabled: boolean;
+  agent_reseller_enabled: boolean
 
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
 
   // Allow user view error requests
+  error_requests_balance_mode: 'hide' | 'collapse';
   allow_user_view_error_requests: boolean;
   usage_show_long_context_badge: boolean;
   usage_show_cache_rate: boolean;
@@ -982,6 +1004,10 @@ export interface UpdateSettingsRequest {
   linuxdo_connect_client_id?: string;
   linuxdo_connect_client_secret?: string;
   linuxdo_connect_redirect_url?: string;
+  qq_connect_enabled?: boolean;
+  qq_connect_app_id?: string;
+  qq_connect_app_key?: string;
+  qq_connect_redirect_url?: string;
   dingtalk_connect_enabled?: boolean;
   dingtalk_connect_client_id?: string;
   dingtalk_connect_client_secret?: string;
@@ -1064,6 +1090,8 @@ export interface UpdateSettingsRequest {
   ops_realtime_monitoring_enabled?: boolean;
   ops_query_mode_default?: "auto" | "raw" | "preagg" | string;
   ops_metrics_interval_seconds?: number;
+  balance_merge_settlement_enabled?: boolean;
+  balance_merge_settlement_user_ids?: number[];
   min_claude_code_version?: string;
   max_claude_code_version?: string;
   allow_ungrouped_key_scheduling?: boolean;
@@ -1109,6 +1137,8 @@ export interface UpdateSettingsRequest {
   codex_cli_only_allow_app_server_clients?: boolean;
   codex_cli_only_engine_fingerprint_signals?: string;
   // Payment configuration
+  catfk_enabled?: boolean;
+  catfk_shop_url?: string;
   payment_enabled?: boolean;
   risk_control_enabled?: boolean;
 
@@ -1189,6 +1219,7 @@ export interface UpdateSettingsRequest {
   // Subscription feature switch
   subscription_enabled?: boolean;
   api_key_multi_group_enabled?: boolean;
+  api_key_group_quality_routing_enabled?: boolean;
 
   // Model Plaza feature switches + description
   model_plaza_enabled?: boolean;
@@ -1204,10 +1235,12 @@ export interface UpdateSettingsRequest {
 
   // Affiliate (邀请返利) feature switch
   affiliate_enabled?: boolean;
+  agent_reseller_enabled?: boolean
 
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
 
+  error_requests_balance_mode?: 'hide' | 'collapse';
   allow_user_view_error_requests?: boolean;
   usage_show_long_context_badge?: boolean;
   usage_show_cache_rate?: boolean;

@@ -1,7 +1,23 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards v-if="showUsageControls" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <section v-if="showUsageControls" class="card space-y-2 p-4 sm:p-6" aria-labelledby="usage-help-title">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="usage-help-title" class="font-semibold text-gray-900 dark:text-white">{{ t('usage.troubleshooting.title') }}</h2>
+          <span v-if="appStore.cachedPublicSettings?.teams_enabled === true && !authStore.isSimpleMode" class="inline-flex items-center gap-2">
+            <RouterLink to="/teams?tab=usage" class="text-sm font-medium text-primary-700 hover:underline dark:text-primary-300" data-testid="team-usage-shortcut">
+              {{ t('teams.workspace.teamUsage') }} →
+            </RouterLink>
+            <NewFeatureBadge v-if="authStore.isAdmin" :notice-id="NEW_FEATURE_NOTICES.teamReports" :user-id="authStore.user?.id" />
+          </span>
+        </div>
+        <p class="text-sm text-gray-600 dark:text-gray-300">{{ t('usage.troubleshooting.billing') }}</p>
+        <p v-if="errorViewEnabled" class="text-sm text-gray-600 dark:text-gray-300">{{ t('usage.troubleshooting.hint') }}</p>
+      </section>
+      <UsageStatsCards v-if="showUsageControls && usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <p v-else-if="showUsageControls" class="card p-4 text-sm text-gray-500" role="status">
+        {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
+      </p>
 
       <div v-if="showUsageControls" class="space-y-4">
         <div class="card p-4">
@@ -237,6 +253,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
@@ -277,7 +294,7 @@ import type {
   UserErrorRequest,
 } from '@/types'
 import type { Column } from '@/components/common/types'
-import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
+import { COMMON_ERROR_STATUS_CODES, formatErrorStatusLabel } from '@/utils/errorBadges'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -347,7 +364,7 @@ const errorCategoryOptions = computed<SelectOption[]>(() => [
 const errorStatusOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allStatuses') },
   { value: 200, label: t('usage.errors.http200StreamFailure') },
-  ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
+  ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: formatErrorStatusLabel(c, t) })),
 ])
 
 const applyErrorFilters = () => {
@@ -791,6 +808,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'latency', label: t('usage.latency'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },
   { key: 'user_agent', label: t('usage.userAgent'), sortable: false },
+  { key: 'request_id', label: t('usage.troubleshooting.requestId'), sortable: false },
 ])
 
 const hiddenColumns = reactive<Set<string>>(new Set())

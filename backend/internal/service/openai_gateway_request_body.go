@@ -883,7 +883,7 @@ func normalizeOpenAIResponsesReasoningContentReplayWithInput(body []byte, input 
 			return true
 		}
 		content := item.Get("content")
-		if item.Get("status").Exists() || (content.IsArray() && len(content.Array()) > 0) {
+		if item.Get("status").Exists() || (content.IsArray() && gjsonArrayHasElements(content)) {
 			needsNormalization = true
 			return false
 		}
@@ -2175,7 +2175,7 @@ func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, boo
 	}
 
 	// Inspect the input in place so an already-normalized history array is never copied here.
-	if inputResult := gjson.Get(openAIWSPayloadStringView(normalized), "input"); inputResult.Exists() {
+	if inputResult := parseRawJSONView(normalized).Get("input"); inputResult.Exists() {
 		switch {
 		case inputResult.Type == gjson.String:
 			text := inputResult.String()
@@ -3354,24 +3354,22 @@ func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
 	return effort
 }
 
-// supportsOpenAIReasoningEffortMax reports model families whose upstream scale
-// has a distinct max level. Other models keep the legacy max -> xhigh behavior.
-func supportsOpenAIReasoningEffortMax(model string) bool {
-	if isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model) || normalizeOpenAIGPT62Model(model) != "" {
-		return true
+// 新模型默认保留 max。只匹配明确的旧型号及其已知后缀，避免把相似名称误判为旧模型。
+func usesLegacyOpenAIMaxEffort(model string) bool {
+	id := strings.TrimSuffix(canonicalizeOpenAIModelAliasSpelling(model), "-openai-compact")
+	if i := strings.LastIndexByte(id, '-'); i >= 0 && isOpenAIGPT6EffortSuffix(id[i+1:]) {
+		id = id[:i]
 	}
-
-	normalized := strings.ToLower(lastOpenAIModelSegment(model))
-	normalized = strings.ReplaceAll(normalized, "_", "-")
-	switch {
-	case strings.HasPrefix(normalized, "deepseek-v4"), strings.HasPrefix(normalized, "deepseek-flash"):
-		// deepseek-flash（= DeepSeek-V4.1-Flash）与 v4 系同为 low/high/max 档位。
-		return true
-	case strings.HasPrefix(normalized, "glm-"), normalized == "zai-glm-5-3", normalized == "zai-glm-5-3-flash":
-		return true
-	case strings.HasPrefix(normalized, "kimi-"), strings.HasPrefix(normalized, "moonshot-"):
-		return true
-	case normalized == "k3" || strings.HasPrefix(normalized, "k3-") || isKimiK31Model(normalized):
+	if n := len(id); n > 11 && id[n-11] == '-' && isCodexDateSuffix(id[n-10:]) {
+		id = id[:n-11]
+	}
+	switch id {
+	case "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex", "codex-mini-latest",
+		"gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini",
+		"gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro",
+		"gpt-5.3", "gpt-5.3-codex", "gpt-5.3-codex-spark",
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.4-chat-latest",
+		"gpt-5.5", "gpt-5.5-pro":
 		return true
 	default:
 		return false
@@ -3406,4 +3404,16 @@ func validateGPT61RawEffort(body []byte, model string) error {
 		}
 	}
 	return nil
+}
+
+// normalizeDeepSeekResponsesRequestBody preserves the byte-only historical
+// contract. Active forwarding must use Checked to reject unsupported state.
+//
+//nolint:unused // Retained for build-tagged regression and historical source compatibility.
+func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte {
+	normalized, err := normalizeDeepSeekResponsesRequestBodyChecked(account, body)
+	if err != nil {
+		return body
+	}
+	return normalized
 }

@@ -26,5 +26,6 @@ func ProvideAdminService(
 		panic("unexpected AdminService implementation")
 	}
 	impl.lottery = lottery
+	impl.billingService = pricing
 	return s
 }

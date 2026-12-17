@@ -301,6 +301,10 @@ func stripOpenAIResponsesInputNamespacesForEndpoint(body []byte, keepToolCallNam
 			return body, err
 		}
 	}
+	return stripOpenAIResponsesInputNamespacesWithOptions(body, openAIResponsesInputNamespaceStripOptions{keepToolCallNamespaces: keepToolCallNamespaces, compactPath: compactPath, keepExternalMessageNamespaces: !compactPath})
+}
+
+func stripOpenAIResponsesInputNamespacesWithOptions(body []byte, opts openAIResponsesInputNamespaceStripOptions) ([]byte, error) {
 	if !bytes.Contains(body, openAIResponsesNamespaceFieldBytes) {
 		return body, nil
 	}
@@ -320,8 +324,9 @@ func stripOpenAIResponsesInputNamespacesForEndpoint(body []byte, keepToolCallNam
 	var stripErr error
 	input.ForEach(func(_, item gjson.Result) bool {
 		if !item.IsObject() || !item.Get("namespace").Exists() ||
-			(!compactPath && isStandaloneResponseInput(item)) ||
-			(keepToolCallNamespaces && isOpenAIResponsesToolCallItemType(item.Get("type").String())) {
+			(!opts.compactPath && isStandaloneResponseInput(item) && isCodexExternalMessageOutputItem(item)) ||
+			(opts.keepToolCallNamespaces && isOpenAIResponsesToolCallItemType(item.Get("type").String())) ||
+			(opts.keepExternalMessageNamespaces && isCodexExternalMessageOutputItem(item)) {
 			return true
 		}
 		itemBody, err := sjson.Delete(item.Raw, "namespace")

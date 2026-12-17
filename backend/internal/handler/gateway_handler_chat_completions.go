@@ -465,6 +465,12 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			defer probeResponse.close()
 			c.Writer = probeResponse
 		}
+		// 池请求的 attempt 局部 ctx 携带选中平台（不写回 c.Request）：forward 内的
+		// 渠道定价作用域与计费 QuotaPlatform 跟随实际平台，对齐 Messages 池 attempt 语义。
+		attemptCtx := c.Request.Context()
+		if isPoolRequest {
+			attemptCtx = compositePoolAttemptContext(attemptCtx, account)
+		}
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")
@@ -516,6 +522,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}
+		if delegated {
+			h.recordDelegatedCyberPolicyIfMarked(c, apiKey, account, subscription, reqModel, err != nil, body, clientRequestedUsageFields(c, billingChannelMapping, reqModel, ""))
+		}
 		if service.IsUpstreamModerationDenied(err) {
 			return
 		}
@@ -554,7 +563,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
-					ChannelUsageFields: clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel),
+					ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel),
 				})
 			}
 			if probeResponse != nil && err == nil {
@@ -573,6 +582,25 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				if billingErr := record(ctx); billingErr != nil {
 					reqLog.Error("gateway.record_usage_failed", zap.Error(billingErr))
 				}
+			})
+		}
+
+		// 池委派 OpenAI 网关链的结果按 OpenAI 口径入账（见 submitDelegatedOpenAIUsage）。
+		submitDelegatedUsage := func() {
+			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+			if isPoolAttempt {
+				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
+			}
+			h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+				Result:             delegatedResult,
+				APIKey:             apiKey,
+				Account:            account,
+				Subscription:       subscription,
+				QuotaPlatform:      quotaPlatform,
+				PricingAt:          pricingAt,
+				RequestPayloadHash: service.HashUsageRequestPayload(body),
+				ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
+				LogComponent:       "handler.gateway.chat_completions",
 			})
 		}
 

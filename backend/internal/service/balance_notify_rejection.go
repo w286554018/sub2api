@@ -30,7 +30,7 @@ func (s *BalanceNotifyService) CheckBalanceOnRejection(user *User, balance float
 	})
 }
 
-func (s *BalanceNotifyService) sendResolvedBalanceEmail(ctx context.Context, user *User, balance, threshold float64, rechargeURL string) {
+func (s *BalanceNotifyService) sendResolvedBalanceEmail(ctx context.Context, user *User, balance, threshold float64, rechargeURL string, deductionKeys ...string) {
 	recipients := s.collectBalanceNotifyRecipients(user)
 	if len(recipients) == 0 {
 		return

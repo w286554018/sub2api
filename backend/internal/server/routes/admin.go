@@ -39,7 +39,17 @@ func RegisterAdminRoutes(
 	admin.Use(middleware.AdminComplianceGuard(settingService))
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
+	admin.Use(h.Admin.Account.InitialOAuthProxyGuard)
 	registerQQBotAdminRoutes(admin, h)
+	if h.Subsite != nil {
+		admin.GET("/collaboration/settings", h.Subsite.Settings)
+		admin.PUT("/collaboration/settings", gin.HandlerFunc(stepUpAuth), h.Subsite.SaveSettings)
+		admin.GET("/subsites", h.Subsite.AdminList)
+		admin.PUT("/subsites/:id/status", gin.HandlerFunc(stepUpAuth), h.Subsite.AdminStatus)
+		admin.GET("/subsites/:id/groups", h.Subsite.AdminGroups)
+		admin.PUT("/subsites/:id/groups", gin.HandlerFunc(stepUpAuth), h.Subsite.AdminGroups)
+		admin.POST("/subsites/:id/settle", gin.HandlerFunc(stepUpAuth), h.Subsite.AdminSettle)
+	}
 	if h.Lottery != nil {
 		lottery := admin.Group("/lottery")
 		lottery.GET("/settings", h.Lottery.Settings)
@@ -295,6 +305,11 @@ func registerOpsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		// AI observe mode uses a separate bounded companion service. These routes
 		// deliberately grant no production account/scheduling mutation capability.
+		ops.GET("/ai/foundation", h.Admin.Ops.GetAIOpsFoundation)
+		ops.GET("/ai/fallback-policy", h.Admin.Ops.GetAIOpsFallback)
+		ops.PUT("/ai/fallback-policy", h.Admin.Ops.SaveAIOpsFallback)
+		ops.GET("/ai/incidents", h.Admin.Ops.GetAIOpsIncidents)
+		ops.POST("/ai/investigations", h.Admin.Ops.InvestigateAIOpsIncident)
 		ops.GET("/ai/status", h.Admin.Ops.GetAIOpsStatus)
 		ops.GET("/ai/runs", h.Admin.Ops.ListAIOpsRuns)
 		ops.GET("/ai/runs/:id", h.Admin.Ops.GetAIOpsRun)
@@ -422,6 +437,7 @@ func registerUserManagementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	users := admin.Group("/users")
 	{
 		users.GET("", h.Admin.User.List)
+		users.GET("/live-usage", h.Admin.User.GetLiveUsage)
 		users.GET("/:id", h.Admin.User.GetByID)
 		users.POST("/:id/auth-identities", h.Admin.User.BindAuthIdentity)
 		users.POST("", h.Admin.User.Create)
@@ -554,6 +570,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.PUT("/:id", h.Admin.Account.Update)
 		accounts.GET("/:id/grok-media-eligibility", h.Admin.Account.GetGrokMediaEligibility)
 		accounts.PUT("/:id/grok-media-eligibility", h.Admin.Account.UpdateGrokMediaEligibility)
+		accounts.GET("/:id/cost-guard", h.Admin.Account.GetUpstreamCostGuard)
+		accounts.PUT("/:id/cost-guard", h.Admin.Account.SaveUpstreamCostGuard)
 		accounts.GET("/:id/upstream-billing-probe/config", h.Admin.Account.GetNewAPIConfig)
 		accounts.POST("/:id/upstream-billing-probe/config/preview", h.Admin.Account.PreviewNewAPIConfig)
 		accounts.PUT("/:id/upstream-billing-probe/config", h.Admin.Account.SaveNewAPIConfig)
@@ -573,6 +591,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.GET("/pelican-question", h.Admin.Account.PreparePelicanQuestion)
 		accounts.POST("/:id/pelican-test", h.Admin.Account.PelicanTest)
 		accounts.POST("/:id/modeltrace-test", h.Admin.Account.ModelTraceTest)
+		accounts.POST("/:id/persistent-probe", h.Admin.Account.PersistentProbe)
 		accounts.POST("/:id/state-probe", h.Admin.Account.StateProbe)
 		accounts.POST("/:id/recover-state", h.Admin.Account.RecoverState)
 		accounts.POST("/:id/refresh", h.Admin.Account.Refresh)
@@ -932,6 +951,13 @@ func registerSystemRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	system.Use(middleware.SuperAdminOnly())
 	{
 		system.GET("/version", h.Admin.System.GetVersion)
+		system.GET("/load-balancer", h.Admin.System.LoadBalancerState)
+		system.GET("/load-balancer/releases", h.Admin.System.LoadBalancerReleases)
+		system.POST("/load-balancer/refresh", h.Admin.System.LoadBalancerRefresh)
+		system.POST("/load-balancer/tasks", h.Admin.System.LoadBalancerAction)
+		system.POST("/load-balancer/tasks/:id/cancel", h.Admin.System.LoadBalancerCancel)
+		system.POST("/load-balancer/tasks/:id/drain-decision", h.Admin.System.LoadBalancerDrainDecision)
+		system.POST("/load-balancer/tasks/:id/reconcile", h.Admin.System.LoadBalancerReconcile)
 		system.GET("/mihomo", h.Admin.System.GetMihomo)
 		system.POST("/mihomo", h.Admin.System.ManageMihomo)
 		system.PUT("/mihomo/download-mode", h.Admin.System.SetMihomoDownloadMode)
@@ -974,6 +1000,12 @@ func registerUsageRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth
 	{
 		usage.GET("", h.Admin.Usage.List)
 		usage.GET("/stats", h.Admin.Usage.Stats)
+		usage.GET("/discount-preview", h.Admin.Usage.PreviewUsageDiscount)
+		usage.POST("/discount-preview", h.Admin.Usage.PreviewUsageDiscount)
+		usage.GET("/discount-status", h.Admin.Usage.DiscountStatus)
+		usage.PUT("/discount-status", h.Admin.Usage.DiscountStatus)
+		usage.GET("/discount-draft", h.Admin.Usage.DiscountDraft)
+		usage.PUT("/discount-draft", h.Admin.Usage.DiscountDraft)
 		usage.GET("/search-users", h.Admin.Usage.SearchUsers)
 		usage.GET("/search-api-keys", h.Admin.Usage.SearchAPIKeys)
 		usage.GET("/cleanup-tasks", h.Admin.Usage.ListCleanupTasks)
@@ -1026,6 +1058,7 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	admin.GET("/account-ops/alerts", h.Admin.AccountOps.List)
 	admin.GET("/account-ops/balance-accounts", h.Admin.AccountOps.BalanceAccounts)
 	admin.GET("/account-ops/threshold-accounts", h.Admin.AccountOps.ThresholdAccounts)
+	admin.POST("/account-ops/accounts/:id/balance/refresh", h.Admin.Account.RefreshAccountOpsBalance)
 	admin.GET("/account-ops/groups", h.Admin.AccountOps.Groups)
 	admin.PUT("/account-ops/groups", h.Admin.AccountOps.SaveGroups)
 	admin.POST("/account-ops/webhooks/:id/test", h.Admin.AccountOps.TestWebhook)
@@ -1125,6 +1158,8 @@ func registerControlledExperimentRoutes(admin *gin.RouterGroup, h *handler.Handl
 }
 
 func registerPelicanShowcaseRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	admin.GET("/pelican-question-bank", h.Admin.Account.GetPelicanQuestionBank)
+	admin.PUT("/pelican-question-bank", h.Admin.Account.UpdatePelicanQuestionBank)
 	admin.GET("/pelican-showcase/settings", h.PelicanShowcase.GetSettings)
 	admin.PUT("/pelican-showcase/settings", h.PelicanShowcase.UpdateSettings)
 	admin.DELETE("/pelican-showcase/items/:id", h.PelicanShowcase.DeleteItem)
@@ -1257,6 +1292,15 @@ func registerAffiliateRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		affiliates.GET("/invites", h.Admin.Affiliate.ListInviteRecords)
 		affiliates.GET("/rebates", h.Admin.Affiliate.ListRebateRecords)
 		affiliates.GET("/transfers", h.Admin.Affiliate.ListTransferRecords)
+		affiliates.PUT("/agents/:user_id", h.Admin.Affiliate.SetAgentEnabled)
+		affiliates.GET("/agents", h.Admin.Affiliate.ListAgents)
+		affiliates.GET("/agents/:user_id/groups", h.Admin.Affiliate.ListAgentGroupRates)
+		affiliates.PUT("/agents/:user_id/groups/:group_id", h.Admin.Affiliate.SetAgentPurchaseMultiplier)
+		affiliates.PUT("/agents/:user_id/groups/:group_id/enabled", h.Admin.Affiliate.SetAgentGroupEnabled)
+		affiliates.GET("/agents/:user_id/ledger", h.Admin.Affiliate.AgentLedger)
+		affiliates.GET("/agents/:user_id/totals", h.Admin.Affiliate.AgentTotals)
+		affiliates.POST("/agents/:user_id/settlements", h.Admin.Affiliate.SettleAgent)
+		affiliates.POST("/agents/:user_id/ledger/:entry_id/reversals", h.Admin.Affiliate.ReverseAgentUsage)
 
 		users := affiliates.Group("/users")
 		{

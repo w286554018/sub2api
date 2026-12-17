@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
@@ -81,7 +80,7 @@ func RegisterGatewayRoutes(
 	}
 
 	endpointNorm := handler.InboundEndpointMiddleware()
-	compositeTarget := compositeTargetPlatformMiddleware(compositeResolver)
+	compositeTarget := compositeTargetPlatformMiddleware(compositeResolver, h.Gateway.GeminiResponsesContinuationOwner)
 	compositeGeminiTarget := compositeGeminiTargetPlatformMiddleware(compositeResolver)
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
@@ -172,7 +171,9 @@ func RegisterGatewayRoutes(
 	}
 	videoGenerationHandler := func(c *gin.Context) {
 		platform := getGroupPlatform(c)
-		if (platform == service.PlatformOpenAI || platform == service.PlatformQwen) && strings.HasSuffix(c.FullPath(), "/videos") &&
+		openAICreatePath := strings.HasSuffix(c.FullPath(), "/videos") ||
+			(platform == service.PlatformOpenAI && strings.HasSuffix(c.FullPath(), "/videos/generations"))
+		if (platform == service.PlatformOpenAI || platform == service.PlatformQwen) && openAICreatePath &&
 			h.OpenAIGateway.TryOpenAIVideoGeneration(c) {
 			return
 		}
@@ -195,11 +196,23 @@ func RegisterGatewayRoutes(
 			},
 		})
 	}
+	dispatchOpenAIVideoLookup := func(c *gin.Context, platform, suffix string) bool {
+		if !strings.HasSuffix(c.FullPath(), suffix) || (platform != service.PlatformOpenAI && platform != service.PlatformQwen && platform != service.PlatformComposite) {
+			return false
+		}
+		if service.IsOpenAIVideoTaskID(c.Param("request_id")) {
+			h.OpenAIGateway.OpenAIVideoLookup(c)
+			return true
+		}
+		if platform == service.PlatformComposite {
+			return false // A non-proxy ID may belong to a Grok task.
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Video request not found"}})
+		return true
+	}
 	videoStatusHandler := func(c *gin.Context) {
 		platform := getGroupPlatform(c)
-		if (platform == service.PlatformOpenAI || platform == service.PlatformComposite || platform == service.PlatformQwen) &&
-			strings.HasSuffix(c.FullPath(), "/videos/:request_id") && service.IsOpenAIVideoTaskID(c.Param("request_id")) {
-			h.OpenAIGateway.OpenAIVideoLookup(c)
+		if dispatchOpenAIVideoLookup(c, platform, "/videos/:request_id") {
 			return
 		}
 		if platform == service.PlatformMiniMax {
@@ -223,9 +236,7 @@ func RegisterGatewayRoutes(
 	}
 	videoContentHandler := func(c *gin.Context) {
 		platform := getGroupPlatform(c)
-		if (platform == service.PlatformOpenAI || platform == service.PlatformComposite || platform == service.PlatformQwen) &&
-			strings.HasSuffix(c.FullPath(), "/videos/:request_id/content") && service.IsOpenAIVideoTaskID(c.Param("request_id")) {
-			h.OpenAIGateway.OpenAIVideoLookup(c)
+		if dispatchOpenAIVideoLookup(c, platform, "/videos/:request_id/content") {
 			return
 		}
 		if platform == service.PlatformMiniMax {
@@ -488,11 +499,13 @@ func RegisterGatewayRoutes(
 			h.Gateway.XSearch(c)
 		})
 
-		// DeepSeek 独立工具接口（DeepSeek 平台专属）：/v1/tools/* 与 /v1/files*。
+		// DeepSeek 工具专属；OpenAI 分组共用 Files 路由，存储和账号能力分离。
 		// 与既有路由无冲突（蓝图 §1 已核）；只挂 /v1 组，不加根路径别名。
 		deepseekToolsGate := func(handler gin.HandlerFunc) gin.HandlerFunc {
 			return func(c *gin.Context) {
-				if platform := getGroupPlatform(c); platform != service.PlatformDeepseek && platform != service.PlatformComposite {
+				platform := getGroupPlatform(c)
+				openAIFiles := platform == service.PlatformOpenAI && strings.HasPrefix(c.FullPath(), "/v1/files") && !service.IsDeepseekFilesAnthropicRequest(c)
+				if !openAIFiles && platform != service.PlatformDeepseek && platform != service.PlatformComposite {
 					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
 					response := gin.H{"error": gin.H{"type": "not_found_error", "message": "DeepSeek tools API is not supported for this platform"}}
 					if strings.HasPrefix(c.FullPath(), "/v1/files") && service.IsDeepseekFilesAnthropicRequest(c) {

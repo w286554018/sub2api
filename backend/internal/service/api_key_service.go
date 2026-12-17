@@ -75,6 +75,7 @@ const (
 // 因此调用方必须显式声明要改的列。
 type APIKeyUpdateFields struct {
 	// Administrator-only policy fields have independent masks to preserve concurrent edits.
+	AllowedAccountIDs bool
 	ModelMapping      bool
 	ReasoningEffort   bool
 	ContextTokenLimit bool
@@ -311,6 +312,9 @@ type RateLimitCacheInvalidator interface {
 }
 
 type APIKeyService struct {
+	AppOAuth                  *AppOAuthService
+	teams                     *TeamService
+	subsites                  *SubsiteService
 	groupPolicy               APIKeyGroupPolicy
 	groupAntiDistillation     *GroupAntiDistillationService
 	autoCredit                AutoCreditRepository
@@ -320,6 +324,8 @@ type APIKeyService struct {
 	regionalAuthRuntime       *regionalSchedulerRuntime
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
+	groupRouteQuality         *GroupRouteQualityCache
+	groupQualityActive        atomic.Int32
 	groupRouter               APIKeyGroupRouter
 	securityPenalties         *SecurityPenaltyService
 	groupRepo                 GroupRepository
@@ -435,6 +441,9 @@ func (s *APIKeyService) GenerateKey() (string, error) {
 
 // ValidateCustomKey 验证自定义API Key格式
 func (s *APIKeyService) ValidateCustomKey(key string) error {
+	if strings.HasPrefix(key, teamCredentialPrefix) || strings.HasPrefix(key, teamStoredPrefix) {
+		return ErrAPIKeyInvalidChars
+	}
 	// 检查长度
 	if len(key) < 16 {
 		return ErrAPIKeyTooShort
@@ -477,11 +486,15 @@ func (s *APIKeyService) checkAPIKeyRateLimit(ctx context.Context, userID int64) 
 // 数量上限按未删除的 Key 计；创建次数按固定窗口累计，删除 Key 不返还次数，
 // 以阻断"删除后反复新建"的循环。Redis 出错时与自定义 Key 限流一致，不阻止用户操作。
 func (s *APIKeyService) checkAPIKeyCreateLimits(ctx context.Context, userID int64) error {
+	return s.checkAPIKeyCreateLimitsWithCount(ctx, userID, func() (int64, error) { return s.apiKeyRepo.CountByUserID(ctx, userID) })
+}
+
+func (s *APIKeyService) checkAPIKeyCreateLimitsWithCount(ctx context.Context, userID int64, countKeys func() (int64, error)) error {
 	if s.cfg == nil {
 		return nil
 	}
 	if maxActive := s.cfg.APIKeyCreate.MaxActivePerUser; maxActive > 0 {
-		count, err := s.apiKeyRepo.CountByUserID(ctx, userID)
+		count, err := countKeys()
 		if err != nil {
 			return fmt.Errorf("count api keys: %w", err)
 		}
@@ -514,6 +527,14 @@ func (s *APIKeyService) incrementAPIKeyErrorCount(ctx context.Context, userID in
 // 对于订阅类型分组：检查用户是否有有效订阅
 // 对于标准类型分组：使用原有的 AllowedGroups 和 IsExclusive 逻辑
 func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group *Group) bool {
+	if user.SubsiteID != nil {
+		groups, err := s.subsiteGroupsForUser(ctx, user)
+		if err != nil {
+			return false
+		}
+		_, ok := groups[group.ID]
+		return ok && !group.IsSubscriptionType() && user.CanBindGroup(group.ID, group.IsExclusive)
+	}
 	// 订阅类型分组：需要有效订阅
 	if group.IsSubscriptionType() {
 		if s.userSubRepo == nil {
@@ -612,7 +633,18 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	}
 
 	// 创建API Key记录
+	teamID := teamIDFromKeyContext(ctx)
+	rawTeamKey := ""
+	if teamID != nil {
+		token, err := generateTeamRandomHex(32)
+		if err != nil {
+			return nil, err
+		}
+		rawTeamKey = teamCredentialPrefix + token
+		key = teamStoredKey(rawTeamKey)
+	}
 	apiKey := &APIKey{
+		TeamID:           teamID,
 		UserID:           userID,
 		Key:              key,
 		Name:             html.EscapeString(req.Name),
@@ -650,6 +682,9 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
 	s.compileAPIKeyIPRules(apiKey)
 
+	if rawTeamKey != "" {
+		apiKey.Key = rawTeamKey
+	}
 	return apiKey, nil
 }
 
@@ -807,7 +842,20 @@ func (s *APIKeyService) GetByID(ctx context.Context, id int64) (*APIKey, error) 
 
 // GetByKey 根据Key字符串获取API Key（用于认证）
 func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, error) {
+	if strings.HasPrefix(key, "app:") {
+		return nil, ErrAPIKeyNotFound
+	}
+	if strings.HasPrefix(key, teamStoredPrefix) {
+		return nil, ErrAPIKeyNotFound
+	}
+	if strings.HasPrefix(key, teamCredentialPrefix) {
+		return s.lookupTeamCredential(ctx, key)
+	}
 	apiKey, err := s.getByKey(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	apiKey, err = s.validateSiteKey(ctx, apiKey)
 	if err != nil {
 		return nil, err
 	}
@@ -884,7 +932,20 @@ func (s *APIKeyService) getByKey(ctx context.Context, key string) (*APIKey, erro
 // not a prerequisite for revocation. The normal auth lookup concurrency bound
 // and the caller's admission timeout still apply.
 func (s *APIKeyService) GetByKeyUncached(ctx context.Context, key string) (*APIKey, error) {
+	if strings.HasPrefix(key, "app:") {
+		return nil, ErrAPIKeyNotFound
+	}
+	if strings.HasPrefix(key, teamStoredPrefix) {
+		return nil, ErrAPIKeyNotFound
+	}
+	if strings.HasPrefix(key, teamCredentialPrefix) {
+		return s.lookupTeamCredential(ctx, key)
+	}
 	apiKey, err := s.getByKeyUncached(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	apiKey, err = s.validateSiteKey(ctx, apiKey)
 	if err != nil {
 		return nil, err
 	}
@@ -932,6 +993,13 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		return nil, fmt.Errorf("get api key: %w", err)
 	}
 
+	// Team mutations require the team authorization path.
+	if strings.HasPrefix(apiKey.Key, "app:") {
+		return nil, ErrInsufficientPerms
+	}
+	if apiKey.TeamID != nil && !int64PointerEqual(apiKey.TeamID, teamIDFromKeyContext(ctx)) {
+		return nil, ErrTeamForbidden
+	}
 	// 验证所有权
 	if apiKey.UserID != userID {
 		return nil, ErrInsufficientPerms
@@ -991,6 +1059,16 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 				if (apiKey.GroupID == nil || saved != *apiKey.GroupID) && (len(ids) == 0 || saved != ids[0]) {
 					ids = append(ids, saved)
 				}
+			}
+		}
+		// Primary-only edits may preserve extra groups. Validate the final set too.
+		if apiKey.TeamID != nil {
+			_, holder, accessErr := s.teamKeyAccess(ctx, *apiKey.TeamID, apiKey.UserID, false)
+			if accessErr != nil {
+				return nil, accessErr
+			}
+			if len(ids) == 0 || !TeamGroupsAllowed(holder.AllowedGroupIDs, ids) {
+				return nil, ErrTeamForbidden
 			}
 		}
 		// A legacy editor echoing the same primary must not rewrite links from
@@ -1104,11 +1182,18 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 
 // Delete 删除API Key
 func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) error {
+
 	key, ownerID, err := s.apiKeyRepo.GetKeyAndOwnerID(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get api key: %w", err)
 	}
 
+	if strings.HasPrefix(key, "app:") {
+		return ErrInsufficientPerms
+	}
+	if strings.HasPrefix(key, teamStoredPrefix) && teamIDFromKeyContext(ctx) == nil {
+		return ErrTeamForbidden
+	}
 	// 验证当前用户是否为该 API Key 的所有者
 	if ownerID != userID {
 		return ErrInsufficientPerms
@@ -1226,6 +1311,10 @@ func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([
 	if err != nil {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
+	siteGroups, err := s.subsiteGroupsForUser(ctx, user)
+	if err != nil {
+		return nil, err
+	}
 
 	// 获取所有活跃分组
 	allGroups, err := s.groupRepo.ListActive(ctx)
@@ -1248,6 +1337,11 @@ func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([
 	// 过滤出用户有权限的分组
 	availableGroups := make([]Group, 0)
 	for _, group := range allGroups {
+		if siteGroups != nil {
+			if _, ok := siteGroups[group.ID]; !ok || group.IsSubscriptionType() {
+				continue
+			}
+		}
 		if s.canUserBindGroupInternal(user, &group, subscribedGroupIDs) {
 			availableGroups = append(availableGroups, group)
 		}
@@ -1284,6 +1378,23 @@ func (s *APIKeyService) GetUserGroupVisibility(ctx context.Context, userID int64
 	if err != nil {
 		return nil, false, fmt.Errorf("get user: %w", err)
 	}
+	siteGroups, err := s.subsiteGroupsForUser(ctx, user)
+	if err != nil {
+		return nil, false, err
+	}
+	if siteGroups != nil {
+		allowed := make(map[int64]struct{}, len(siteGroups))
+		for id := range siteGroups {
+			group, err := s.groupRepo.GetByID(ctx, id)
+			if err != nil {
+				return nil, false, err
+			}
+			if !group.IsSubscriptionType() && user.CanBindGroup(id, group.IsExclusive) {
+				allowed[id] = struct{}{}
+			}
+		}
+		return allowed, true, nil
+	}
 	allowed := make(map[int64]struct{}, len(user.AllowedGroups))
 	for _, id := range user.AllowedGroups {
 		allowed[id] = struct{}{}
@@ -1307,6 +1418,27 @@ func (s *APIKeyService) GetUserGroupRates(ctx context.Context, userID int64) (ma
 	rates, err := s.userGroupRateRepo.GetByUserID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get user group rates: %w", err)
+	}
+	agentRates, err := s.GetAgentSellingMultipliers(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(agentRates) > 0 && rates == nil {
+		rates = map[int64]float64{}
+	}
+	for id, factor := range agentRates {
+		base, ok := rates[id]
+		if !ok {
+			if s.groupRepo == nil {
+				return nil, fmt.Errorf("group pricing unavailable for %d", id)
+			}
+			g, e := s.groupRepo.GetByID(ctx, id)
+			if e != nil {
+				return nil, e
+			}
+			base = g.RateMultiplier
+		}
+		rates[id] = base * factor
 	}
 	return rates, nil
 }

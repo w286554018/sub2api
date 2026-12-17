@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -382,6 +383,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 		ReasoningEffort:   apiKey.ReasoningEffort,
 		AllowLongContext:  apiKey.AllowLongContext,
 		ContextTokenLimit: apiKey.ContextTokenLimit,
+		AllowedAccountIDs: slices.Clone(apiKey.AllowedAccountIDs),
 		IPWhitelist:       apiKey.IPWhitelist,
 		IPBlacklist:       apiKey.IPBlacklist,
 		Quota:             apiKey.Quota,
@@ -395,6 +397,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ID:                         apiKey.User.ID,
 			Status:                     apiKey.User.Status,
 			Role:                       apiKey.User.Role,
+			SubsiteID:                  apiKey.User.SubsiteID,
 			Balance:                    apiKey.User.Balance,
 			Concurrency:                apiKey.User.Concurrency,
 			AllowedGroups:              apiKey.User.AllowedGroups,
@@ -519,6 +522,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 		ReasoningEffort:   snapshot.ReasoningEffort,
 		AllowLongContext:  snapshot.AllowLongContext,
 		ContextTokenLimit: snapshot.ContextTokenLimit,
+		AllowedAccountIDs: slices.Clone(snapshot.AllowedAccountIDs),
 		IPWhitelist:       snapshot.IPWhitelist,
 		IPBlacklist:       snapshot.IPBlacklist,
 		Quota:             snapshot.Quota,
@@ -532,6 +536,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ID:                          snapshot.User.ID,
 			Status:                      snapshot.User.Status,
 			Role:                        snapshot.User.Role,
+			SubsiteID:                   snapshot.User.SubsiteID,
 			Balance:                     snapshot.User.Balance,
 			Concurrency:                 snapshot.User.Concurrency,
 			AllowedGroups:               snapshot.User.AllowedGroups,
@@ -597,6 +602,8 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			AllowLive:                       snapshot.Group.AllowLive,
 			ForceOpenAIFast:                 snapshot.Group.ForceOpenAIFast,
 			ForceOpenAIUltrafast:            snapshot.Group.ForceOpenAIUltrafast,
+			ForceOpenAIUltrafastOAuthOnly:   snapshot.Group.ForceOpenAIUltrafastOAuthOnly,
+			ForceOpenAIFastOAuthOnly:        snapshot.Group.ForceOpenAIFastOAuthOnly,
 			FreeOpenAIFast:                  snapshot.Group.FreeOpenAIFast,
 			FreeOpenAIUltrafast:             snapshot.Group.FreeOpenAIUltrafast,
 			DefaultMappedModel:              snapshot.Group.DefaultMappedModel,

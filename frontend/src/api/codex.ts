@@ -4,7 +4,6 @@ export interface CodexModelsManifestResult {
   responseBytes: number
 }
 
-const DEFAULT_CODEX_CLIENT_VERSION = '0.158.0'
 // The browser requests a version whose catalog includes GPT-6.2 Astra.
 export const OPENAI_CODEX_CATALOG_CLIENT_VERSION = '0.166.0'
 

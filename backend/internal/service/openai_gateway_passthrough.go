@@ -456,7 +456,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		if resp.StatusCode >= 400 {
 			// Peek only to identify an invalid task. Restore the body so the existing
 			// passthrough error handling sees the same response after recovery fails.
-			probeBody := s.readUpstreamErrorBody(resp)
+			probeBody, completeErrorBody := s.readUpstreamErrorBodyWithIntegrity(resp)
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(probeBody))
 			if account.IsCopilotSDKEnabled() {
@@ -464,6 +464,11 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				// reason to fail over or rewrite fields and retry the request.
 				c.Data(resp.StatusCode, "application/json", probeBody)
 				return nil, fmt.Errorf("copilot sidecar rejected request: %d", resp.StatusCode)
+			}
+			if completeErrorBody {
+				if failure := s.observeMediaRejection(ctx, c, account, body, resp.StatusCode, resp.Header, probeBody, true); failure != nil {
+					return nil, failure
+				}
 			}
 			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
@@ -1499,8 +1504,6 @@ func openAIStreamItemHasVisibleOutput(item gjson.Result) bool {
 	return false
 }
 
-// Structural progress can commit an attempt and disarm first-output failover,
-// but TTFT should start only when the stream carries content a client can use.
 func openAIStreamDataStartsVisibleOutput(data, eventType string) bool {
 	trimmed := strings.TrimSpace(data)
 	if trimmed == "" || trimmed == "[DONE]" || !gjson.Valid(trimmed) {
@@ -1589,9 +1592,25 @@ func (s *OpenAIGatewayService) openAITTFTMode(ctx context.Context) string {
 	return normalizeOpenAITTFTMode(mode)
 }
 
+func openAIResponseStartsThinking(eventType string) bool {
+	switch eventType {
+	case "response.created", "response.in_progress", "response.reasoning.delta",
+		"response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+		return true
+	}
+	return false
+}
+
 func openAIStreamDataStartsTTFT(data, eventType string, _ bool, mode string) bool {
+	eventType = strings.TrimSpace(eventType)
+	if eventType == "" {
+		eventType = strings.TrimSpace(gjson.Get(data, "type").String())
+	}
 	if mode == OpenAITTFTModeVisible {
 		return openAIStreamDataStartsVisibleOutput(data, eventType)
+	}
+	if openAIResponseStartsThinking(eventType) && gjson.Valid(data) {
+		return true
 	}
 	return openAIStreamDataStartsSemanticTTFT(data, eventType)
 }
@@ -2110,6 +2129,7 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithC
 			// 普通模型的流式 429 不能继承外层 HTTP 200 的全局 quota 快照；
 			// 只有 OAuth/SetupToken 的 Spark 配额 429 才需要保留 headers 读取明确的 5h/7d reset。
 			accountHeaders = openAIWSSemantic429Headers(account, model, headers)
+			payload = openAIHTTPStream429AccountErrorBody(ctx, account, model, headers, payload)
 		}
 		ctx = withTempUnschedStreamPhase(ctx, tempUnschedPhaseMidStreamLegacy)
 		return statusCode, s.handleOpenAIAccountUpstreamError(ctx, account, statusCode, accountHeaders, payload, model)
@@ -2129,6 +2149,67 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithC
 		}
 		return statusCode, false
 	}
+}
+
+// Keep the HTTP receipt-time expiry guard local to account side effects. A later
+// nested terminal cannot extend an explicitly elapsed weekly observation; a
+// headerless refusal still owns its reset. The original event remains intact
+// for delivery, usage and replay classification, including native WS events.
+func openAIHTTPStream429AccountErrorBody(ctx context.Context, account *Account, model string, headers http.Header, payload []byte) []byte {
+	observed, ok := ctx.Value(openAI429HTTPObservedAtKey{}).(time.Time)
+	now := time.Now()
+	if !ok || observed.IsZero() || observed.After(now) || !isOpenAIOAuthAccount(account) || isCodexSparkModel(model) ||
+		gjson.GetBytes(payload, "type").String() != "response.failed" || gjson.GetBytes(payload, "error").Exists() {
+		return payload
+	}
+	if _, present, valid := openAI429WeeklyHeaderUsage(headers); !present || !valid {
+		return payload
+	}
+	if window := gjson.GetBytes(payload, "response.error.limit_window_minutes"); window.Exists() &&
+		(window.Type != gjson.Number || window.Float() != 7*24*60) {
+		return payload // An explicit nonweekly or unknown event scope owns its reset.
+	}
+	for _, window := range []string{"primary", "secondary"} {
+		prefix := "x-codex-" + window + "-"
+		minutes, _ := strconv.Atoi(headers.Get(prefix + "window-minutes"))
+		seconds, err := strconv.ParseInt(headers.Get(prefix+"reset-after-seconds"), 10, 64)
+		if minutes != 7*24*60 || err != nil || observed.Add(time.Duration(seconds)*time.Second).After(now) {
+			continue
+		}
+		for _, other := range []string{"primary", "secondary"} {
+			if other == window {
+				continue
+			}
+			otherPrefix := "x-codex-" + other + "-"
+			windows := headers.Values(otherPrefix + "window-minutes")
+			usage := headers.Values(otherPrefix + "used-percent")
+			resets := headers.Values(otherPrefix + "reset-after-seconds")
+			if len(windows)+len(usage)+len(resets) == 0 {
+				continue // The legacy expiry exception has no competing observation.
+			}
+			if len(windows) != 1 || len(usage) != 1 || len(resets) != 1 {
+				return payload
+			}
+			otherMinutes, windowErr := strconv.Atoi(windows[0])
+			used, usageErr := strconv.ParseFloat(usage[0], 64)
+			reset, resetErr := strconv.ParseInt(resets[0], 10, 64)
+			if windowErr != nil || otherMinutes <= 0 || usageErr != nil || !validOpenAI429Percent(used) ||
+				resetErr != nil || reset <= 0 || reset > 7*24*60*60 ||
+				(used >= 100 && observed.Add(time.Duration(reset)*time.Second).After(now)) {
+				return payload // Unknown or still-exhausted neighbors cannot be overruled by weekly expiry.
+			}
+		}
+		body, err := sjson.DeleteBytes(payload, "response.error.resets_at")
+		if err != nil {
+			return payload
+		}
+		body, err = sjson.DeleteBytes(body, "response.error.resets_in_seconds")
+		if err != nil {
+			return payload
+		}
+		return body
+	}
+	return payload
 }
 
 func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []byte, message string) bool {
@@ -2272,7 +2353,8 @@ func (s *OpenAIGatewayService) newOpenAIStreamFailoverErrorWithModel(
 	if !shouldDisable && usesOpenAIOAuthRetryAffinity(account) && failoverErr.Scope == "" &&
 		((len(payload) == 0 && (strings.HasPrefix(message, "OpenAI stream disconnected before completion") ||
 			message == "OpenAI stream ended before a terminal event")) ||
-			(statusCode == http.StatusServiceUnavailable && failoverErr.RequestScopedTransient)) {
+			(statusCode == http.StatusServiceUnavailable && failoverErr.RequestScopedTransient &&
+				openAICapacityShedAllowsSameAccountRetry(failoverErr.UpstreamRetryAfter))) {
 		failoverErr.preserveOpenAIOAuthBinding()
 	}
 	failoverErr = failoverErr.WithGrokForbiddenPolicy(account)
@@ -2384,7 +2466,13 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 	mappedModel string,
 	imageBillingModel string,
 	reasoningEfforts ...string,
-) (*openaiStreamingResultPassthrough, error) {
+) (streamResult *openaiStreamingResultPassthrough, streamErr error) {
+	defer func() {
+		var failover *UpstreamFailoverError
+		if streamResult != nil && errors.As(streamErr, &failover) {
+			streamResult.firstTokenMs = nil
+		}
+	}()
 	ctx = bindOpenAI429ResponseObservation(ctx, resp, c)
 	upstreamTerminal := beginOpsUpstreamSSETerminal(c)
 	earlyPluginEvents := s.openAIPluginSSEEarlyEvents(resp, account)
@@ -2423,7 +2511,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 		c.Header("X-Accel-Buffering", "no")
 	}
 
-	w := c.Writer
+	displayWriter := &openAIRecoveryDisplayWriter{ResponseWriter: c.Writer, preserveLineWrites: true}
+	defer displayWriter.finish()
+	var w gin.ResponseWriter = displayWriter
 	_, ok := w.(http.Flusher)
 	if !ok {
 		return nil, errors.New("streaming not supported")
@@ -2737,6 +2827,11 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 				}
 				outputStarted := openAIStreamClientOutputStarted(c, clientOutputStarted)
 				if !outputStarted && !cyberHit {
+					if eventType == "response.failed" && !semanticOutputSeen && usage.InputTokens == 0 && usage.OutputTokens == 0 {
+						if failure := s.observeMediaEvent(ctx, c, account, mappedModel, resp.Header, dataBytes, true); failure != nil {
+							return resultWithUsage(), failure
+						}
+					}
 					if compactErr := newOpenAICompactFallbackSignal(c, dataBytes, failedMessage); compactErr != nil {
 						return resultWithUsage(), compactErr
 					}
@@ -2856,7 +2951,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 			deliveryObservation.data(metricPayload, metricType)
 			pluginMetadataEvent.data(metricPayload, metricType)
 			startsSemanticOutput := openAIStreamDataStartsSemanticTTFT(string(metricPayload), metricType)
-			startsTTFTOutput := startsSemanticOutput
+			startsTTFTOutput := openAIResponseStartsThinking(metricType) || startsSemanticOutput
 			if ttftMode == OpenAITTFTModeVisible {
 				startsTTFTOutput = openAIStreamDataStartsVisibleOutput(trimmedData, eventType)
 			}
@@ -3097,10 +3192,21 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	// Some upstreams (e.g. other sub2api instances) may return SSE even when
 	// stream=false was requested. Without this conversion the client would
 	// receive raw SSE text or a terminal event with empty output.
-	// Codex upstreams may omit Content-Type while still sending SSE. Include
-	// OpenAI SetupToken credentials and preserve legacy OAuth accounts whose
-	// platform is implicit (same rule as handleNonStreamingResponse).
-	if isEventStreamResponse(resp.Header) || (account != nil && (account.Type == AccountTypeOAuth || account.IsOpenAIOAuthLike()) && bodyHasSSEFraming(body)) {
+	// The ChatGPT OAuth upstream may omit Content-Type while still sending SSE,
+	// so OAuth accounts also fall back to the body framing (same rule as
+	// handleNonStreamingResponse).
+	bodyLooksLikeSSE := bodyHasSSEFraming(body)
+	if isEventStreamResponse(resp.Header) {
+		// A complete JSON document can arrive with text/event-stream; keep the
+		// JSON path when the body carries usage so the request is not recorded
+		// with zero usage through the SSE bridge (#9267).
+		if bodyLooksLikeSSE {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+	} else if account != nil && (account.Type == AccountTypeOAuth || account.IsOpenAIOAuthLike()) && bodyLooksLikeSSE {
 		return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
 
@@ -3234,6 +3340,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 			contentType = "text/event-stream"
 		}
 	}
+	body = cleanOpenAIRecoveryDisplayPayload(body)
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
 		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
 		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。

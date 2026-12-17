@@ -87,7 +87,7 @@
       </div>
 
       <!-- Platform Selection - Segmented Control Style -->
-      <div>
+      <div class="account-platform-picker">
         <label class="input-label">{{ t('admin.accounts.platform') }}</label>
         <!-- 17 个平台：手机 3 列、sm 起 4 列。 -->
         <div class="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-700 sm:grid-cols-4" data-tour="account-form-platform">
@@ -276,8 +276,8 @@
             <PlatformIcon platform="opencode_go" size="sm" />
             OpenCode
           </button>
-          <div class="flex items-center gap-1">
-            <button type="button" class="rounded-md px-3 py-2.5 text-sm font-medium" data-testid="platform-button-gateway"
+          <div class="flex min-w-max flex-[1_0_auto] items-center justify-center gap-1 whitespace-nowrap">
+            <button type="button" class="min-w-[7rem] shrink-0 rounded-md px-3 py-2.5 text-sm font-medium" data-testid="platform-button-gateway"
               :aria-pressed="form.platform === 'gateway'" :class="{ 'bg-white text-primary-600 shadow-sm dark:bg-dark-600': form.platform === 'gateway' }"
               @click="form.platform = 'gateway'">Sub2API / New API</button>
             <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.crossPlatformGatewayAccounts" :user-id="authStore.user?.id" />
@@ -383,6 +383,7 @@
       <GatewayModelSettings v-if="form.platform === 'gateway'" v-model:models="allowedModels" v-model:mappings="modelMappings"
         :sync-credentials="gatewaySyncCredentials" />
       <QwenPlatformNotice :user-id="authStore.user?.id" />
+      <NativeCNPlatformsNotice :user-id="authStore.user?.id" />
       <QwenCacheSettings v-if="form.platform === 'qwen'" v-model:session-cache="qwenSessionCache" v-model:strict-affinity="qwenStrictAffinity" :user-id="authStore.user?.id" @base-url="setQwenBaseUrl" />
 
       <!-- Account Type Selection (Anthropic) -->
@@ -1077,7 +1078,7 @@
                 <path
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1721.75 8.25z"
+                  d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"
                 />
               </svg>
             </div>
@@ -2661,7 +2662,8 @@
         </div>
         <MatureProviderImport v-if="providerImportMode && !authStore.isObserver" :platform="form.platform" @select="providerSelection = $event" />
         <template v-if="!providerImportMode">
-        <div v-if="!isMultiProtocolPlatform || apiProtocol !== 'adaptive'">
+        <GeminiUpstreamProtocolSettings v-if="form.platform === 'gemini'" v-model="geminiUpstreamProtocol" v-model:urls="geminiUpstreamURLs" :user-id="authStore.user?.id" />
+        <div v-if="(!isMultiProtocolPlatform || apiProtocol !== 'adaptive') && !(form.platform === 'gemini' && geminiUpstreamProtocol === 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="apiKeyBaseUrl"
@@ -2685,7 +2687,7 @@
             @select="onCnPresetSelect"
           />
         </div>
-        <div v-else>
+        <div v-else-if="form.platform !== 'gemini'">
           <label class="input-label">{{ t('admin.accounts.cnProviders.apiProtocol.endpoints') }}</label>
           <div class="mt-2 space-y-3">
             <div v-for="item in cnAdaptiveProtocolOptions" :key="item.value">
@@ -3007,7 +3009,7 @@
 
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
-          v-if="form.platform === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl)"
+          v-if="form.platform === 'gemini' && geminiUpstreamProtocol === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl)"
           class="border-t border-gray-200 pt-4 dark:border-dark-600"
           data-testid="explicit-cache-upstream-section"
         >
@@ -4950,6 +4952,38 @@
         </div>
       </div>
 
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.codexRequestCompression" :user-id="authStore.user?.id" /></label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="create-codex-request-compression-toggle"
+            :aria-checked="codexRequestCompressionEnabled"
+            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'oauth-based' && !isOpenAIBPSOAuth"
@@ -5648,6 +5682,10 @@
 </template>
 
 <script setup lang="ts">
+import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
+import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
+
+import NativeCNPlatformsNotice from '@/components/common/NativeCNPlatformsNotice.vue'
 import QwenPlatformNotice from '@/components/common/QwenPlatformNotice.vue'
 import QwenCacheSettings from './QwenCacheSettings.vue'
 import { applyQwenCacheSettings } from './qwenCacheSettings'
@@ -5659,7 +5697,7 @@ import { DEFAULT_ACCOUNT_COST_MULTIPLIER, isValidAccountCostMultiplier } from '@
 import OpenAITwoFAImport from './OpenAITwoFAImport.vue'
 import { createTokenGuardV2Account } from '@/api/admin/accountTokenGuardV2'
 import type { OpenAIReloginCredentials } from '@/api/admin/openaiRelogin'
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -5918,6 +5956,7 @@ const apiKeyValuePlaceholder = computed(() => {
 
 interface Props {
   show: boolean
+  mediaKind?: 'image' | 'video'
   proxies: Proxy[]
   proxiesLoading?: boolean
   proxiesLoadError?: boolean
@@ -6072,6 +6111,8 @@ const accountCategory = ref<'oauth-based' | 'apikey' | 'apikey-relay' | 'bedrock
 const KIRO_DEFAULT_PRIORITY = 1
 const KIRO_RELAY_DEFAULT_PRIORITY = 100
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
+const geminiUpstreamProtocol = ref<GeminiUpstreamProtocol>('gemini')
+const geminiUpstreamURLs = ref(emptyGeminiProtocolURLs())
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const providerImportMode = ref(false), providerSelection = ref<ProviderSelection | null>(null)
 const apiKeyValue = ref('')
@@ -6203,6 +6244,8 @@ const cnAccentActiveClass = computed(() => {
       return 'border-amber-500 bg-amber-50 dark:bg-amber-900/20'
     case 'mistral':
       return 'border-orange-500 bg-orange-50 dark:bg-orange-900/20'
+    case 'ollama_cloud':
+      return 'border-stone-500 bg-stone-50 dark:bg-stone-900/20'
     default:
       return 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
   }
@@ -6221,6 +6264,8 @@ const cnAccentIconClass = computed(() => {
       return 'bg-amber-500 text-white'
     case 'mistral':
       return 'bg-orange-500 text-white'
+    case 'ollama_cloud':
+      return 'bg-stone-500 text-white'
     default:
       return 'bg-primary-500 text-white'
   }
@@ -7914,6 +7959,8 @@ const resetForm = () => {
   poolModeEnabled.value = false
   poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
   poolModeRetryStatusCodesInput.value = ''
+  geminiUpstreamProtocol.value = 'gemini'
+  geminiUpstreamURLs.value = emptyGeminiProtocolURLs()
   explicitCacheUpstreamEnabled.value = false
   explicitCacheUpstreamMaxTTL.value = ''
   customErrorCodesEnabled.value = false
@@ -7934,6 +7981,7 @@ const resetForm = () => {
   openAILongContextBillingEnabled.value = false
   openAILongContextBillingTouched.value = false
   openAIResponseTierBillingEnabled.value = false
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
@@ -8082,6 +8130,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   } else {
     delete extra.openai_response_tier_billing_enabled
   }
+  if (accountCategory.value === 'apikey' && ignoreDefaultTierDowngrade.value) {
+    extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
+  } else {
+    delete extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
+  }
 
   if (accountCategory.value === 'oauth-based' && codexCLIOnlyEnabled.value) {
     extra.codex_cli_only = true
@@ -8207,6 +8260,9 @@ const buildAnthropicExtra = (base?: Record<string, unknown>): Record<string, unk
 
 // Helper function to create account with mixed channel warning handling
 const doCreateAccount = async (payload: CreateAccountRequest) => {
+  if (props.mediaKind) {
+    payload = { ...payload, extra: { ...payload.extra, media_generation_kind: props.mediaKind } }
+  }
   const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
     await submitCreateAccount(payload)
   })
@@ -8690,6 +8746,17 @@ const handleSubmit = async () => {
     applyQwenCacheSettings(credentials, qwenSessionCache.value, qwenStrictAffinity.value)
   }
 
+  // 账号级自动停调阈值覆盖：仅白名单平台、勾选且值在 1..99 时写入
+  // （100 = 禁用当前账号自动停调，不写则跟随系统平台阈值）。
+  if (
+    supportsCreateSchedulingThresholdOverride.value &&
+    createSchedulingThresholdOverrideEnabled.value
+  ) {
+    const numeric = Math.trunc(Number(createSchedulingThresholdOverrideValue.value) || 100)
+    const clamped = Math.min(100, Math.max(1, numeric))
+    credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = clamped
+  }
+
   // Add model mapping if configured（OpenAI 开启自动透传时不应用）
   if (!isOpenAIModelRestrictionDisabled.value) {
     const modelMapping = buildModelMappingObject(modelRestrictionMode.value, allowedModels.value, modelMappings.value)
@@ -8720,6 +8787,7 @@ const handleSubmit = async () => {
     form.platform === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl.value) && explicitCacheUpstreamEnabled.value,
     explicitCacheUpstreamMaxTTL.value
   )
+  if (form.platform === 'gemini') applyGeminiUpstreamProtocol(credentials, geminiUpstreamProtocol.value, geminiUpstreamURLs.value, apiKeyBaseUrl.value)
 
   // Add custom error codes if enabled
   if (customErrorCodesEnabled.value) {
@@ -9765,7 +9833,7 @@ const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
           platform: 'antigravity',
           type: 'oauth',
           credentials,
-          extra: withAccountExtraSettings({}),
+          extra: withAccountExtraSettings(buildAntigravityExtra()),
           proxy_id: form.proxy_id,
           concurrency: form.concurrency,
           load_factor: form.load_factor ?? undefined,
@@ -10275,4 +10343,19 @@ const handleCookieAuth = async (sessionKey: string) => {
   }
 }
 watch(() => [form.platform, form.type], () => { providerSelection.value = null; if (form.type !== 'apikey') providerImportMode.value = false })
+
+// Media is an administrative category; retain the chosen protocol platform.
+// Wait for the existing platform/type watchers before setting video capabilities.
+watch(() => [props.show, props.mediaKind] as const, async ([show, kind]) => {
+  if (!show || !kind) return
+  form.platform = 'openai'
+  await nextTick()
+  if (!props.show) return
+  accountCategory.value = 'apikey'
+  await nextTick()
+  if (!props.show) return
+  form.type = 'apikey'
+  form.concurrency = 1000
+  if (kind === 'video') openAIEndpointCapabilities.value = ['videos']
+}, { immediate: true })
 </script>

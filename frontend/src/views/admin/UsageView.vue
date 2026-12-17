@@ -2,6 +2,7 @@
   <AppLayout>
     <div class="space-y-6">
       <UsageStatsCards
+        v-if="activeTab !== 'errors'"
         :stats="usageStats"
         show-rate
         :rate-window="usageStatsWindow"
@@ -20,7 +21,7 @@
                 @change="onDateRangeChange"
               />
             </div>
-            <div class="ml-auto flex items-center gap-2">
+            <div v-if="activeTab !== 'errors'" class="ml-auto flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.granularity') }}:</span>
               <div class="w-28">
                 <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
@@ -28,6 +29,8 @@
             </div>
           </div>
         </div>
+        <ErrorRequestInsights v-if="activeTab === 'errors' && !props.observerMode" :data="errInsights" :loading="errLoading" :failed="errFailed" />
+        <template v-if="activeTab !== 'errors'">
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <ModelDistributionChart
             v-model:source="modelDistributionSource"
@@ -78,6 +81,7 @@
             :notice-user-id="props.observerMode ? undefined : authStore.user?.id"
           />
         </div>
+        </template>
       </div>
       <!-- 明细区：tab 栏 + 筛选 + 内容收进同一张卡片，消除割裂感 -->
       <div class="card">
@@ -96,6 +100,7 @@
             <Icon :name="tab.icon" size="sm" />
             {{ tab.label }}
           </button>
+          <NewFeatureBadge v-if="authStore.isAdmin && !props.observerMode" :notice-id="NEW_FEATURE_NOTICES.errorRequestInsights" :user-id="authStore.user?.id" />
         </div>
 
         <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" :notice-user-id="props.observerMode ? undefined : authStore.user?.id" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
@@ -156,6 +161,10 @@
           <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
         </div>
         <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-2xl">
+          <div v-if="errInsights?.balance_mode && !errLoading" class="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400">
+            <span>{{ t(errInsights.balance_mode === 'hide' ? 'errorInsights.hiddenHint' : 'errorInsights.collapsedHint') }}</span>
+            <button type="button" class="text-primary-600 dark:text-primary-400" @click="showBalanceErrors">{{ t('errorInsights.show403') }}</button>
+          </div>
           <OpsErrorLogTable
             flat
             :rows="errRows" :total="errTotal" :loading="errLoading"
@@ -237,6 +246,7 @@ import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
+import ErrorRequestInsights from '@/components/admin/usage/ErrorRequestInsights.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
 import { clearErrorLogs, listErrorLogs } from '@/api/admin/ops'
@@ -376,7 +386,10 @@ const getNumericQueryValue = (value: string | null | Array<string | null> | unde
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+const reportLinkFilters = ref<OpsErrorListQueryParams>({})
 const applyRouteQueryFilters = () => {
+  const report = props.observerMode ? null : readOpsErrorReportLink(route.query)
+  reportLinkFilters.value = report ?? {}
   const queryStartDate = getSingleQueryValue(route.query.start_date)
   const queryEndDate = getSingleQueryValue(route.query.end_date)
   const queryUserId = props.observerMode ? undefined : getNumericQueryValue(route.query.user_id)
@@ -400,6 +413,13 @@ const applyRouteQueryFilters = () => {
     user_id: queryUserId,
     start_date: startDate.value,
     end_date: endDate.value
+  }
+  if (report) {
+    // A link replaces any previously selected user/key/status/phase filters.
+    // Keeping them would silently intersect the emailed group with stale UI state.
+    filters.value = { start_date: startDate.value, end_date: endDate.value, account_id: report.account_id ?? undefined, group_id: report.group_id ?? undefined, platform: report.platform, model: report.model }
+    errPage.value = 1
+    activeTab.value = 'errors'
   }
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
 }
@@ -611,34 +631,34 @@ const loadChartData = async () => {
   } catch (error) { console.error('Failed to load chart data:', error) } finally { if (seq === chartReqSeq) chartsLoading.value = false }
 }
 const applyFilters = () => {
+  reportLinkFilters.value = {}
   refreshRollingRange()
   pagination.page = 1
+  if (activeTab.value === 'errors') { errPage.value = 1; void loadAdminErrors(); return }
   invalidateModelStatsCache()
   loadLogs()
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
   errPage.value = 1
-  if (activeTab.value === 'errors') {
-    loadAdminErrors()
-  } else {
-    errRequestSeq++
-    errLoading.value = false
-    errRows.value = []
-    errTotal.value = 0
-  }
+  errRequestSeq++
+  errLoading.value = false
+  errRows.value = []
+  errInsights.value = null
+  errTotal.value = 0
 }
 const refreshData = () => {
   refreshRollingRange()
+  if (activeTab.value === 'errors') { void loadAdminErrors(); return }
   invalidateModelStatsCache()
   loadLogs()
   loadStats(true)
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
-  if (activeTab.value === 'errors') loadAdminErrors()
   if (rankingMounted.value) rankingRef.value?.reload()
 }
 const resetFilters = () => {
+  reportLinkFilters.value = {}
   datePreset.value = 'last24Hours'
   const range = getLast24HoursRangeDates()
   startDate.value = range.start
@@ -733,8 +753,9 @@ const exportToExcel = async () => {
         log.inbound_endpoint || '', log.upstream_endpoint || '', getRequestTypeLabel(log),
         log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens,
         ...(showUsageCacheRate(appStore.cachedPublicSettings, props.observerMode ? 'user' : 'admin') ? [formatUsageCacheRate(log) ?? ''] : []),
-        log.input_cost?.toFixed(6) || '0.000000', log.output_cost?.toFixed(6) || '0.000000',
-        log.cache_read_cost?.toFixed(6) || '0.000000', log.cache_creation_cost?.toFixed(6) || '0.000000',
+        log.input_cost ?? 0, log.output_cost ?? 0,
+        log.image_input_cost ?? 0, log.image_output_cost ?? 0,
+        log.cache_read_cost ?? 0, log.cache_creation_cost ?? 0,
         log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
         log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
         ((log.account_stats_cost ?? log.total_cost) * (log.account_rate_multiplier ?? 1)).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
@@ -932,16 +953,27 @@ const rankingRef = ref<InstanceType<typeof UserTokenRanking> | null>(null)
 
 const switchTab = (tab: DetailTab) => {
   if (!detailTabs.value.some(item => item.key === tab)) return
+  const previousTab = activeTab.value
   const clearPlatform = tab !== 'usage' && tab !== 'errors' && !!filters.value.platform
   if (clearPlatform) filters.value.platform = undefined
   activeTab.value = tab
   if (clearPlatform) applyFilters()
-  if (tab === 'errors' && errRows.value.length === 0) loadAdminErrors()
+  if (tab === 'errors') loadAdminErrors()
+  if (previousTab === 'errors' && tab !== 'errors' && !clearPlatform) {
+    invalidateModelStatsCache()
+    loadLogs()
+    loadStats()
+    loadModelStats(modelDistributionSource.value, true)
+    loadChartData()
+  }
   if (tab === 'ranking') rankingMounted.value = true
 }
 
 // Error tab state
 const errRows = ref<OpsErrorLog[]>([])
+const errInsights = ref<OpsErrorInsights | null>(null)
+const errFailed = ref(false)
+const showBalanceErrors = () => { filters.value.status_code = 403; applyFilters() }
 const errLoading = ref(false)
 const errPage = ref(1)
 const errPageSize = ref(20)
@@ -994,6 +1026,8 @@ const loadAdminErrors = async () => {
   if (!canViewErrors.value) return
   const seq = ++errRequestSeq
   errLoading.value = true
+  errFailed.value = false
+  errInsights.value = null
   try {
     const resp = await (props.observerMode ? observerUsageAPI.listErrors : listErrorLogs)({
       ...(props.observerMode ? {
@@ -1015,16 +1049,19 @@ const loadAdminErrors = async () => {
       phase: filters.value.error_phase || undefined,
       category: filters.value.error_category || undefined,
       status_codes: filters.value.status_code != null ? String(filters.value.status_code) : undefined,
+      ...(!props.observerMode ? reportLinkFilters.value : {}),
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,
     })
     if (seq !== errRequestSeq) return
+    errInsights.value = 'insights' in resp ? (resp.insights as OpsErrorInsights | undefined) ?? null : null
     errRows.value = resp.items
     errTotal.value = resp.total
   } catch (error) {
     if (seq !== errRequestSeq) return
     errRows.value = []
     errTotal.value = 0
+    errFailed.value = true
     console.error('Failed to load admin errors:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
@@ -1054,6 +1091,7 @@ const handleColumnClickOutside = (event: MouseEvent) => {
 onMounted(() => {
   applyRouteQueryFilters()
   void loadRouteUserFilterLabel()
+  if (activeTab.value === 'errors') void loadAdminErrors()
   loadLogs()
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
@@ -1065,6 +1103,11 @@ onMounted(() => {
   document.addEventListener('click', handleColumnClickOutside)
 })
 onUnmounted(() => { abortController?.abort(); exportAbortController?.abort(); document.removeEventListener('click', handleColumnClickOutside) })
+
+watch(() => route.fullPath, () => {
+  applyRouteQueryFilters()
+  if (activeTab.value === 'errors') void loadAdminErrors()
+})
 
 watch(modelDistributionSource, (source) => {
   void loadModelStats(source)

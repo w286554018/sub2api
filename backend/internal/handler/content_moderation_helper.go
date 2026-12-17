@@ -42,9 +42,15 @@ func bindOpenAIPriorityObservation(c *gin.Context, group *int64, model string, b
 }
 
 func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingResult, fallbackModel, upstreamModel string) service.ChannelUsageFields {
-	fields := mapping.ToUsageFields(clientRequestedModel(c, fallbackModel), upstreamModel)
+	requestedModel := clientRequestedModel(c, fallbackModel)
+	fields := mapping.ToUsageFields(requestedModel, upstreamModel)
 	if c != nil && c.Request != nil {
 		fields.APIKeyMappedModel = service.APIKeyMappedModelFromContext(c.Request.Context())
+		fields.ModelMappingChain = prependAPIKeyModelMapping(
+			fields.ModelMappingChain,
+			requestedModel,
+			fields.APIKeyMappedModel,
+		)
 	}
 	return fields
 }

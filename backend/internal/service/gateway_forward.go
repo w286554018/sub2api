@@ -132,6 +132,9 @@ func rejectGeminiAccountOnAnthropicChain(account *Account) error {
 }
 
 func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) (result *ForwardResult, err error) {
+	if err := account.ValidateInitialProxy(); err != nil {
+		return nil, err
+	}
 	defer func() {
 		// Neither native reader may replenish a consumed recovery budget through
 		// an outer same-account retry or account switch.
@@ -223,7 +226,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				passthroughModel = mappedModel
 			}
 		}
-		return s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
+		return s.forwardAnthropicAPIKeyCompatibilityWithInput(ctx, c, account, anthropicPassthroughForwardInput{
 			Body:          passthroughBody,
 			Parsed:        parsed,
 			RequestModel:  passthroughModel,
@@ -414,6 +417,13 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 	if s.shouldInjectAnthropicCacheTTL1h(ctx, account) {
 		if err := replaceBody(injectAnthropicCacheControlTTL1h(body)); err != nil {
+			return nil, err
+		}
+	}
+	// 账号级强制 TTL 优先于全局注入；对 API Key 账号也生效，改完请求上游按真实
+	// TTL 计费/回报 usage（见 GetRequestCacheTTLOverrideTarget）。
+	if target, ok := account.GetRequestCacheTTLOverrideTarget(); ok {
+		if err := replaceBody(forceEphemeralCacheControlTTL(body, target)); err != nil {
 			return nil, err
 		}
 	}
@@ -1229,7 +1239,25 @@ func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin
 	if errorType == "stream_incomplete" {
 		semanticStatus = http.StatusBadGateway
 	}
-	if !outputStarted && errorType == "overloaded_error" {
+	walletFailure := false
+	if account != nil && resp != nil {
+		kind, _ := classifyAccountOpsFailure(account.Platform, semanticStatus, resp.Header, body)
+		walletFailure = kind == "balance_low"
+	}
+	if walletFailure {
+		// Relays can report wallet errors under unrecognised SSE error types.
+		// Reuse explicit temporary rules with the existing semantic 403; never
+		// turn this observation into a permanent/manual schedulable mutation.
+		// Pool accounts also honour explicit rules, as in CheckErrorPolicy.
+		if s != nil && s.rateLimitService != nil && s.rateLimitService.accountRepo != nil && account.ShouldHandleErrorCode(semanticStatus) {
+			policyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if outputStarted {
+				policyCtx = withTempUnschedStreamPhase(policyCtx, tempUnschedPhaseMidStreamOptIn)
+			}
+			_ = s.rateLimitService.attemptTempUnschedulable(policyCtx, account, semanticStatus, body, model)
+		}
+	} else if !outputStarted && errorType == "overloaded_error" {
 		semanticStatus = 529
 		syntheticResp := &http.Response{
 			StatusCode: semanticStatus,

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -76,6 +77,39 @@ func newAnthropicOAuthAccountForPartialUsageTest() *Account {
 		},
 		Status:      StatusActive,
 		Schedulable: true,
+	}
+}
+
+func TestAnthropicFirstTokenAtMessageStart(t *testing.T) {
+	for _, path := range []string{"messages", "native"} {
+		t.Run(path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				body := &semanticEventClockReader{now: start, at: []time.Duration{0, 100 * time.Millisecond, 400 * time.Millisecond, 600 * time.Millisecond, 900 * time.Millisecond}, events: []string{
+					`{"type":"ping"}`,
+					`{"type":"message_start","message":{"id":"msg_test","role":"assistant","content":[],"usage":{"input_tokens":3}}}`,
+					`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"thinking"}}`,
+					`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
+					`{"type":"message_stop"}`,
+				}}
+				client, _ := gin.CreateTestContext(httptest.NewRecorder())
+				client.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+				resp := &http.Response{StatusCode: 200, Header: make(http.Header), Body: body}
+				account := newAnthropicOAuthAccountForPartialUsageTest()
+				var result *streamingResult
+				var err error
+				if path == "native" {
+					result, err = (&OpenAIGatewayService{cfg: &config.Config{}}).relayAnthropicStream(context.Background(), resp, client, account, "model", "model", start, false)
+				} else {
+					result, err = newForwardPartialUsageServiceForTest(nil).handleStreamingResponse(context.Background(), resp, client, account, start, "model", "model", false)
+				}
+				require.NoError(t, err)
+				require.NotNil(t, result.firstTokenMs)
+				require.Equal(t, 100, *result.firstTokenMs)
+				require.Equal(t, 3, result.usage.InputTokens)
+				require.Equal(t, 2, result.usage.OutputTokens)
+			})
+		})
 	}
 }
 
@@ -335,8 +369,8 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamMissingTerminalP
 	account := newAnthropicAPIKeyAccountForTest()
 
 	result, err := svc.Forward(context.Background(), c, account, parsed)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "missing terminal event")
+	require.NoError(t, err)
+	require.Equal(t, upstreamSSE, rec.Body.String(), "missing terminal must not change payload")
 	require.NotNil(t, result, "透传流中断但已观测到 usage 时必须返回部分结果用于计费")
 	require.True(t, result.Stream)
 	require.Equal(t, 9, result.Usage.InputTokens)

@@ -1,6 +1,46 @@
 export default {
 
     accounts: {
+      costGuard: {
+  "title": "上游声明倍率保护",
+  "hint": "仅比较同一 Sub2API 账号接口声明的有效倍率（含峰谷）与您明确设置的上限。默认关闭，不使用账号统计倍率兜底。",
+  "enabled": "启用倍率上限保护",
+  "threshold": "有效倍率上限（×）",
+  "age": "报价最长有效时间（秒）",
+  "hysteresis": "恢复滞回（%）",
+  "resume": "倍率降至上限扣除滞回后自动解除本策略暂停",
+  "applied": "当前保护记录",
+  "held": "保护暂停中",
+  "notHeld": "未持有暂停",
+  "rate": "当前有效倍率",
+  "source": "来源",
+  "observed": "报价更新时间",
+  "boundary": "这不是利润或统一单价保护。缺失、过期、未知供应商或无法归属的多分组报价均无法判定，不新增暂停，也不自动解除已有暂停。停用只解除本策略；人工、欠费、鉴权及质量限制保持生效。",
+  "save": "单独保存保护设置",
+  "reload": "重新读取",
+  "failed": "读取或保存失败；账号可能已被修改，请重新读取后重试。",
+  "states": {
+    "disabled": "已关闭",
+    "inconclusive": "无法判定",
+    "blocked": "超限或待恢复",
+    "clear": "倍率在上限内"
+  },
+  "reasons": {
+    "disabled": "未启用",
+    "invalid_config": "配置不完整",
+    "missing_quote": "无报价",
+    "unsupported_account": "账号类型不支持",
+    "probe_disabled": "报价探测未启用",
+    "unknown_provider": "非已识别 Sub2API 来源",
+    "probe_failed": "报价探测失败",
+    "stale_quote": "报价过期或时间无效",
+    "scope_unknown": "多分组或计费归属无法确认",
+    "unknown_rate": "倍率未知或为零",
+    "exceeded_threshold": "有效倍率超过上限",
+    "awaiting_recovery": "未达到恢复条件",
+    "within_threshold": "同口径倍率在上限内"
+  }
+},
       statsRead: {"failed": "用量加载失败，请重试", "missing": "部分账号用量未返回，请重试", "retry": "重试", "updated": "更新于 {time}", "stale": "显示上次数据，尚未更新", "lifetimePending": "累计用量更新中", "lifetimeStale": "累计用量已过期", "lifetimeUnknown": "累计用量暂不可用"},
       domesticRouteAutoSchedule: '国模线路测试自动调度',
       domesticRouteAutoScheduleHint: '每小时沿此账号的出口发送一次短流式请求，可能消耗上游额度。首字低于 3 秒开启调度，达到 3 秒、超时或上游失败时关闭。暂停调度期间继续复测。',
@@ -402,6 +442,8 @@ export default {
           applyToPeers: "应用到同站点的其他账号",
           currentAccount: "当前账号",
           boundUser: "已配置用户 {id}",
+          savedAuthorization: "复用同站点已保存的授权",
+          chooseAuthorization: "选择已配置用户，或在下方填写新授权",
           preview: "预览",
           save: "验证并保存",
           wallet: "钱包余额：{amount}",
@@ -1271,6 +1313,11 @@ export default {
         longContextBillingDesc: '默认关闭。仅当该账号的上游会按模型阈值收取 OpenAI API 长上下文费率时开启。',
         ultrafastBilling: 'UltraFast 档位计费',
         ultrafastBillingDesc: '默认关闭。开启后识别上游响应中的 service_tier；ultrafast 按模型标准价及 UltraFast 倍率计费，包含缓存读写。GPT-6.2 Sol/Astra 在 2027-03-01 00:00（太平洋时间）前为 3 倍，之后为 6 倍；其他模型默认 6 倍，渠道覆盖和免费 UltraFast 设置仍生效。未返回档位时按请求档位结算；关闭本开关不免除显式 UltraFast 请求的溢价，也不强制上游加速。',
+        ignoreDefaultServiceTierDowngrade: '忽略上游 default 档位降级',
+        ignoreDefaultServiceTierDowngradeDesc:
+          '默认关闭。仅对自定义地址生效。若 Codex 中转始终回显 service_tier=default，开启后按出站 Fast / Ultrafast 档位计费。仍接受显式 flex 降级，不会升档。直连 OpenAI 官方 API 时始终按实际档位结算。',
+        ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
+          '检测到自定义 Base URL：如果该上游后端为第三方或自建 Codex 账号池，建议开启此开关，避免 Fast / Ultrafast 请求被降级按 Standard 计费。',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           '默认关闭。开启后可启用 responses_websockets_v2 协议能力（受网关全局开关与账号类型开关约束）。',
@@ -1485,6 +1532,14 @@ export default {
       searchModels: '搜索模型...',
       noMatchingModels: '没有匹配的模型',
       batchUpstream: {
+        sharedDraftHint: '这是共用替换草稿，不是各账号已保存的白名单。勾选此字段会替换全部目标账号的模型限制；空草稿需确认后才会清空限制。',
+        clearTitle: '清空 {count} 个账号的模型限制？',
+        clearMessage: '共用草稿为空。确认后将把全部 {count} 个目标账号已保存的模型映射替换为空，包括上游同步保存的白名单。空映射表示支持所有模型。取消可保留已保存的限制。',
+        clearConfirm: '确认清空全部目标的限制',
+        statusTitle: '上游模型同步批次',
+        pageProgress: '上游模型同步 · 共 {total} 个账号 · 待处理 {pending} · 已提交 {submitted} · 已保存 {saved} · 已是最新 {unchanged} · 失败 {failed} · 未启动 {stopped}',
+        results: '查看本批账号及结果',
+        frozenHint: '这里显示原批次账号，与当前表格选区无关。离开或刷新账号页会停止排队，已提交的请求仍可能保存。',
         stop: '停止排队',
         retry: '仅重试失败账号',
         submitted: '已提交',
@@ -1495,9 +1550,11 @@ export default {
         account_changed: '同步期间账号已变更',
         unverified_catalog: '没有已验证的上游目录',
         unknown: '重试前请核对账号状态',
-        draining: '正在等待上一轮已提交的账号完成。',
+        draining: '上一批账号仍在同步，请等待完成后再启动新一批。',
         start: '批量同步上游模型',
-        hint: '按选中账号各自已保存的连接立即同步白名单，保留有效别名。空目录或不支持同步时保留原白名单。停止或关闭只停止排队，已提交请求仍可能保存。其他编辑需单独提交。',
+        hint: '点击后逐账号同步并保存白名单。可以直接关闭编辑窗口，同步会在当前账号页继续，无需点击「批量更新」。',
+        policyHint: '上游目录为空或账号不支持同步时，会保留原白名单。选择「停止排队」时，已提交的请求仍可能保存。',
+        summary: '上游模型同步完成：已保存 {saved} 个账号，已是最新 {unchanged} 个，失败 {failed} 个，未启动 {stopped} 个。',
         saved: '已保存',
         failed: '失败',
         pending: '待处理',
@@ -1523,6 +1580,11 @@ export default {
       modelCount: '{count} 个模型',
       poolMode: '池模式',
       poolModeHint: '上游为账号池时启用，错误不标记本地账号状态',
+      poolErrorGuard: {
+        title: '错误率阈值', threshold_percent: '达到错误率（%）', window_minutes: '统计窗口（分钟）', min_samples: '最小样本数',
+        hint: '达到阈值且样本足够时，自动将此账号标记为异常，停止所有分组的新调度。合并同站节点的上游 HTTP 调用结果；包含可识别的流内错误，排除客户取消和明确的参数错误。保留在途请求，不重发透传请求；清除异常后重新统计。原生 WebSocket 不计入。',
+        invalid: '错误率须为 0.01–100（最多两位小数），窗口为 1–60 分钟，最小样本数为 2–10000 的整数。'
+      },
       poolModeInfo:
         '启用后，上游 429/403/401 错误将自动重试而不标记账号限流或错误，适用于上游指向另一个 sub2api 实例的场景。',
       poolModeRetryCount: '同账号重试次数',
@@ -1664,6 +1726,10 @@ export default {
         title: '未分类 Grok 403 后保持调度',
         hint: '默认关闭。开启后，未分类的推理 403 不再触发默认 30 分钟全账号暂停或健康惩罚，每次请求最多尝试一个备用账号。明确的凭据撤销、封禁、资格拒绝、内容、计费/配额处理及管理员规则仍然生效。'
       },
+      grokSkipServerErrorPause: {
+        title: 'Grok 上游 5xx 后保持调度',
+        hint: '默认关闭。开启后，Grok 上游偶发的 5xx 服务端错误（例如 Internal error during token generation）不再触发默认 2 分钟全账号暂停，本次请求照常切换其他账号重试。空输出、模型容量/过载、限流、计费/配额、凭据错误及管理员规则仍按原规则处理。'
+      },
       grokClientToolCache: {
         title: '客户端工具缓存（可能改变自动工具选择）',
         hint: '仅对已识别为 Free 的 Grok OAuth 账号生效，默认会为 Codex、Trae 等客户端函数工具请求启用上游提示缓存；如不接受自动工具选择行为，可关闭此开关退出。'
@@ -1776,6 +1842,9 @@ export default {
           idleTimeoutHint: '会话空闲超时后自动释放'
         },
         rpmLimit: {
+          strictBaseRpmHint: '每分钟最大请求数，留空使用 200；关闭开关可取消限制。',
+          invalidLimit: 'RPM 限制须为 0–10000 的整数',
+          editOpenaiHint: '单账号每分钟请求上限，未配置时默认 0（关闭）。保存后生效；达到上限暂停调度，下一分钟自动恢复。',
           label: 'RPM 限制',
           hint: '限制每分钟请求数量，保护上游账号',
           openaiHint: '仅限制 OpenAI OAuth：按自然分钟计数，达到上限后暂停调度，下一分钟自动恢复；粘性请求也受限，已准入的失败请求不退还次数。',
@@ -1856,6 +1925,8 @@ export default {
         adjustment: '探针惩罚补差',
       },
       costMultiplierHint: '默认 0.1，跟随上游自动更新，关闭后可手填实际成本，不影响账单。',
+      modelWhitelistAutoSync: '自动同步模型白名单',
+      modelWhitelistAutoSyncHint: '允许账号列表自动刷新时同步上游模型。关闭后保留手工白名单；手动同步仍可使用。新建账号指定白名单时默认关闭。',
       costMultiplierAutoSync: '跟随上游',
       costMultiplierInvalid: '成本倍率必须是 0 到 1000000 之间的有效数字。',
       billingRateMultiplierHint: '0 表示不计费，仅影响账号计费',
@@ -2256,6 +2327,7 @@ export default {
       },
       // Gemini specific (platform-wide)
       gemini: {
+    upstreamProtocol: { title: '上游协议', hint: '保留 Gemini 平台归属，按上游实际接口转换请求和响应。非原生协议不支持显式缓存、Google 托管工具和生成音视频。', adaptiveHint: '仅填写上游实际支持的协议地址。优先匹配入站协议，否则依次使用 Chat Completions、Responses、Messages、Gemini。留空表示不支持；countTokens 在转换路径上为本地估算。' },
         helpButton: '使用帮助',
         helpDialog: {
           title: 'Gemini 使用指南',
@@ -2508,6 +2580,27 @@ export default {
         emptyResponse: '模型返回为空',
         invalidHtml: '模型没有返回可展示的独立 HTML',
         modeQuestion: '题目测试',
+        persistent: {
+          tab: 'Persistent 探针',
+          intro: '向当前账号的所选 Codex 模型发送一次短请求，检测它是否接受 Persistent 对应的推理参数。请求可能消耗上游额度。',
+          hint: '拒绝不等于降智：模型本身可能不支持 disabled。请在同一时段、同一入口用对照账号测试同一个上游模型；只有对照能接受而待测账号反复拒绝时，才提示可能存在账号级差异。检测不改变调度。',
+          start: '检测 Persistent 能力',
+          running: '正在等待上游结果…',
+          accepted: '本次请求接受 disabled 并正常完成',
+          rejected: '本次请求明确拒绝 disabled',
+          inconclusive: '无法判断',
+          unsupported_account: '仅适用于使用原生 Codex 通道的 OpenAI 订阅账号。',
+          model_scope: '账号未放行所选模型，未发送请求。',
+          unavailable: '探针服务不可用。',
+          proxy: '账号代理不可用，未发送请求。',
+          auth: '未能取得账号认证信息。',
+          transport: '传输失败、超时或响应超出限制。',
+          upstream: '上游未返回目标参数错误。',
+          stream: '未收到可判定的完成或失败事件。',
+          requestFailed: '检测请求未完成，请稍后重试。',
+          modelHint: '选择或输入要测试的模型；请用同一个上游模型作对照。',
+          upstreamModel: '探测的上游模型',
+        },
         modeProbe: '探针测试',
         probe: {
           intro: '只发两句极短的请求，几秒出结论：先裸发打一张门票，再带这张票续接一发，上游回了新门票就判为降智。',

@@ -442,7 +442,15 @@ export async function resetPlatformQuotaWindow(
   return data
 }
 
+export async function getLiveUsage(userIds: number[], signal?: AbortSignal): Promise<{ snapshots: Record<number, UserDisplaySnapshot> }> {
+  const { data } = await apiClient.get('/admin/users/live-usage', {
+    params: { user_ids: userIds.join(',') }, signal, timeout: 5000
+  })
+  return data
+}
+
 export const usersAPI = {
+  getLiveUsage,
   list,
   getById,
   create,

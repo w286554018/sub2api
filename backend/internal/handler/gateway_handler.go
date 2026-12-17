@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkgerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/kiro"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -33,6 +35,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
 
@@ -188,7 +191,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	defer h.maybeLogCompatibilityFallbackMetrics(reqLog)
 
 	// 读取请求体
-	body, err := readLenientJSONRequestBodyWithPrealloc(c.Request, h.cfg)
+	body, originalDecodedPayload, err := pkghttputil.ReadJSONRequestBodyWithOriginal(c.Request, gatewayMaxBodySize(h.cfg))
 	if err != nil {
 		if handleRequestBodyReadError(c, reqLog, err) {
 			return
@@ -198,6 +201,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 
+	if captured, ok := pkghttputil.OriginalMessagesPayload(c.Request.Context()); ok {
+		originalDecodedPayload = captured.Decoded
+	}
 	if len(body) == 0 {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
 		return
@@ -226,6 +232,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		respondOpenAIReasoningEffortPolicyError(c, err, h.errorResponse)
 		return
 	} else if changed {
+		reasoningPolicyRewrites = true
 		if err := parsedReq.ReplaceBody(policyBody); err != nil {
 			reqLog.Warn("gateway.reasoning_effort_policy_parse_failed", zap.Error(err))
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply reasoning effort policy")
@@ -302,8 +309,15 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	// 获取订阅信息（可能为nil）- 提前获取用于后续检查
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 
+	// Before selection, suppress pings only when every authorized candidate is
+	// explicitly opted in. Mixed/unknown sets retain live compatibility timing.
+	userQueueStream := reqStream
+	if reqStream && h.concurrencyHelper.pingInterval > 0 && h.gatewayService.MessagesAdmissionWithoutPings(c.Request.Context(), apiKey.GroupID, reqModel) {
+		userQueueStream = false
+	}
+
 	// 1. 首先获取用户并发槽位
-	userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, apiKey.ID, apiKey.ConcurrencyLimit, reqStream, &streamStarted)
+	userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, apiKey.ID, apiKey.ConcurrencyLimit, userQueueStream, &streamStarted)
 	if err != nil {
 		reqLog.Warn("gateway.user_slot_acquire_failed", zap.Error(err))
 		h.handleConcurrencyError(c, err, "user", streamStarted)
@@ -664,6 +678,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 使用量记录通过有界 worker 池提交，避免请求热路径创建无界 goroutine。
 			// ForceCacheBilling 提前拍成标量，避免 worker 闭包保活 failover 状态里的响应体。
 			forceCacheBilling := fs.ForceCacheBilling
+			service.ConfirmGroupRouteServed(c.Request.Context(), apiKey)
 			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 			sessionID := service.ExtractClientSessionID(c)
 			channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
@@ -937,7 +952,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 
 			// 检查请求拦截（预热请求、SUGGESTION MODE等）
-			if account.IsInterceptWarmupEnabled() {
+			if !truePassthrough && account.IsInterceptWarmupEnabled() {
 				interceptType := detectInterceptType(body, reqModel, parsedReq.MaxTokens, isClaudeCodeClient)
 				if interceptType != InterceptTypeNone {
 					if selection.Acquired && selection.ReleaseFunc != nil {
@@ -992,7 +1007,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					account.ID,
 					selection.WaitPlan.MaxConcurrency,
 					selection.WaitPlan.Timeout,
-					reqStream,
+					reqStream && !truePassthrough,
 					&streamStarted,
 				)
 				if err != nil {
@@ -1052,7 +1067,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				// 串行模式：获取锁 + RPM 延迟 + 释放（当前行为不变）
 				baseRPM := account.GetBaseRPM()
 				release, qErr := h.userMsgQueueHelper.AcquireWithWait(
-					c, account.ID, baseRPM, reqStream, &streamStarted,
+					c, account.ID, baseRPM, reqStream && !truePassthrough, &streamStarted,
 					h.cfg.Gateway.UserMessageQueue.WaitTimeout(),
 					reqLog,
 				)
@@ -1070,7 +1085,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				// 软性限速：仅施加 RPM 自适应延迟，不阻塞并发
 				baseRPM := account.GetBaseRPM()
 				if tErr := h.userMsgQueueHelper.ThrottleWithPing(
-					c, account.ID, baseRPM, reqStream, &streamStarted,
+					c, account.ID, baseRPM, reqStream && !truePassthrough, &streamStarted,
 					h.cfg.Gateway.UserMessageQueue.WaitTimeout(),
 					reqLog,
 				); tErr != nil {
@@ -1094,6 +1109,15 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 注入回调到 ParsedRequest：使用外层 wrapper 以便提前清理 AfterFunc
 			attemptParsedReq.OnUpstreamAccepted = queueRelease
 			// ===== 用户消息串行队列 END =====
+			if rejectBlockedSession() {
+				if queueRelease != nil {
+					queueRelease()
+				}
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				return
+			}
 
 			// 渠道模型映射只作用于本次账号尝试，避免 failover 后污染原始 ParsedRequest。
 			// 池请求按选中平台的渠道映射（attempt 策略产出，platform-scoped）派生，
@@ -1110,11 +1134,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					return
 				}
 			}
-			// Bedrock CC 兼容：清理 body 专有字段 + 过滤 anthropic-beta header，适用于所有转发路径
-			if err := attemptParsedReq.ReplaceBody(h.gatewayService.ApplyBedrockCCCompat(c, attemptParsedReq.Body.Bytes(), attemptParsedReq.Model, account, apiKey.GroupID)); err != nil {
-				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-				return
-			}
+
 			attemptBody := attemptParsedReq.Body.Bytes()
 
 			// 转发请求 - 根据账号平台分流
@@ -1146,6 +1166,18 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			canCrossFamilyDispatch := compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey)
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
+			if truePassthrough && c.Writer.Written() {
+				if queueRelease != nil {
+					queueRelease()
+				}
+				if accountReleaseFunc != nil {
+					accountReleaseFunc()
+				}
+				// A previous compatibility attempt may already have sent a prelude.
+				// Refuse a new POST instead of mixing it with a passthrough response.
+				h.handleStreamingAwareError(c, http.StatusBadGateway, "api_error", "Cannot begin Anthropic passthrough after the response has started", true)
+				return
+			}
 			writerSizeBeforeForward := c.Writer.Size()
 			var probeResponse *probePenaltyResponse
 			if account.ProbePenaltyMinimum() > 0 {
@@ -1224,6 +1256,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
+			if delegated {
+				h.recordDelegatedCyberPolicyIfMarked(c, currentAPIKey, account, currentSubscription, reqModel, err != nil, attemptBody, clientRequestedUsageFields(c, billingChannelMapping, reqModel, ""))
+			}
 			if service.IsUpstreamModerationDenied(err) {
 				return
 			}
@@ -1231,7 +1266,34 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 提交 usage 记录。成功路径与"流中断但 Forward 已观测到 usage 的部分结果"
 			// 错误路径共用：后者若不入账，上游已计量的请求会完全漏记漏计费（#5148）。
 			submitForwardUsage := func(result *service.ForwardResult) {
+				if result == nil {
+					return
+				}
+				if result.UsageUnavailable || result.UsageIncomplete || (result.UpstreamHTTPStatus != 0 && (result.UpstreamHTTPStatus < 200 || result.UpstreamHTTPStatus >= 300)) {
+					service.InflightReservationFromContext(c.Request.Context()).HoldUntilExpiry()
+					reqLog.Error("gateway.upstream_usage_unsettled", zap.Int64("account_id", account.ID), zap.String("upstream_request_id", result.RequestID), zap.Int("upstream_status", result.UpstreamHTTPStatus), zap.Any("observed_usage", result.PassthroughUsage), zap.Bool("usage_incomplete", result.UsageIncomplete))
+					return
+				}
+
 				h.apiKeyService.ObserveClaudeGroupAntiDistillationUsage(c.Request.Context(), currentAPIKey, account, result, err, body)
+				if delegatedResult != nil {
+					quotaPlatform := service.QuotaPlatform(c.Request.Context(), currentAPIKey)
+					if isPoolAttempt {
+						quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, currentAPIKey)
+					}
+					h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+						Result:             delegatedResult,
+						APIKey:             currentAPIKey,
+						Account:            account,
+						Subscription:       currentSubscription,
+						QuotaPlatform:      quotaPlatform,
+						PricingAt:          pricingAt,
+						RequestPayloadHash: service.HashUsageRequestPayload(attemptBody),
+						ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
+						LogComponent:       "handler.gateway.messages",
+					})
+					return
+				}
 				// 捕获请求信息（用于异步记录，避免在 goroutine 中访问 gin.Context）
 				userAgent := c.GetHeader("User-Agent")
 				clientIP := ip.GetClientIP(c)
@@ -1263,6 +1325,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, currentAPIKey)
 				}
 				sessionID := service.ExtractClientSessionID(c)
+				channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
 				record := func(ctx context.Context) error {
 					return h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 						Result:             result,
@@ -1280,7 +1343,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						RequestPayloadHash: requestPayloadHash,
 						ForceCacheBilling:  forceCacheBilling,
 						APIKeyService:      h.apiKeyService,
-						ChannelUsageFields: clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel),
+						ChannelUsageFields: channelUsageFields,
 					})
 				}
 				if probeResponse != nil && err == nil {
@@ -1303,6 +1366,14 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 
 			if err != nil {
+				if c.GetBool("anthropic_payload_passthrough") {
+					if result != nil {
+						submitForwardUsage(result)
+					}
+					reqLog.Warn("gateway.passthrough_terminated", zap.Int64("account_id", account.ID), zap.Bool("client_canceled", c.Request.Context().Err() != nil))
+					return
+				}
+
 				// Beta policy block: return 400 immediately, no failover
 				var betaBlockedErr *service.BetaBlockedError
 				if errors.As(err, &betaBlockedErr) {
@@ -1480,6 +1551,10 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		defer release()
 	}
 
+	if _, ok := c.Get("oauth.principal"); ok {
+		h.multiGroupModels(c, []*service.APIKey{apiKey})
+		return
+	}
 	if groups, ok := middleware2.GetModelListingGroups(c); ok {
 		if apiKey != nil && apiKey.ConcurrencyLimit > 0 {
 			var err error
@@ -1564,6 +1639,10 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	// Fallback to default models
+	if platform == service.PlatformMiMo || platform == service.PlatformDoubao || platform == service.PlatformHunyuan {
+		writeModelsList(c, platform, service.DefaultModelIDsForPlatform(platform))
+		return
+	}
 	if platform == service.PlatformOpenAI {
 		writeModelsListResponse(c, openai.DefaultModels)
 		return
@@ -2035,27 +2114,65 @@ func (h *GatewayHandler) Usage(c *gin.Context) {
 		return
 	}
 
-	// Best-effort: 获取用量统计（按当前 API Key 过滤），失败不影响基础响应
-	usageData := h.buildUsageData(ctx, apiKey.ID)
-	dailyUsage := h.buildAPIKeyDailyUsage(c, subject.UserID, apiKey.ID, days)
-
-	// Best-effort: 获取模型统计
-	var modelStats any
-	if h.usageService != nil {
-		if stats, err := h.usageService.GetAPIKeyModelStats(ctx, apiKey.ID, startTime, endTime); err == nil && len(stats) > 0 {
-			modelStats = stats
-		}
-	}
-
-	// 判断模式: key 有总额度或速率限制 → quota_limited，否则 → unrestricted
-	isQuotaLimited := apiKey.Quota > 0 || apiKey.HasRateLimits()
-
-	if isQuotaLimited {
-		h.usageQuotaLimited(c, ctx, apiKey, usageData, dailyUsage, modelStats)
+	if h.usageRequestEnded(c) {
 		return
 	}
 
-	h.usageUnrestricted(c, ctx, apiKey, subject, usageData, dailyUsage, modelStats)
+	// Resolve live wallet/quota information before optional history queries.
+	var resp gin.H
+	if apiKey.Quota > 0 || apiKey.HasRateLimits() {
+		resp = h.buildUsageQuotaResponse(ctx, apiKey)
+	} else {
+		var err error
+		resp, err = h.buildUsageUnrestrictedResponse(c, ctx, apiKey, subject)
+		if err != nil {
+			if !h.usageRequestEnded(c) {
+				h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to get user info")
+			}
+			return
+		}
+	}
+	if h.usageRequestEnded(c) {
+		return
+	}
+
+	// All optional statistics share one budget. Its expiry must not cancel
+	// the parent request or the live balance/limit reads above. Repository SQL
+	// uses this context directly; no detached queries or per-request workers.
+	statsCtx, cancelStats := context.WithTimeout(ctx, time.Second)
+	defer cancelStats()
+	if usageData := h.buildUsageData(statsCtx, apiKey.ID); usageData != nil {
+		resp["usage"] = usageData
+	}
+	if statsCtx.Err() == nil {
+		if dailyUsage := h.buildAPIKeyDailyUsage(statsCtx, c, subject.UserID, apiKey.ID, days); dailyUsage != nil {
+			resp["daily_usage"] = dailyUsage
+		}
+	}
+	if statsCtx.Err() == nil && h.usageService != nil {
+		if stats, err := h.usageService.GetAPIKeyModelStats(statsCtx, apiKey.ID, startTime, endTime); err == nil && len(stats) > 0 {
+			resp["model_stats"] = stats
+		}
+	}
+	if h.usageRequestEnded(c) {
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// usageRequestEnded preserves client cancellation attribution without emitting
+// a misleading user lookup error after the client has already gone away.
+func (h *GatewayHandler) usageRequestEnded(c *gin.Context) bool {
+	err := c.Request.Context().Err()
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		service.MarkOpsClientCancellation(c, false)
+	} else {
+		h.errorResponse(c, http.StatusGatewayTimeout, "api_error", "Usage request deadline exceeded")
+	}
+	return true
 }
 
 // parseUsageDateRange 解析 start_date / end_date query params，默认返回近 30 天范围
@@ -2113,20 +2230,20 @@ func (h *GatewayHandler) buildUsageData(ctx context.Context, apiKeyID int64) gin
 	}
 }
 
-func (h *GatewayHandler) buildAPIKeyDailyUsage(c *gin.Context, userID, apiKeyID int64, days int) any {
+func (h *GatewayHandler) buildAPIKeyDailyUsage(ctx context.Context, c *gin.Context, userID, apiKeyID int64, days int) any {
 	if h.usageService == nil {
 		return nil
 	}
 	startTime, endTime := apiKeyDailyUsageRange(days, c.Query("timezone"))
-	stats, err := h.usageService.GetAPIKeyDailyUsage(c.Request.Context(), userID, apiKeyID, startTime, endTime)
+	stats, err := h.usageService.GetAPIKeyDailyUsage(ctx, userID, apiKeyID, startTime, endTime)
 	if err != nil {
 		return nil
 	}
 	return stats
 }
 
-// usageQuotaLimited 处理 quota_limited 模式的响应
-func (h *GatewayHandler) usageQuotaLimited(c *gin.Context, ctx context.Context, apiKey *service.APIKey, usageData gin.H, dailyUsage any, modelStats any) {
+// buildUsageQuotaResponse builds live key limits before optional statistics.
+func (h *GatewayHandler) buildUsageQuotaResponse(ctx context.Context, apiKey *service.APIKey) gin.H {
 	resp := gin.H{
 		"mode":    "quota_limited",
 		"isValid": apiKey.Status == service.StatusAPIKeyActive || apiKey.Status == service.StatusAPIKeyQuotaExhausted || apiKey.Status == service.StatusAPIKeyExpired,
@@ -2205,21 +2322,11 @@ func (h *GatewayHandler) usageQuotaLimited(c *gin.Context, ctx context.Context, 
 		resp["days_until_expiry"] = apiKey.GetDaysUntilExpiry()
 	}
 
-	if usageData != nil {
-		resp["usage"] = usageData
-	}
-	if dailyUsage != nil {
-		resp["daily_usage"] = dailyUsage
-	}
-	if modelStats != nil {
-		resp["model_stats"] = modelStats
-	}
-
-	c.JSON(http.StatusOK, resp)
+	return resp
 }
 
-// usageUnrestricted 处理 unrestricted 模式的响应（向后兼容）
-func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, apiKey *service.APIKey, subject middleware2.AuthSubject, usageData gin.H, dailyUsage any, modelStats any) {
+// buildUsageUnrestrictedResponse preserves subscription and wallet response fields.
+func (h *GatewayHandler) buildUsageUnrestrictedResponse(c *gin.Context, ctx context.Context, apiKey *service.APIKey, subject middleware2.AuthSubject) (gin.H, error) {
 	// 订阅模式
 	if apiKey.Group != nil && apiKey.Group.IsSubscriptionType() {
 		resp := gin.H{
@@ -2246,24 +2353,13 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 			}
 		}
 
-		if usageData != nil {
-			resp["usage"] = usageData
-		}
-		if dailyUsage != nil {
-			resp["daily_usage"] = dailyUsage
-		}
-		if modelStats != nil {
-			resp["model_stats"] = modelStats
-		}
-		c.JSON(http.StatusOK, resp)
-		return
+		return resp, nil
 	}
 
 	// 余额模式
 	latestUser, err := h.userService.GetByID(ctx, subject.UserID)
 	if err != nil {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to get user info")
-		return
+		return nil, err
 	}
 
 	resp := gin.H{
@@ -2274,16 +2370,7 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		"unit":      "USD",
 		"balance":   latestUser.Balance,
 	}
-	if usageData != nil {
-		resp["usage"] = usageData
-	}
-	if dailyUsage != nil {
-		resp["daily_usage"] = dailyUsage
-	}
-	if modelStats != nil {
-		resp["model_stats"] = modelStats
-	}
-	c.JSON(http.StatusOK, resp)
+	return resp, nil
 }
 
 // calculateSubscriptionRemaining 计算订阅剩余可用额度
@@ -3029,6 +3116,10 @@ func (h *GatewayHandler) maybeLogCompatibilityFallbackMetrics(reqLog *zap.Logger
 }
 
 func (h *GatewayHandler) submitUsageRecordTask(parent context.Context, task service.UsageRecordTask) {
+	if service.TeamRequestFromContext(parent).Personal() {
+		h.submitMandatoryUsageRecordTask(parent, task)
+		return
+	}
 	if task == nil {
 		return
 	}

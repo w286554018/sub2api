@@ -1,8 +1,8 @@
 <template>
-  <AppLayout>
+  <component :is="embedded ? 'section' : AppLayout">
     <div class="mx-auto max-w-2xl space-y-6">
       <!-- Current Balance Card -->
-      <div class="card overflow-hidden">
+      <div v-if="!embedded" class="card overflow-hidden">
         <div class="bg-gradient-to-br from-primary-500 to-primary-600 px-6 py-8 text-center">
           <div
             class="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm"
@@ -211,6 +211,10 @@
           </h2>
         </div>
         <div class="p-6">
+          <div v-if="historyError" class="mb-4 rounded-xl border border-red-300 p-4 text-sm text-red-700 dark:text-red-300" role="alert">
+            {{ t('redeem.historyLoadFailed') }}
+            <button class="btn btn-secondary ml-2" :disabled="loadingHistory" @click="fetchHistory(historyPage)">{{ t('common.tryAgain') }}</button>
+          </div>
           <!-- Loading State -->
           <div v-if="loadingHistory" class="flex items-center justify-center py-8">
             <svg class="h-6 w-6 animate-spin text-primary-500" fill="none" viewBox="0 0 24 24">
@@ -330,7 +334,7 @@
           </div>
 
           <!-- Empty State -->
-          <div v-else class="empty-state py-8">
+          <div v-else-if="!historyError" class="empty-state py-8">
             <div
               class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gray-100 dark:bg-dark-800"
             >
@@ -369,11 +373,11 @@
         </div>
       </div>
     </div>
-  </AppLayout>
+  </component>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import UserAutoCredit from '@/components/user/UserAutoCredit.vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -387,6 +391,7 @@ import LotteryRechargeNotice from '@/components/lottery/LotteryRechargeNotice.vu
 import Icon from '@/components/icons/Icon.vue'
 import { formatDateTime } from '@/utils/format'
 
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const { t } = useI18n()
 const authStore = useAuthStore()
 const appStore = useAppStore()
@@ -411,6 +416,7 @@ const errorMessage = ref('')
 // History data
 const history = ref<RedeemHistoryItem[]>([])
 const loadingHistory = ref(false)
+const historyError = ref(false)
 const historyPage = ref(1)
 const historyPageSize = ref(20)
 const historyPageSizeOptions: SelectOption[] = [20, 50, 100].map((size) => ({
@@ -419,6 +425,7 @@ const historyPageSizeOptions: SelectOption[] = [20, 50, 100].map((size) => ({
 }))
 const historyTotal = ref(0)
 let historyRequest = 0
+onBeforeUnmount(() => { historyRequest++ })
 let loadedHistoryPageSize = 20
 const contactInfo = ref('')
 
@@ -469,6 +476,7 @@ const fetchHistory = async (page = 1) => {
   const request = ++historyRequest
   const pageSize = historyPageSize.value
   loadingHistory.value = true
+  historyError.value = false
   try {
     const result = await redeemAPI.getHistory(page, pageSize)
     if (request !== historyRequest) return
@@ -479,6 +487,7 @@ const fetchHistory = async (page = 1) => {
     loadedHistoryPageSize = pageSize
   } catch (error) {
     if (request !== historyRequest) return
+    historyError.value = true
     historyPageSize.value = loadedHistoryPageSize
     appStore.showError(t('redeem.historyLoadFailed'))
     console.error('Failed to fetch history:', error)

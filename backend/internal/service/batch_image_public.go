@@ -78,9 +78,11 @@ type BatchImageReferenceInput struct {
 }
 
 type BatchImageOwner struct {
-	UserID   int64
-	APIKeyID int64
-	GroupID  *int64
+	TeamID       *int64
+	AgentPricing *AgentBillingSnapshot
+	UserID       int64
+	APIKeyID     int64
+	GroupID      *int64
 }
 
 type BatchImagePublicService struct {
@@ -242,6 +244,9 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 			return nil, err
 		}
 	}
+	if err := checkAccountModerationHook(ctx, account.ID); err != nil {
+		return nil, err
+	}
 	pricingSnapshot, err := s.resolvePricingSnapshot(ctx, owner, normalized, provider.Name(), account)
 	if err != nil {
 		return nil, err
@@ -265,7 +270,8 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	holdID := BatchImageHoldRequestID(batchID)
 	holdAmount := pricingSnapshot.HoldAmount
 	job, err := s.Repo.CreateBatchImageJob(ctx, CreateBatchImageJobParams{
-		BatchID:                 batchID,
+		BatchID: batchID,
+		TeamID:  owner.TeamID, AgentPricing: owner.AgentPricing,
 		UserID:                  owner.UserID,
 		APIKeyID:                &apiKeyID,
 		AccountID:               &accountID,
@@ -978,8 +984,15 @@ func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, gro
 	if s.AccountRepo == nil {
 		return nil, ErrBatchImageNoAccountAvailable
 	}
-	if groupID != nil && *groupID > 0 {
-		return s.AccountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
+	var accounts []Account
+	var err error
+	switch {
+	case groupID != nil && *groupID > 0:
+		accounts, err = s.AccountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
+	case s.Config.SimpleModeGroupIsolationEnabled():
+		accounts, err = s.AccountRepo.ListSchedulableUngroupedByPlatform(ctx, platform)
+	default:
+		accounts, err = s.AccountRepo.ListSchedulableByPlatform(ctx, platform)
 	}
 	if s.Config.SimpleModeGroupIsolationEnabled() {
 		return s.AccountRepo.ListSchedulableUngroupedByPlatform(ctx, platform)
@@ -1081,6 +1094,9 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 	}
 	if accountMultiplier < 0 {
 		accountMultiplier = 0
+	}
+	if owner.AgentPricing != nil {
+		groupMultiplier *= owner.AgentPricing.SellMultiplier
 	}
 	standardUnitPrice := unit * groupMultiplier * accountMultiplier
 	billableUnitPrice := standardUnitPrice * discountMultiplier

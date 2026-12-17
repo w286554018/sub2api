@@ -399,7 +399,9 @@ type ResponsesText struct {
 // ResponsesInputItem is one item in the Responses API input array.
 // The Type field determines which other fields are populated.
 type ResponsesInputItem struct {
-	FileID string `json:"file_id,omitempty"`
+	// Only the Chat-to-Anthropic bridge populates this extension.
+	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+	FileID       string                 `json:"file_id,omitempty"`
 	// Common
 	Type string `json:"type,omitempty"` // "message" for role-based messages
 
@@ -491,6 +493,7 @@ type ResponsesContentPart struct {
 
 // ResponsesTool describes a tool in the Responses API.
 type ResponsesTool struct {
+	CacheControl        *AnthropicCacheControl `json:"cache_control,omitempty"`
 	deepSeekDeclaration json.RawMessage
 	Type                string          `json:"type"` // "function" | "custom" | "web_search" | "x_search" | "local_shell" etc.
 	Name                string          `json:"name,omitempty"`
@@ -896,10 +899,11 @@ type ChatCompletionsRequest struct {
 	// Reasoning accepts the Responses-style nested form ({"reasoning":{"effort":...}})
 	// that some Chat clients send. EffectiveReasoningEffort gives the nested
 	// value precedence, matching inbound accounting, without mutating either field.
-	Reasoning      *ChatReasoning  `json:"reasoning,omitempty"`
-	ServiceTier    string          `json:"service_tier,omitempty"`
-	Stop           json.RawMessage `json:"stop,omitempty"` // string or []string
-	ResponseFormat json.RawMessage `json:"response_format,omitempty"`
+	Reasoning        *ChatReasoning  `json:"reasoning,omitempty"`
+	ServiceTier      string          `json:"service_tier,omitempty"`
+	Stop             json.RawMessage `json:"stop,omitempty"` // string or []string
+	ResponseFormat   json.RawMessage `json:"response_format,omitempty"`
+	WebSearchOptions json.RawMessage `json:"web_search_options,omitempty"`
 
 	// Legacy function calling (deprecated but still supported)
 	Functions    []ChatFunction  `json:"functions,omitempty"`
@@ -961,14 +965,22 @@ type ChatMessage struct {
 	FunctionCall *ChatFunctionCall `json:"function_call,omitempty"`
 }
 
+// ChatInputAudio carries a base64 recording, not a data URL.
+type ChatInputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
 // ChatContentPart is a typed content part in a multi-modal message.
 type ChatContentPart struct {
-	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
-	Type                  string          `json:"type"` // "text" | "image_url" | "file"
-	Text                  string          `json:"text,omitempty"`
-	ImageURL              *ChatImageURL   `json:"image_url,omitempty"`
-	File                  *ChatFile       `json:"file,omitempty"`
-	FileID                string          `json:"file_id,omitempty"`
+	InputAudio            *ChatInputAudio        `json:"input_audio,omitempty"`
+	CacheControl          *AnthropicCacheControl `json:"cache_control,omitempty"`
+	PromptCacheBreakpoint json.RawMessage        `json:"prompt_cache_breakpoint,omitempty"`
+	Type                  string                 `json:"type"` // "text" | "image_url" | "file"
+	Text                  string                 `json:"text,omitempty"`
+	ImageURL              *ChatImageURL          `json:"image_url,omitempty"`
+	File                  *ChatFile              `json:"file,omitempty"`
+	FileID                string                 `json:"file_id,omitempty"`
 }
 
 // ChatImageURL contains the URL for an image content part.
@@ -986,6 +998,7 @@ type ChatFile struct {
 
 // ChatTool describes a tool available to the model.
 type ChatTool struct {
+	CacheControl        *AnthropicCacheControl `json:"cache_control,omitempty"`
 	deepSeekDeclaration json.RawMessage
 	Type                string        `json:"type"` // "function" | "web_search" | "code_execution" | "x_search" | "deepseek_web_search" | "deepseek_read_url"
 	Function            *ChatFunction `json:"function,omitempty"`
@@ -1004,19 +1017,22 @@ type ChatTool struct {
 
 // ChatFunction describes a function tool definition.
 type ChatFunction struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-	Strict      *bool           `json:"strict,omitempty"`
+	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	Parameters   json.RawMessage        `json:"parameters,omitempty"`
+	Strict       *bool                  `json:"strict,omitempty"`
 }
 
 // ChatToolCall represents a tool call made by the assistant.
 // Index is only populated in streaming chunks (omitted in non-streaming responses).
 type ChatToolCall struct {
-	Index    *int             `json:"index,omitempty"`
-	ID       string           `json:"id,omitempty"`
-	Type     string           `json:"type,omitempty"` // "function"
-	Function ChatFunctionCall `json:"function"`
+	ExtraContent json.RawMessage        `json:"extra_content,omitempty"`
+	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+	Index        *int                   `json:"index,omitempty"`
+	ID           string                 `json:"id,omitempty"`
+	Type         string                 `json:"type,omitempty"` // "function"
+	Function     ChatFunctionCall       `json:"function"`
 }
 
 // ChatFunctionCall contains the function name and arguments.

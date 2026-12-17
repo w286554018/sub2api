@@ -22,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/userallowedgroup"
 	"github.com/Wei-Shaw/sub2api/ent/usersubscription"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/authguard"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -166,12 +167,14 @@ WHERE registration_ip_quotas.account_count < 2`, key)
 		}
 	}
 
+	userIn.SubsiteID = service.SubsiteIDFromContext(ctx)
 	created, err := txClient.User.Create().
 		SetEmail(userIn.Email).
 		SetUsername(userIn.Username).
 		SetNotes(userIn.Notes).
 		SetPasswordHash(userIn.PasswordHash).
 		SetRole(userIn.Role).
+		SetNillableSubsiteID(service.SubsiteIDFromContext(ctx)).
 		SetBalance(userIn.Balance).
 		SetConcurrency(userIn.Concurrency).
 		SetStatus(userIn.Status).
@@ -495,6 +498,7 @@ func normalizeEmailAuthIdentitySubject(email string) string {
 	if strings.HasSuffix(normalized, service.LinuxDoConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, service.OIDCConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, service.WeChatConnectSyntheticEmailDomain) ||
+		strings.HasSuffix(normalized, service.QQConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, service.DingTalkConnectSyntheticEmailDomain) {
 		return ""
 	}
@@ -533,6 +537,22 @@ func (r *userRepository) Delete(ctx context.Context, id int64) error {
 
 // deleteUser 在给定 client（可能是外部事务 client）上删除用户及其身份关联记录，自身不开启/提交事务。
 func (r *userRepository) deleteUser(ctx context.Context, exec *dbent.Client, id int64) error {
+	if exec.Driver().Dialect() == dialect.Postgres {
+		if err := lockPersonalWallet(ctx, exec, id); err != nil {
+			return err
+		}
+		rows, err := exec.QueryContext(ctx, "SELECT 1 FROM billing_balance_pending WHERE user_id=$1 AND event_count>0 LIMIT 1", id)
+		if err != nil {
+			return err
+		}
+		pending := rows.Next()
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if pending {
+			return infraerrors.Conflict("USER_PENDING_BILLING", "User has pending balance settlements. Retry after settlement.")
+		}
+	}
 	identityIDs, err := exec.AuthIdentity.Query().
 		Where(authidentity.UserIDEQ(id)).
 		IDs(ctx)
@@ -970,7 +990,11 @@ func (r *userRepository) UpdateBalance(ctx context.Context, id int64, amount flo
 func (r *userRepository) ApplyRedeemBalanceAdjustment(ctx context.Context, id int64, delta float64) error {
 	const updateSQL = `
 		UPDATE users
-		SET balance = GREATEST(balance + $1, 0), updated_at = NOW()
+		SET balance = CASE
+				WHEN $1 < 0 AND balance <= 0 THEN balance + $1
+				ELSE GREATEST(balance + $1, 0)
+			END,
+			updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL
 	`
 	client := clientFromContext(ctx, r.client)
@@ -1017,47 +1041,82 @@ func (r *userRepository) DeductBalance(ctx context.Context, id int64, amount flo
 	return nil
 }
 
-// DeductAvailableBalance atomically deducts min(amount, max(balance, 0)).
-// Unlike DeductBalance, this refund-specific operation never increases an
-// existing deficit or permits a concurrent deduction to cause an overdraft.
-func (r *userRepository) DeductAvailableBalance(ctx context.Context, id int64, amount float64) (deducted float64, err error) {
-	if amount < 0 {
-		return 0, fmt.Errorf("deduction amount must be nonnegative")
-	}
-	const updateSQL = `
-		WITH target AS (
-			SELECT id, balance
-			FROM users
-			WHERE id = $2 AND deleted_at IS NULL
-			FOR UPDATE
-		), updated AS (
-			UPDATE users AS u
-			SET balance = target.balance - LEAST($1, GREATEST(target.balance, 0)), updated_at = NOW()
-			FROM target
-			WHERE u.id = target.id AND u.deleted_at IS NULL
-			RETURNING target.balance - u.balance AS deducted
-		)
-		SELECT deducted FROM updated
-	`
-	rows, err := clientFromContext(ctx, r.client).QueryContext(ctx, updateSQL, amount, id)
+// A separate locking statement is essential. A settlement can commit while
+// waiting for this lock, so read the balance and pending stripes afterwards.
+// FOR UPDATE also waits for producers' KEY SHARE without serializing producers.
+func lockPersonalWallet(ctx context.Context, client *dbent.Client, id int64) error {
+	_, err := client.User.Query().Where(dbuser.IDEQ(id)).ForUpdate().OnlyID(ctx)
+	return translatePersistenceError(err, service.ErrUserNotFound, nil)
+}
+
+func (r *userRepository) RefundableBalance(ctx context.Context, id int64) (float64, error) {
+	client := clientFromContext(ctx, r.client)
+	rows, err := client.QueryContext(ctx, `SELECT balance-(SELECT COALESCE(sum(amount_usd),0)
+        FROM billing_balance_pending WHERE user_id=$1) FROM users WHERE id=$1 AND deleted_at IS NULL`, id)
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
+	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
-		if rowsErr := rows.Err(); rowsErr != nil {
-			return 0, rowsErr
+		if err = rows.Err(); err != nil {
+			return 0, err
 		}
 		return 0, service.ErrUserNotFound
 	}
-	if err := rows.Scan(&deducted); err != nil {
+	var balance float64
+	if err = rows.Scan(&balance); err != nil {
 		return 0, err
 	}
-	return deducted, rows.Err()
+	return balance, rows.Err()
+}
+
+// DeductAvailableBalance preserves partial deductions for forced refunds and
+// confirmations that already succeeded at the provider.
+func (r *userRepository) DeductAvailableBalance(ctx context.Context, id int64, amount float64) (float64, error) {
+	return r.DeductRefundBalance(ctx, id, amount, true)
+}
+
+func (r *userRepository) DeductRefundBalance(ctx context.Context, id int64, amount float64, allowPartial bool) (float64, error) {
+	if amount < 0 {
+		return 0, fmt.Errorf("deduction amount must be nonnegative")
+	}
+	client := clientFromContext(ctx, r.client)
+	var owned *dbent.Tx
+	if dbent.TxFromContext(ctx) == nil {
+		tx, err := client.Tx(ctx)
+		if err == nil {
+			owned = tx
+			defer func() { _ = tx.Rollback() }()
+			client = tx.Client()
+		} else if !errors.Is(err, dbent.ErrTxStarted) {
+			return 0, err
+		}
+	}
+	if err := lockPersonalWallet(ctx, client, id); err != nil {
+		return 0, err
+	}
+	rows, err := client.QueryContext(ctx, `WITH target AS (
+        SELECT id,balance, balance-(SELECT COALESCE(sum(amount_usd),0) FROM billing_balance_pending WHERE user_id=$2) AS available
+        FROM users WHERE id=$2 AND deleted_at IS NULL
+    ) UPDATE users u SET balance=t.balance-LEAST($1::numeric,GREATEST(t.available,0)),updated_at=now()
+        FROM target t WHERE t.id=u.id AND ($3::boolean OR t.available >= $1::numeric)
+        RETURNING t.balance-u.balance`, amount, id, allowPartial)
+	if err != nil {
+		return 0, err
+	}
+	var deducted float64
+	if rows.Next() {
+		err = rows.Scan(&deducted)
+	}
+	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	if owned != nil {
+		if err = owned.Commit(); err != nil {
+			return 0, err
+		}
+	}
+	return deducted, nil
 }
 
 // AdjustBalance 原子地把 delta 累加到余额上，结果为负时整条语句不生效。
@@ -1673,7 +1732,7 @@ func userSignupSourceOrDefault(signupSource string) string {
 	switch strings.TrimSpace(strings.ToLower(signupSource)) {
 	case "", "email":
 		return "email"
-	case "linuxdo", "wechat", "oidc", "dingtalk":
+	case "linuxdo", "wechat", "oidc", "dingtalk", "qq":
 		return strings.TrimSpace(strings.ToLower(signupSource))
 	default:
 		return "email"

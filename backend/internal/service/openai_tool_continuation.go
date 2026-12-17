@@ -32,6 +32,8 @@ func isCodexToolCallContextItemType(typ string) bool {
 		"local_shell_call",
 		"tool_search_call",
 		"custom_tool_call",
+		"video_metadata_call",
+		"video_read_call",
 		"mcp_tool_call":
 		return true
 	default:
@@ -45,6 +47,8 @@ var codexToolCallOutputItemTypes = [...]string{
 	"tool_search_output",
 	"custom_tool_call_output",
 	"mcp_tool_call_output",
+	"video_metadata_call_output",
+	"video_read_call_output",
 }
 
 func isCodexToolCallOutputItemType(typ string) bool {
@@ -154,8 +158,7 @@ func NeedsToolContinuation(reqBody map[string]any) bool {
 }
 
 // AnalyzeToolContinuationSignals 单次遍历 input，提取工具输出/工具调用上下文/item_reference 相关信号。
-// 字段名保留 FunctionCallOutput 是为了兼容既有调用点；语义覆盖 Codex 的所有工具输出
-// （function_call_output/tool_search_output/custom_tool_call_output/mcp_tool_call_output）。
+// 字段名保留 FunctionCallOutput 是为了兼容既有调用点，语义覆盖 Codex 的所有工具输出。
 func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSignals {
 	signals := ToolContinuationSignals{}
 	if reqBody == nil {
@@ -182,7 +185,6 @@ func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSign
 				signals.HasToolCallContext = true
 			}
 		case isCodexToolCallOutputItemType(itemType) && !isStandaloneResponseInputMap(itemMap):
-			signals.HasFunctionCallOutput = true
 			callID, _ := itemMap["call_id"].(string)
 			callID = strings.TrimSpace(callID)
 			name, _ := itemMap["name"].(string)
@@ -324,7 +326,6 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 		itemType := item.Get("type").String()
 		switch {
 		case isCodexToolCallOutputItemType(itemType) && !isStandaloneResponseInput(item):
-			coverage.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if isStandaloneNamedFunctionCallOutput(itemType, callID, item.Get("name").String()) {
 				return

@@ -1,6 +1,46 @@
 export default {
 
     accounts: {
+      costGuard: {
+  "title": "Upstream declared rate guard",
+  "hint": "Compare this Sub2API account’s declared effective multiplier (including peak periods) with your explicit ceiling. Off by default; never falls back to the account accounting multiplier.",
+  "enabled": "Enable declared rate ceiling",
+  "threshold": "Effective multiplier ceiling (×)",
+  "age": "Maximum quote age (seconds)",
+  "hysteresis": "Recovery hysteresis (%)",
+  "resume": "Release this guard after the rate falls below the ceiling minus hysteresis",
+  "applied": "Current guard record",
+  "held": "Scheduling held by this guard",
+  "notHeld": "No guard hold",
+  "rate": "Current effective multiplier",
+  "source": "Source",
+  "observed": "Quote received",
+  "boundary": "This is not a profit or unit-price guard. Missing, stale, unknown-provider or ambiguous multi-group quotes cannot add or release a hold. Disabling releases only this guard; manual, balance, authentication and quality restrictions remain effective.",
+  "save": "Save guard settings separately",
+  "reload": "Reload",
+  "failed": "Read or save failed. The account may have changed; reload before retrying.",
+  "states": {
+    "disabled": "Disabled",
+    "inconclusive": "Unknown",
+    "blocked": "Over ceiling or awaiting recovery",
+    "clear": "Within ceiling"
+  },
+  "reasons": {
+    "disabled": "Not enabled",
+    "invalid_config": "Invalid configuration",
+    "missing_quote": "No quote",
+    "unsupported_account": "Unsupported account type",
+    "probe_disabled": "Billing probe disabled",
+    "unknown_provider": "Unrecognized Sub2API source",
+    "probe_failed": "Billing probe failed",
+    "stale_quote": "Stale quote or invalid timestamp",
+    "scope_unknown": "Ambiguous groups or billing scope",
+    "unknown_rate": "Unknown or zero rate",
+    "exceeded_threshold": "Effective multiplier exceeds ceiling",
+    "awaiting_recovery": "Recovery conditions not met",
+    "within_threshold": "Comparable multiplier within ceiling"
+  }
+},
       statsRead: {"failed": "Could not load usage. Please retry.", "missing": "Some account usage is missing. Please retry.", "retry": "Retry", "updated": "Updated {time}", "stale": "Showing previous data; refresh failed", "lifetimePending": "Updating lifetime usage", "lifetimeStale": "Lifetime usage is stale", "lifetimeUnknown": "Lifetime usage unavailable"},
       domesticRouteAutoSchedule: 'Automatic scheduling by domestic model route latency',
       domesticRouteAutoScheduleHint: 'Sends a short streaming request over this account’s route every hour. Upstream charges may apply. A first text under 3 seconds enables scheduling. A slower response, timeout or upstream failure pauses scheduling. Paused accounts are tested again.',
@@ -582,6 +622,8 @@ export default {
           applyToPeers: "Apply to other accounts at the same site",
           currentAccount: "Current account",
           boundUser: "Configured user {id}",
+          savedAuthorization: "Reuse saved authorization for this site",
+          chooseAuthorization: "Select a configured user, or enter new credentials below",
           preview: "Preview",
           save: "Verify and save",
           wallet: "Wallet balance: {amount}",
@@ -1112,6 +1154,11 @@ export default {
         ultrafastBilling: 'UltraFast tier billing',
         ultrafastBillingDesc:
           'Disabled by default. When enabled, read service_tier from upstream responses and apply the model’s UltraFast multiplier to Standard prices, including cache reads and writes. GPT-6.2 Sol/Astra cost 3× before March 1, 2027 00:00 Pacific, then 6×; other models default to 6×. Channel overrides and Free UltraFast still apply. Missing response tiers fall back to the request. Disabling this switch does not waive the premium on explicit UltraFast requests or force upstream acceleration.',
+        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade',
+        ignoreDefaultServiceTierDowngradeDesc:
+          'Off by default. Only applies to custom URLs. For Codex relays that always return service_tier=default, retain outbound Fast / Ultrafast billing. Explicit flex downgrades and no-promotion rules still apply. Direct OpenAI API requests always honor actual downgrades.',
+        ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
+          'Custom Base URL detected: if this upstream is backed by a self-hosted or third-party Codex pool, enable this option to prevent Fast / Ultrafast requests from being billed as Standard.',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',
@@ -1338,6 +1385,14 @@ export default {
       searchModels: 'Search models...',
       noMatchingModels: 'No matching models',
       batchUpstream: {
+        sharedDraftHint: 'This is a shared replacement draft, not the saved whitelists of individual accounts. Enabling this field replaces the model restrictions for every target account. An empty draft requires confirmation to clear them.',
+        clearTitle: 'Clear model restrictions for {count} accounts?',
+        clearMessage: 'The shared draft is empty. Confirming replaces the saved model mapping for all {count} target accounts with an empty mapping, including whitelists saved by upstream sync. An empty mapping allows all models. Cancel to keep the saved restrictions.',
+        clearConfirm: 'Clear restrictions for all targets',
+        statusTitle: 'Upstream model sync batch',
+        pageProgress: 'Upstream model sync · {total} accounts · Waiting: {pending} · Submitted: {submitted} · Saved: {saved} · Up to date: {unchanged} · Failed: {failed} · Not started: {stopped}',
+        results: 'View batch accounts and results',
+        frozenHint: 'These are the original batch accounts, independent of the current table selection. Leaving or refreshing the Accounts page stops queued work; submitted requests may still save.',
         stop: 'Stop queued accounts',
         retry: 'Retry failed accounts only',
         submitted: 'Submitted',
@@ -1348,9 +1403,11 @@ export default {
         account_changed: 'Account changed during discovery',
         unverified_catalog: 'No verified upstream catalog',
         unknown: 'Check the account before retrying',
-        draining: 'Waiting for previously submitted accounts.',
+        draining: 'The previous batch is still syncing. Wait for it to finish before starting another.',
         start: 'Batch sync upstream models',
-        hint: 'Save each selected account’s own upstream whitelist immediately using its saved connection. Valid aliases are kept; empty or unsupported catalogs keep the old whitelist. Stopping or closing stops queued accounts; submitted requests can still save. Other edits are saved separately.',
+        hint: 'Sync and save the whitelist for each selected account. You can close this window and let the sync continue on the Accounts page. There is no need to click Batch update.',
+        policyHint: 'Empty catalogs and unsupported accounts keep their existing whitelists. Requests already sent can still save after you stop the queue.',
+        summary: 'Upstream model sync finished. Saved: {saved}. Already up to date: {unchanged}. Failed: {failed}. Not started: {stopped}.',
         saved: 'Saved',
         failed: 'Failed',
         pending: 'Waiting',
@@ -1378,6 +1435,11 @@ export default {
       modelCount: '{count} models',
       poolMode: 'Pool Mode',
       poolModeHint: 'Enable when upstream is an account pool; errors won\'t mark local account status',
+      poolErrorGuard: {
+        title: 'Error-rate threshold', threshold_percent: 'Pause at (%)', window_minutes: 'Window (minutes)', min_samples: 'Minimum samples',
+        hint: 'Once enough samples reach the threshold, mark this account as error and stop new scheduling in every group. HTTP outcomes are shared across nodes on this site, including recognized stream errors; client cancellations and explicit request errors are excluded. In-flight requests continue and passthrough requests are never replayed. Clear the error to start a fresh window. Native WebSocket is excluded.',
+        invalid: 'Use 0.01–100 percent (up to two decimal places), 1–60 whole minutes, and 2–10000 minimum samples.'
+      },
       poolModeInfo:
         'When enabled, upstream 429/403/401 errors will auto-retry without marking the account as rate-limited or errored. Suitable for upstream pointing to another sub2api instance.',
       poolModeRetryCount: 'Same-Account Retries',
@@ -1522,6 +1584,10 @@ export default {
         title: 'Keep scheduling after unclassified Grok 403',
         hint: 'Off by default. When enabled, an unclassified inference 403 skips the default 30-minute account-wide pause and health penalty, with at most one alternate account per request. Explicit revocation, suspension, entitlement denial, content, billing/quota handling and admin rules remain in effect.'
       },
+      grokSkipServerErrorPause: {
+        title: 'Keep scheduling after Grok upstream 5xx',
+        hint: 'Off by default. When enabled, a sporadic Grok upstream 5xx server error (for example "Internal error during token generation") skips the default 2-minute account-wide pause; the request still fails over to another account. Empty output, model capacity/overload, rate limits, billing/quota, credential errors and admin rules keep their existing handling.'
+      },
       grokClientToolCache: {
         title: 'Client Tool Cache (May Change Automatic Tool Selection)',
         hint: 'For detected Grok Free OAuth accounts, this is enabled by default for client function tools such as Codex and Trae. Turn it off to opt out if the automatic tool-selection behavior is not acceptable.'
@@ -1634,6 +1700,9 @@ export default {
           idleTimeoutHint: 'Sessions will be released after idle timeout'
         },
         rpmLimit: {
+          strictBaseRpmHint: 'Maximum requests per minute; empty uses 200. Turn off the switch to disable the limit.',
+          invalidLimit: 'RPM limit must be an integer from 0 to 10000',
+          editOpenaiHint: 'Per-account requests per minute. Defaults to 0 (disabled) when unset. Applies after saving. Scheduling pauses at the limit and resumes next minute.',
           label: 'RPM Limit',
           hint: 'Limit requests per minute to protect upstream accounts',
           openaiHint: 'OpenAI OAuth only: count requests per calendar minute. Pause scheduling at the limit and resume next minute. Sticky requests are included; admitted failures still count.',
@@ -1714,6 +1783,8 @@ export default {
         adjustment: 'Probe penalty adjustment',
       },
       costMultiplierHint: 'Defaults to 0.1; follow upstream updates or turn off to enter your actual cost, without changing billing.',
+      modelWhitelistAutoSync: 'Automatically sync model whitelist',
+      modelWhitelistAutoSyncHint: 'Allow upstream model sync during account list auto-refresh. Disable to preserve a manual whitelist; manual sync remains available. New accounts with an explicit whitelist start disabled.',
       costMultiplierAutoSync: 'Follow upstream',
       costMultiplierInvalid: 'Cost multiplier must be a finite number between 0 and 1000000.',
       billingRateMultiplierHint: '0 = free, affects account billing only',
@@ -2124,6 +2195,7 @@ export default {
                   }
                 },      // Gemini specific (platform-wide)
       gemini: {
+    upstreamProtocol: { title: 'Upstream protocol', hint: 'Keep the Gemini platform while translating requests and responses for your upstream. Bridged protocols do not support explicit caching, Google-hosted tools or generated media.', adaptiveHint: 'Enter only supported protocol URLs. Prefer the inbound protocol, then Chat Completions, Responses, Messages and Gemini. A blank URL disables that protocol. Bridged countTokens is a local estimate.' },
         helpButton: 'Help',
         helpDialog: {
           title: 'Gemini Usage Guide',
@@ -2380,6 +2452,27 @@ export default {
         emptyResponse: 'The model returned an empty response',
         invalidHtml: 'The model did not return standalone HTML that can be displayed',
         modeQuestion: 'Question test',
+        persistent: {
+          tab: 'Persistent probe',
+          intro: 'Send one short request to the selected Codex model on this account to test support for the Persistent reasoning parameter. This may consume upstream quota.',
+          hint: 'Rejection is not proof of degradation: the model may not support disabled. Compare the same upstream model and endpoint around the same time. Only repeated rejections with an accepting control suggest an account-level difference. Scheduling is unchanged.',
+          start: 'Test Persistent support',
+          running: 'Waiting for upstream…',
+          accepted: 'This request accepted disabled and completed',
+          rejected: 'This request explicitly rejected disabled',
+          inconclusive: 'Inconclusive',
+          unsupported_account: 'Only OpenAI subscription accounts using the native Codex route are supported.',
+          model_scope: 'The account does not allow the selected model; no request was sent.',
+          unavailable: 'Probe service unavailable.',
+          proxy: 'Account proxy unavailable; no request sent.',
+          auth: 'Account credentials unavailable.',
+          transport: 'Transport error, timeout or oversized response.',
+          upstream: 'The upstream did not return the target parameter error.',
+          stream: 'No conclusive completion or failure event.',
+          requestFailed: 'Probe request did not finish. Try again later.',
+          modelHint: 'Choose or enter a model. Use the same upstream model on the control account.',
+          upstreamModel: 'Probed upstream model',
+        },
         modeProbe: 'Probe test',
         probe: {
           intro: 'Sends two tiny requests and answers in seconds: mint a turn-state ticket, then continue with it. A new ticket on the continuation means the account is degraded.',

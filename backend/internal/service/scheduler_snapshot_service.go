@@ -128,6 +128,8 @@ type schedulerActiveGroupIDLister interface {
 }
 
 type SchedulerSnapshotService struct {
+	catalogInvalidationMu        sync.RWMutex
+	catalogInvalidationListeners []func(*int64)
 	regionalRuntime              *regionalSchedulerRuntime
 	regionalExportMu             sync.Mutex
 	cache                        SchedulerCache
@@ -403,6 +405,26 @@ func (s *SchedulerSnapshotService) loadAndPublishFallback(ctx context.Context, b
 
 	// 回写与共享结果保留完整的配置池；限时封禁在各调用方读取时按 IsSchedulable 判定（见 loadFallbackAccounts）。
 	return accounts, nil
+}
+
+// hydrateSelectedAccount checks the full account before handing it to the forwarder.
+//
+//nolint:unused // Retained for build-tagged regression and historical source compatibility.
+func (s *SchedulerSnapshotService) hydrateSelectedAccount(ctx context.Context, groupID *int64, account *Account) (*Account, error) {
+	if s == nil || account == nil {
+		return account, nil
+	}
+	hydrated, err := s.GetAccount(ctx, account.ID)
+	if err != nil {
+		return nil, err
+	}
+	if hydrated == nil {
+		return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
+	}
+	if s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID) {
+		return nil, ErrNoAvailableAccounts
+	}
+	return hydrated, nil
 }
 
 func (s *SchedulerSnapshotService) GetAccount(ctx context.Context, accountID int64) (result *Account, resultErr error) {
@@ -906,6 +928,8 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 	}
 	if len(groupIDs) == 0 {
 		groupIDs = account.GroupIDs
+	} else {
+		groupIDs = append(groupIDs, account.GroupIDs...)
 	}
 	return s.rebuildByAccount(ctx, account, groupIDs, "account_change", seen)
 }
@@ -936,6 +960,7 @@ func (s *SchedulerSnapshotService) reconcileGroupLifecycle(ctx context.Context, 
 		}
 	}
 	markGroupLifecycleSeen(seen, groupID)
+	s.invalidateModelCatalogBuckets([]SchedulerBucket{{GroupID: groupID}})
 	return nil
 }
 
@@ -1132,6 +1157,9 @@ func (s *SchedulerSnapshotService) rebuildBuckets(ctx context.Context, buckets [
 	if err := s.rebuildPreparedBucketTasks(ctx, tasks, reason, isStrictOutboxPublication(ctx), queries); err != nil && firstErr == nil {
 		firstErr = err
 	}
+	if firstErr == nil {
+		s.invalidateModelCatalogBuckets(buckets)
+	}
 	return firstErr
 }
 
@@ -1148,7 +1176,7 @@ func (s *SchedulerSnapshotService) prepareBucketWriteTasks(ctx context.Context, 
 	for _, bucket := range buckets {
 		token, err := s.cache.CaptureBucketWriteToken(ctx, bucket)
 		if err != nil {
-			if isStrictOutboxPublication(ctx) && errors.Is(err, ErrSchedulerBucketRetired) && bucket.GroupID > 0 && !s.isRunModeSimple() {
+			if isStrictOutboxPublication(ctx) && errors.Is(err, ErrSchedulerBucketRetired) && bucket.GroupID > 0 && !s.cfg.UsesSharedSimpleModePool() {
 				// A delayed account event can refer to a now-deleted group. Recheck
 				// authority under the existing lifecycle lease; do not reopen it
 				// from the event payload or retain an already-retired group forever.
@@ -1313,7 +1341,13 @@ func (s *SchedulerSnapshotService) triggerFullRebuild(reason string) error {
 	})
 }
 
-func (s *SchedulerSnapshotService) rebuildFullSnapshot(ctx context.Context, reason string) error {
+func (s *SchedulerSnapshotService) rebuildFullSnapshot(ctx context.Context, reason string) (resultErr error) {
+	defer func() {
+		if resultErr == nil {
+			s.notifyModelCatalogInvalidation(nil)
+		}
+	}()
+
 	if !s.writesSnapshots() || s.cache == nil {
 		return ErrSchedulerCacheNotReady
 	}

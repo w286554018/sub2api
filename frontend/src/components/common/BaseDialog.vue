@@ -7,6 +7,7 @@
         :class="{ 'drawer-overlay': placement === 'right' }"
         :style="zIndexStyle"
         :aria-labelledby="dialogId"
+        :aria-describedby="description ? dialogId + '-description' : undefined"
         role="dialog"
         aria-modal="true"
         @mousedown="handleOverlayMousedown"
@@ -24,7 +25,8 @@
               v-if="showCloseButton"
               type="button"
               @click="emit('close')"
-              class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
+              type="button"
+              class="modal-close -mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
               aria-label="Close modal"
             >
               <Icon name="x" size="md" />
@@ -33,6 +35,7 @@
 
           <!-- Body -->
           <div ref="modalBodyRef" class="modal-body" :class="bodyClass">
+            <p v-if="description" :id="dialogId + '-description'" class="mb-4 text-sm leading-6 text-gray-600 dark:text-gray-300">{{ description }}</p>
             <slot></slot>
           </div>
 
@@ -63,6 +66,7 @@ type DialogWidth = 'narrow' | 'normal' | 'wide' | 'extra-wide' | 'full'
 interface Props {
   show: boolean
   title: string
+  description?: string
   width?: DialogWidth
   placement?: 'center' | 'right'
   closeOnEscape?: boolean
@@ -204,11 +208,46 @@ const handleEscape = (event: KeyboardEvent) => {
   } else if (event.key === 'Tab') {
     handleTab(event)
   }
+  if (event.key !== 'Tab') return
+  const elements = focusableElements()
+  const first = elements[0]
+  const last = elements[elements.length - 1]
+  if (!first) {
+    event.preventDefault()
+    dialogRef.value?.focus()
+  } else if (event.shiftKey && (document.activeElement === first || !elements.includes(document.activeElement as HTMLElement))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (document.activeElement === last || !elements.includes(document.activeElement as HTMLElement))) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 const closeDialog = () => {
   unregisterDialog(dialogId)?.focus()
 }
+
+const releaseDialog = () => {
+  const wasTopmost = topDialogId() === dialogId
+  updateScrollLock(false)
+  if (wasTopmost) {
+    const remainingId = topDialogId()
+    const remainingPanel = remainingId
+      ? document.getElementById(remainingId)?.closest<HTMLElement>('.modal-content')
+      : null
+    if (previousActiveElement?.isConnected && (!remainingId || remainingPanel?.contains(previousActiveElement))) {
+      previousActiveElement.focus()
+    } else {
+      remainingPanel?.focus()
+    }
+  }
+  previousActiveElement = null
+}
+
+watch(() => props.zIndex, () => {
+  if (props.show) openDialogs.set(dialogId, props.zIndex)
+})
 
 // Prevent body scroll when modal is open and manage focus
 watch(
@@ -243,7 +282,7 @@ watch(
 )
 
 onMounted(() => {
-  document.addEventListener('keydown', handleEscape)
+  document.addEventListener('keydown', handleKeydown)
 })
 
 onUnmounted(() => {

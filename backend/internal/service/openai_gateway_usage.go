@@ -129,6 +129,9 @@ func (s *OpenAIGatewayService) RecordCyberPolicyUsageLog(ctx context.Context, in
 
 // ResolveUserGroupRateMultiplier resolves the same cached multiplier used by OpenAI usage billing.
 func (s *OpenAIGatewayService) ResolveUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
+	if terms := AgentBillingTermsFromContext(ctx); terms != nil && terms.GroupID == groupID {
+		return terms.CustomerRateMultiplier
+	}
 	if s == nil {
 		return groupDefaultMultiplier
 	}
@@ -168,6 +171,72 @@ func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTie
 	}
 }
 
+// 运营 preflight SQL（B2-④，上线/放量前人工执行；是一次性运营检查，不是迁移，
+// 不要放进 migrations/）。用于在放量前扫出「保存期门禁（B2-③）生效前就已存在、
+// 或绕过门禁写入」的无价 ollama_cloud 账号；三条都期望 0 行，均为可直接执行的
+// 完整语句，在【业务主库】accounts 表跑；命中处置与存量盘点（第 0 条）见完整
+// 迁移手册（运营文档）。已定价模型集合（22 名）取自 billing_service.go
+// fallbackPrices 的 ollama 条目：18 条字面名 + 家族兜底可计费的
+// kimi-k2.7-code / deepseek-v4.1-flash；查询里 regexp_replace 剥 :tag 的二级
+// 比对与两级查价同源。
+//
+//	-- 1) model_mapping 目标值必须全部有价；期望 0 行（命中先甄别家族兜底
+//	--    误报，再补价或改 mapping）
+//	WITH priced(model) AS (VALUES
+//	  ('nemotron-3-super'),('glm-5.3'),('gpt-oss:120b'),('glm-5.3-flash'),
+//	  ('kimi-k2.6'),('kimi-k3'),('deepseek-v4.1-flash'),('minimax-m2.7'),
+//	  ('mistral-large-3:675b'),('glm-5.1'),('glm-5.2'),('gpt-oss:20b'),
+//	  ('qwen3.5:397b'),('kimi-k2.7-code'),('nemotron-3-nano:30b'),('minimax-m3'),
+//	  ('gemma4:31b'),('nemotron-3-ultra'),('deepseek-v4-flash:0731'),
+//	  ('deepseek-v4-pro:0813'),('deepseek-v4-flash'),('deepseek-v4-pro'))
+//	SELECT a.id, a.name, kv.key AS source_model, kv.value AS target_model
+//	FROM accounts a,
+//	  jsonb_each_text(COALESCE(a.credentials->'model_mapping','{}'::jsonb)) AS kv
+//	WHERE a.deleted_at IS NULL AND a.platform = 'ollama_cloud'
+//	  AND btrim(kv.value) <> ''
+//	  AND lower(btrim(kv.value)) NOT IN (SELECT model FROM priced)
+//	  AND lower(regexp_replace(btrim(kv.value), ':.*$', '')) NOT IN (SELECT model FROM priced);
+//
+//	-- 1b) extra.allowed_models 清单值必须全部有价（清单存 accounts.extra，不在
+//	--    credentials；与 model_mapping 是同地位的两条可出站来源）；期望 0 行
+//	WITH priced(model) AS (VALUES
+//	  ('nemotron-3-super'),('glm-5.3'),('gpt-oss:120b'),('glm-5.3-flash'),
+//	  ('kimi-k2.6'),('kimi-k3'),('deepseek-v4.1-flash'),('minimax-m2.7'),
+//	  ('mistral-large-3:675b'),('glm-5.1'),('glm-5.2'),('gpt-oss:20b'),
+//	  ('qwen3.5:397b'),('kimi-k2.7-code'),('nemotron-3-nano:30b'),('minimax-m3'),
+//	  ('gemma4:31b'),('nemotron-3-ultra'),('deepseek-v4-flash:0731'),
+//	  ('deepseek-v4-pro:0813'),('deepseek-v4-flash'),('deepseek-v4-pro'))
+//	SELECT a.id, a.name, btrim(m.value) AS allowed_model
+//	FROM accounts a, jsonb_array_elements_text(a.extra->'allowed_models') AS m
+//	WHERE a.deleted_at IS NULL AND a.platform = 'ollama_cloud'
+//	  AND jsonb_typeof(a.extra->'allowed_models') = 'array'
+//	  AND btrim(m.value) <> ''
+//	  AND lower(btrim(m.value)) NOT IN (SELECT model FROM priced)
+//	  AND lower(regexp_replace(btrim(m.value), ':.*$', '')) NOT IN (SELECT model FROM priced);
+//
+//	-- 2) 空 mapping 账号必须有「有效清单」（非空字符串数组）；期望 0 行
+//	--    （空 mapping + 合法清单是合规形态，不算命中；此处命中的是既无 mapping
+//	--    又无有效清单的账号——运行时 deny-all，需补 allowed_models/mapping 或下线）
+//	SELECT a.id, a.name, a.status, a.schedulable,
+//	  CASE WHEN NOT (a.extra ? 'allowed_models') THEN 'no_allowed_models_key'
+//	    WHEN jsonb_typeof(a.extra->'allowed_models') <> 'array' THEN 'allowed_models_not_array'
+//	    WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.extra->'allowed_models')
+//	                     WHERE btrim(value) <> '') THEN 'allowed_models_empty'
+//	  END AS reason
+//	FROM accounts a
+//	WHERE a.deleted_at IS NULL AND a.platform = 'ollama_cloud'
+//	  AND COALESCE(a.credentials->'model_mapping','{}'::jsonb) = '{}'::jsonb
+//	  AND (NOT (a.extra ? 'allowed_models')
+//	    OR jsonb_typeof(a.extra->'allowed_models') <> 'array'
+//	    OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.extra->'allowed_models')
+//	                   WHERE btrim(value) <> ''));
+//
+// 上线后观察断言：日志中 `openai_usage.pricing_missing_record_zero_cost` 出现
+// 次数必须为 0（出现即回滚放量）。定价门禁已前移到上游 I/O 之前的请求期预检
+// （openai_gateway_ollama_cloud_pricing_preflight.go，未定价直接 400，不发上游）；
+// 记账阶段不再拒绝——这里只保留零成本落账 + 本告警作为「预检漏放」的兜底观测，
+// 两者不互相遮蔽：告警出现即说明有请求绕过了预检，需要排查而不是靠记账阶段补拒。
+//
 // RecordUsage records usage and deducts balance
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	if input == nil {
@@ -198,6 +267,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	apiKey := input.APIKey
+	if apiKey != nil && apiKey.AgentPricing != nil {
+		ctx = WithAgentBillingTerms(ctx, apiKey.AgentPricing)
+	}
 	user := input.User
 	account := input.Account
 	subscription := input.Subscription
@@ -390,6 +462,17 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		return errors.New("upstream usage unavailable; token usage was not recorded and request was not billed")
 	}
 
+	if subscription == nil && result.ImageCount == 0 && result.VideoCount == 0 && result.WebSearchCalls == 0 && result.AudioUsage == nil && result.SearchCount == 0 && deepseekSettlementUsage(ctx) == nil && result.WanBaseCost == nil && result.MiniMaxH3BaseCost == nil && customerCostDetails == nil && s.resolver != nil {
+		multiplier = applyUsageDiscount(ctx, s.usageLogRepo, s.cfg, apiKey, user, account, pricingAt, cost, multiplier, func() bool {
+			for _, model := range billingModels {
+				if s.resolveOpenAIChannelPricing(ctx, model, apiKey) != nil {
+					return true
+				}
+			}
+			return len(billingModels) == 0
+		})
+	}
+
 	// Determine billing type
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
 	billingType := BillingTypeBalance
@@ -491,7 +574,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	isVideoUsage := isGrokVideoUsageResult(result, billingModels)
 	if isVideoUsage {
 		usageLog.VideoCount = result.VideoCount
-		usageLog.VideoResolution = optionalTrimmedStringPtr(NormalizeVideoBillingResolutionOrDefault(result.VideoResolution))
+		usageLog.VideoResolution = optionalTrimmedStringPtr(result.VideoBillingResolution())
 		if result.MiniMaxH3BaseCost != nil {
 			usageLog.VideoResolution = optionalTrimmedStringPtr(result.VideoResolution)
 		}
@@ -589,15 +672,6 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		logger.LegacyPrintf("service.openai_gateway", "[SIMPLE MODE] Usage recorded (not billed): user=%d, tokens=%d", usageLog.UserID, usageLog.TotalTokens())
 		s.deferredService.ScheduleLastUsedUpdate(account.ID)
 		return nil
-	}
-
-	// Async usage billing runs outside the original request context, so it
-	// cannot recover ForcePlatform there. Fall back for internal/test callers.
-	quotaPlatform := input.QuotaPlatform
-	if account.IsGateway() {
-		quotaPlatform = usageLog.Platform
-	} else if quotaPlatform == "" {
-		quotaPlatform = PlatformFromAPIKey(apiKey)
 	}
 
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
@@ -980,7 +1054,7 @@ func (s *OpenAIGatewayService) calculateOpenAIVideoCost(
 	if videoCount <= 0 {
 		videoCount = 1
 	}
-	resolution := NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
+	resolution := result.VideoBillingResolution()
 	durationSeconds := result.VideoBillingDuration()
 	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey)
 	if resolved != nil && ((resolved.Source == PricingSourceGlobal &&
@@ -1001,14 +1075,45 @@ func (s *OpenAIGatewayService) calculateOpenAIVideoCost(
 			return cost
 		}
 	}
+	// Legacy flat and per-model video prices only support 480p/720p/1080p.
+	// Let an exact compatible 4k channel tier reach unified billing instead of
+	// being normalized to a legacy group tier. Keep the fallback unchanged when
+	// no exact channel tier is configured.
+	preferChannelTier := false
+	if resolution == "4k" && resolved != nil && resolved.Source == PricingSourceChannel &&
+		(resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage || resolved.Mode == BillingModeVideo) {
+		for _, tier := range resolved.RequestTiers {
+			if tier.TierLabel == resolution && tier.PerRequestPrice != nil {
+				preferChannelTier = true
+				break
+			}
+		}
+	}
 	groupConfig := videoPriceConfigFromAPIKey(apiKey)
-	if apiKeyHasConfiguredVideoPrice(apiKey, billingModel, resolution) {
+	if !preferChannelTier && apiKeyHasConfiguredVideoPrice(apiKey, billingModel, resolution) {
 		return s.billingService.calculateVideoCost(billingModel, resolution, videoCount, durationSeconds, groupConfig, multiplier)
 	}
 	if refreshed := s.apiKeyWithFreshGroupMediaPricing(ctx, apiKey); refreshed != apiKey {
 		apiKey = refreshed
 		groupConfig = videoPriceConfigFromAPIKey(apiKey)
-		if apiKeyHasConfiguredVideoPrice(apiKey, billingModel, resolution) {
+		if preferChannelTier {
+			// A refreshed unified group video card still precedes the channel tier.
+			// Reusing the earlier channel resolution would hide this override.
+			freshPricing := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey)
+			if freshPricing != nil && freshPricing.Source == PricingSourceGroup && freshPricing.Mode == BillingModeVideo {
+				gid := apiKey.Group.ID
+				cost, err := s.billingService.CalculateCostUnified(CostInput{
+					Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
+					UsageUnits: float64(videoCount * durationSeconds), SizeTier: resolution,
+					RateMultiplier: multiplier, Resolver: s.resolver, Resolved: freshPricing,
+					ReasoningEffort: optionalStringValue(result.ReasoningEffort),
+				})
+				if err == nil {
+					return cost
+				}
+			}
+		}
+		if !preferChannelTier && apiKeyHasConfiguredVideoPrice(apiKey, billingModel, resolution) {
 			return s.billingService.calculateVideoCost(billingModel, resolution, videoCount, durationSeconds, groupConfig, multiplier)
 		}
 	}
@@ -1143,6 +1248,12 @@ func dropUnpricedClaudeBillingCandidates(candidates []string, channelPriced func
 	}
 	return out
 }
+
+// accountServesHostedModels 报告账号上游是否只服务自家托管模型（CN 供应商 /
+// OpenCode Go / Ollama Cloud）：请求里的 claude-* 等名字只是入站别名，计费须按
+// 实际转发的模型，不能按请求名。
+
+// dropUnpricedClaudeBillingCandidates 剔除未显式配置分组/渠道定价的 claude-* 候选。
 
 func (s *OpenAIGatewayService) resolveOpenAIChannelPricing(ctx context.Context, billingModel string, apiKey *APIKey) *ResolvedPricing {
 	if s.resolver == nil || apiKey == nil {

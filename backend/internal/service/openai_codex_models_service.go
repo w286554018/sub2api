@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -254,6 +255,7 @@ func loadCodexGroupCatalogAccounts(ctx context.Context, repo AccountRepository, 
 	if err != nil {
 		return nil, nil, err
 	}
+	visible = filterAPIKeyGroupAccounts(ctx, visible)
 	catalog = visible
 	groupAccounts, listErr := repo.ListModelAvailabilityCandidates(
 		ctx,
@@ -281,7 +283,7 @@ func loadCodexGroupCatalogAccounts(ctx context.Context, repo AccountRepository, 
 	if listErr != nil {
 		return visible, catalog, nil
 	}
-	return visible, groupAccounts, nil
+	return visible, filterAPIKeyGroupAccounts(ctx, groupAccounts), nil
 }
 
 func openAIConfiguredCodexModelIDs(accounts []Account, groupID *int64) []string {
@@ -580,6 +582,12 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 			descriptor.SupportVerbosity = true
 			descriptor.DefaultVerbosity = &defaultVerbosity
 		}
+	}
+
+	if openai.GPT63ModelID(modelID) != "" {
+		descriptor.DisplayName = "GPT-6.3 Astra"
+		descriptor.ContextWindow = 1_050_000
+		descriptor.MaxContextWindow = 1_050_000
 	}
 
 	if openai.IsGPT61SolModelSpelling(modelID) {
@@ -1252,7 +1260,7 @@ func groupCodexModelSupportsImageInput(
 		}
 	}
 	switch platform {
-	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen:
+	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen, PlatformOllamaCloud:
 	default:
 		return false
 	}
@@ -1415,7 +1423,7 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		return false
 	}
 	switch account.Platform {
-	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformMistral, PlatformQwen, PlatformCommandCode:
+	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformMistral, PlatformQwen, PlatformCommandCode, PlatformOllamaCloud:
 		if accountDeclaresImageInputModel(account, upstreamModel) {
 			return true
 		}
@@ -1775,6 +1783,7 @@ type openAIModelsRequest struct {
 	useAPIKeyUpstream   bool
 	forceHTTP2          bool
 	requestProxy        bool
+	requestProxyAccount *Account
 	// Cached bodies have already been converted to their requested format.
 	standardModelsList bool
 }
@@ -2025,14 +2034,14 @@ func (s *OpenAIGatewayService) buildCodexModelsManifestRequest(ctx context.Conte
 	}
 	headers.Set("Version", headerVersion)
 
-	proxyURL := ""
-	requestProxy := account.OpenAIRequestProxyEnabled()
+	proxyURL := requiredProxyURL
+	requestProxy := account.OpenAIRequestProxyEnabled() && !requiredProxy
 	if requestProxy {
 		proxyURL, err = resolveOpenAIMaintenanceProxy(ctx, account, s.proxyRepo)
 		if err != nil {
 			return openAIModelsRequest{}, nil, err
 		}
-	} else if account.ProxyID != nil && account.Proxy != nil {
+	} else if !requiredProxy && account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
 
@@ -2102,6 +2111,11 @@ func isAgentIdentityTaskInvalidCodexModelsError(err error) bool {
 // and API key manifests come from custom upstreams whose /models auth may
 // diverge from their chat endpoints.
 func (s *OpenAIGatewayService) handleCodexModelsManifestAccountAuthError(ctx context.Context, account, credAccount *Account, err error) {
+	if isOpenAIRecoverableAuthValidation(ctx) {
+		// This probe's event owner conditionally handles revocation after the
+		// response returns. A generic SetError here could overwrite C2/E2.
+		return
+	}
 	if s == nil || account == nil || err == nil {
 		return
 	}
@@ -2128,7 +2142,8 @@ func (s *OpenAIGatewayService) fetchCachedOpenAIModels(ctx context.Context, requ
 	if state == openAIModelsCacheFresh {
 		return openAIModelsResponseForClient(manifest, ifNoneMatch), nil
 	}
-	if HasAPIKeyAdmissionOwner(ctx) {
+	_, proxyBound := openAIRequestProxyFromContext(ctx, request.accountID)
+	if HasAPIKeyAdmissionOwner(ctx) || proxyBound {
 		// A background singleflight has no request-capacity owner. Limited
 		// callers share completed cache entries, but own and join their refresh
 		// independently so cancellation cannot strand work or cancel a peer.
@@ -2210,6 +2225,23 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstreamForRequest(reques
 var openAIModelsHTTPClient = httpclient.GetClient
 
 func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, request openAIModelsRequest, ifNoneMatch string) (*OpenAIModelsResponse, error) {
+	// Cached background closures may outlive template/proxy edits. Recheck at
+	// the actual transport boundary before acquiring another route or tokens.
+	if savedProxy, required, err := requiredOAuthMaintenanceProxy(ctx, request.credentialAccount, s.proxyRepo); err != nil {
+		return nil, err
+	} else if required {
+		request.proxyURL = savedProxy
+		request.requestProxy = false
+	}
+	if request.requestProxy {
+		var release func()
+		var err error
+		ctx, request.proxyURL, release, err = s.beginOpenAIModelCatalogProxy(ctx, request.requestProxyAccount)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, codexModelsManifestRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, request.url, nil)
@@ -2219,6 +2251,19 @@ func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, re
 	req.Header = request.headers.Clone()
 	if ifNoneMatch = strings.TrimSpace(ifNoneMatch); ifNoneMatch != "" {
 		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
+
+	var route *openAIRequestProxyRoute
+	if request.requestProxy {
+		var found bool
+		route, found = openAIRequestProxyFromContext(reqCtx, request.accountID)
+		if !found {
+			return nil, errOpenAIRequestProxyUnavailable
+		}
+		req, err = route.bind(req)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var resp *http.Response
@@ -2248,6 +2293,10 @@ func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, re
 			resp, err = client.Do(req)
 		}
 	}
+	if route != nil {
+		route.complete(reqCtx, resp, err, nil)
+	}
+
 	if err != nil {
 		return nil, &codexModelsManifestUpstreamError{
 			err:       infraerrors.New(http.StatusBadGateway, "OPENAI_CODEX_MODELS_UPSTREAM_FAILED", "模型列表请求失败，请稍后重试"),
@@ -2433,6 +2482,8 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 		}
 		if isOpenAIGPT6AstraModel(target) {
 			target = "gpt-6-astra"
+		} else if base := openai.GPT63ModelID(target); base != "" {
+			target = base
 		} else if openai.IsGPT61SolModelSpelling(target) {
 			target = "gpt-6.1-sol"
 		}
@@ -3045,6 +3096,11 @@ func buildCodexModelsManifestURL(endpoint string, appendModelsPath bool, clientV
 		if err != nil {
 			return nil, err
 		}
+		// API-key providers may expose a richer Codex catalog through the
+		// OpenAI-compatible models route when the client opts into the Codex
+		// representation. Keep this negotiation scoped to custom/API-key
+		// upstreams; the official OAuth endpoint already has native semantics.
+		query.Set("format", "codex")
 	}
 	query.Set("client_version", clientVersion)
 	requestURL.RawQuery = query.Encode()

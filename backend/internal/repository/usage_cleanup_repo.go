@@ -213,8 +213,9 @@ func (r *usageCleanupRepository) UpdateTaskProgress(ctx context.Context, taskID 
 		SET deleted_rows = $1,
 			updated_at = NOW()
 		WHERE id = $2
+			AND status = $3
 	`
-	_, err := r.sql.ExecContext(ctx, query, deletedRows, taskID)
+	_, err := r.sql.ExecContext(ctx, query, deletedRows, taskID, service.UsageCleanupStatusRunning)
 	return err
 }
 
@@ -262,8 +263,9 @@ func (r *usageCleanupRepository) MarkTaskSucceeded(ctx context.Context, taskID i
 			finished_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $3
+			AND status = $4
 	`
-	_, err := r.sql.ExecContext(ctx, query, service.UsageCleanupStatusSucceeded, deletedRows, taskID)
+	_, err := r.sql.ExecContext(ctx, query, service.UsageCleanupStatusSucceeded, deletedRows, taskID, service.UsageCleanupStatusRunning)
 	return err
 }
 
@@ -279,8 +281,9 @@ func (r *usageCleanupRepository) MarkTaskFailed(ctx context.Context, taskID int6
 			finished_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $4
+			AND status = $5
 	`
-	_, err := r.sql.ExecContext(ctx, query, service.UsageCleanupStatusFailed, deletedRows, errorMsg, taskID)
+	_, err := r.sql.ExecContext(ctx, query, service.UsageCleanupStatusFailed, deletedRows, errorMsg, taskID, service.UsageCleanupStatusRunning)
 	return err
 }
 
@@ -476,7 +479,10 @@ func (r *usageCleanupRepository) updateTaskProgressWithEnt(ctx context.Context, 
 	client := clientFromContext(ctx, r.client)
 	now := time.Now()
 	_, err := client.UsageCleanupTask.Update().
-		Where(dbusagecleanuptask.IDEQ(taskID)).
+		Where(
+			dbusagecleanuptask.IDEQ(taskID),
+			dbusagecleanuptask.StatusEQ(service.UsageCleanupStatusRunning),
+		).
 		SetDeletedRows(deletedRows).
 		SetUpdatedAt(now).
 		Save(ctx)
@@ -508,7 +514,10 @@ func (r *usageCleanupRepository) markTaskSucceededWithEnt(ctx context.Context, t
 	client := clientFromContext(ctx, r.client)
 	now := time.Now()
 	_, err := client.UsageCleanupTask.Update().
-		Where(dbusagecleanuptask.IDEQ(taskID)).
+		Where(
+			dbusagecleanuptask.IDEQ(taskID),
+			dbusagecleanuptask.StatusEQ(service.UsageCleanupStatusRunning),
+		).
 		SetStatus(service.UsageCleanupStatusSucceeded).
 		SetDeletedRows(deletedRows).
 		SetFinishedAt(now).
@@ -521,7 +530,10 @@ func (r *usageCleanupRepository) markTaskFailedWithEnt(ctx context.Context, task
 	client := clientFromContext(ctx, r.client)
 	now := time.Now()
 	_, err := client.UsageCleanupTask.Update().
-		Where(dbusagecleanuptask.IDEQ(taskID)).
+		Where(
+			dbusagecleanuptask.IDEQ(taskID),
+			dbusagecleanuptask.StatusEQ(service.UsageCleanupStatusRunning),
+		).
 		SetStatus(service.UsageCleanupStatusFailed).
 		SetDeletedRows(deletedRows).
 		SetErrorMessage(errorMsg).

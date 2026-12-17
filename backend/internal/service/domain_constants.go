@@ -67,7 +67,12 @@ const (
 	PlatformFish        = domain.PlatformFish
 	PlatformMistral     = domain.PlatformMistral
 	PlatformQwen        = domain.PlatformQwen
+	PlatformMiMo        = domain.PlatformMiMo
+	PlatformDoubao      = domain.PlatformDoubao
+	PlatformHunyuan     = domain.PlatformHunyuan
+
 	PlatformComposite   = domain.PlatformComposite
+	PlatformOllamaCloud = domain.PlatformOllamaCloud
 	// PlatformKiro is retained for unsupported-platform threshold tests and legacy
 	// account rows. Scheduling-threshold evaluation never pauses kiro accounts.
 	PlatformKiro = domain.PlatformKiro
@@ -116,6 +121,8 @@ const (
 	DefaultMistralTestModel = "mistral-small-latest"
 	DefaultQwenBaseURL      = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 	DefaultQwenTestModel    = "qwen3.8-max"
+	// Ollama Cloud：Chat Completions / Responses 共用带 /v1 的基址。
+	DefaultOllamaCloudBaseURL = "https://ollama.com/v1"
 )
 
 // 国产供应商 Anthropic 协议端点的默认 base_url（上游路径为 {base}/v1/messages）。
@@ -133,6 +140,8 @@ const (
 	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
 	// Command Code 的 Anthropic 端点为 /provider/v1/messages（Claude 系模型只在此端点提供）。
 	DefaultCommandCodeAnthropicBaseURL = "https://api.commandcode.ai/provider"
+	// Ollama Cloud Anthropic 基址不含 /v1：nativeAnthropicTargetURL 会再拼 /v1/messages。
+	DefaultOllamaCloudAnthropicBaseURL = "https://ollama.com"
 )
 
 // IsCNProvider 报告 platform 是否为国产 OpenAI 兼容供应商（kimi/zhipu/deepseek/minimax），
@@ -178,6 +187,7 @@ var AllowedSchedulingThresholdPlatforms = []string{
 	PlatformOpenCodeGo,
 	PlatformCommandCode,
 	PlatformMistral,
+	PlatformOllamaCloud,
 }
 
 // IsAllowedQuotaPlatform 报告 s 是否为合法的 quota platform 标识。
@@ -247,6 +257,8 @@ const OIDCConnectSyntheticEmailDomain = "@oidc-connect.invalid"
 // WeChatConnectSyntheticEmailDomain 是 WeChat Connect 用户的合成邮箱后缀（RFC 保留域名）。
 const WeChatConnectSyntheticEmailDomain = "@wechat-connect.invalid"
 
+const QQConnectSyntheticEmailDomain = "@qq-connect.invalid"
+
 // DingTalkConnectSyntheticEmailDomain 是 DingTalk Connect 用户的合成邮箱后缀（RFC 保留域名）。
 const DingTalkConnectSyntheticEmailDomain = "@dingtalk-connect.invalid"
 
@@ -268,6 +280,7 @@ const (
 	SettingKeyFrontendURL                         = "frontend_url"                          // 前端基础URL，用于生成邮件中的重置密码链接
 	SettingKeyInvitationCodeEnabled               = "invitation_code_enabled"               // 是否启用邀请码注册
 	SettingKeyAffiliateEnabled                    = "affiliate_enabled"                     // 邀请返利功能总开关
+	SettingKeyAgentResellerEnabled                = "agent_reseller_enabled"                // 代理商消费分润功能总开关
 	SettingKeyAffiliateRebateRate                 = "affiliate_rebate_rate"                 // 邀请返利比例（百分比，0-100）
 	SettingKeyAffiliateRebateFreezeHours          = "affiliate_rebate_freeze_hours"         // 返利冻结期（小时，0=不冻结）
 	SettingKeyAffiliateRebateDurationDays         = "affiliate_rebate_duration_days"        // 返利有效期（天，0=永久）
@@ -345,6 +358,12 @@ const (
 	SettingKeyLinuxDoConnectClientID     = "linuxdo_connect_client_id"
 	SettingKeyLinuxDoConnectClientSecret = "linuxdo_connect_client_secret"
 	SettingKeyLinuxDoConnectRedirectURL  = "linuxdo_connect_redirect_url"
+
+	SettingKeyQQConnectEnabled             = "qq_connect_enabled"
+	SettingKeyQQConnectAppID               = "qq_connect_app_id"
+	SettingKeyQQConnectAppKey              = "qq_connect_app_key"
+	SettingKeyQQConnectRedirectURL         = "qq_connect_redirect_url"
+	SettingKeyQQConnectFrontendRedirectURL = "qq_connect_frontend_redirect_url"
 
 	// DingTalk Connect OAuth 登录设置
 	SettingKeyDingTalkConnectEnabled                 = "dingtalk_connect_enabled"
@@ -432,8 +451,10 @@ const (
 	SettingKeyPurchaseSubscriptionURL     = "purchase_subscription_url"     // "购买订阅"页面 URL（作为 iframe src）
 	SettingKeyTableDefaultPageSize        = "table_default_page_size"       // 表格默认每页条数
 	SettingKeyTablePageSizeOptions        = "table_page_size_options"       // 表格可选每页条数（JSON 数组）
-	SettingKeyCustomMenuItems             = "custom_menu_items"             // 自定义菜单项（JSON 数组）
-	SettingKeyCustomEndpoints             = "custom_endpoints"              // 自定义端点列表（JSON 数组）
+	SettingKeyCatfkEnabled                = "catfk_enabled"
+	SettingKeyCatfkShopURL                = "catfk_shop_url"
+	SettingKeyCustomMenuItems             = "custom_menu_items" // 自定义菜单项（JSON 数组）
+	SettingKeyCustomEndpoints             = "custom_endpoints"  // 自定义端点列表（JSON 数组）
 
 	// 默认配置
 	SettingKeyDefaultConcurrency   = "default_concurrency"    // 新用户默认并发量
@@ -697,6 +718,10 @@ const (
 
 	// SettingKeyMinClaudeCodeVersion 最低 Claude Code 版本号要求 (semver, 如 "2.1.0"，空值=不检查)
 	SettingKeyMinClaudeCodeVersion = "min_claude_code_version"
+	// SettingKeyBalanceMergeSettlementEnabled 个人余额合并结算开关（DB 设置优先于 config.yaml）
+	SettingKeyBalanceMergeSettlementEnabled = "balance_merge_settlement_enabled"
+	// SettingKeyBalanceMergeSettlementUserIDs 合并结算用户名单（JSON 数组，DB 设置优先于 config.yaml）
+	SettingKeyBalanceMergeSettlementUserIDs = "balance_merge_settlement_user_ids"
 	// SettingKeyMinCodexVersion 最低 Codex 引擎版本要求 (semver, 如 "0.141.0"，空值=不检查)
 	SettingKeyMinCodexVersion = "min_codex_version"
 	// SettingKeyMaxCodexVersion 最高 Codex 引擎版本限制 (semver, 如 "0.200.0"，空值=不检查)
@@ -877,6 +902,8 @@ const AdminAPIKeyPrefix = "admin-"
 
 // SettingKeyAllowUserViewErrorRequests controls whether end users can view
 // their own failed requests on the usage page. Default false (opt-in).
+const SettingKeyErrorRequestsBalanceMode = "error_requests_balance_mode"
+
 const SettingKeyAllowUserViewErrorRequests = "allow_user_view_error_requests"
 
 // SettingKeyUsageShowLongContextBadge controls whether the long-context

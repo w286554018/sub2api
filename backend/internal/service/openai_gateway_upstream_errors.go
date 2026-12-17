@@ -133,12 +133,26 @@ func isOpenAITransientProcessingError(upstreamStatusCode int, upstreamMsg string
 		return false
 	}
 
+	// 中转型上游自身后端不可用时回裸 400（code=upstream_error，
+	// message="Upstream request failed"），不带任何诊断字段。这属于账号级
+	// 失败，换一个账号通常能成功，必须允许切换而不是直接回给客户端。
+	if isBareUpstreamRequestFailedBody(upstreamBody) {
+		return true
+	}
+
 	match := func(text string) bool {
 		lower := strings.ToLower(strings.TrimSpace(text))
 		if lower == "" {
 			return false
 		}
 		if strings.Contains(lower, "an error occurred while processing your request") {
+			return true
+		}
+		// 兼容型上游（多为中转池）在「当前账号不支持本次请求形态」时会回
+		// "The request could not be processed. Please check the request parameters."
+		// 同一份请求换一个账号往往能成功，属于账号级失败而非请求本身有错，
+		// 因此按可切换账号处理，避免被误判为不可重试而直接放弃。
+		if strings.Contains(lower, "the request could not be processed") {
 			return true
 		}
 		return strings.Contains(lower, "you can retry your request") &&
@@ -397,6 +411,11 @@ func newOpenAIUpstreamFailoverError(
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
 	requestScopedCapacity := isOpenAIRequestScopedCapacityResponse(statusCode, responseHeaders, responseBody, upstreamMsg)
+	var upstreamRetryAfter time.Duration
+	if requestScopedCapacity {
+		upstreamRetryAfter, _ = parseUpstreamRetryAfterDelay(responseHeaders, responseBody)
+	}
+	capacitySameAccountRetry := requestScopedCapacity && openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter)
 	failoverErr := &UpstreamFailoverError{
 		StatusCode:             statusCode,
 		ResponseBody:           responseBody,
@@ -505,6 +524,10 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	if statusCode == http.StatusTooManyRequests &&
 		(isOpenAIQuotaExhaustedResponse(responseBody) || isOpenAITerminalQuotaExhaustedResponse(responseBody)) {
 		// Exhausted quota cannot recover within a pool-mode retry budget either.
+		failoverErr.RetryableOnSameAccount = false
+	}
+	if failoverErr.RequestScopedTransient && !openAICapacityShedAllowsSameAccountRetry(failoverErr.UpstreamRetryAfter) &&
+		(account == nil || !account.IsPoolMode()) {
 		failoverErr.RetryableOnSameAccount = false
 	}
 	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
@@ -911,6 +934,10 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	}
 	// Return appropriate error response
 	statusCode, errType, errMsg := openAIUpstreamGenericClientError(resp.StatusCode, upstreamMsg, body)
+
+	// Explicit upstream rate limits are the only status where the provider's
+	// own cooldown hint is safe to forward (see UpstreamRateLimitRetryAfterSeconds).
+	SetUpstreamRateLimitRetryAfter(c, resp.StatusCode, resp.Header, body, s.cfg)
 
 	// Explicit upstream rate limits are the only status where the provider's
 	// own cooldown hint is safe to forward (see UpstreamRateLimitRetryAfterSeconds).

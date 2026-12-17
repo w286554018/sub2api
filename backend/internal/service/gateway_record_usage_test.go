@@ -11,6 +11,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/stretchr/testify/require"
 )
 
@@ -477,7 +478,7 @@ func TestGatewayServiceRecordUsage_UsesExplicitPricingAtForPeakRate(t *testing.T
 			svc := newGatewayRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{})
 			svc.resolver = newOpenAITokenImageChannelPricingResolverForTest(t, groupID, "gemini-image")
 
-			pricingAt := time.Date(2026, time.January, 1, 0, 30, 0, 0, time.UTC)
+			pricingAt := time.Date(2026, time.January, 1, 0, 30, 0, 0, timezone.Location())
 			err := svc.RecordUsage(context.Background(), &RecordUsageInput{
 				Result: &ForwardResult{
 					RequestID:  "gateway_explicit_pricing_at_" + platform,
@@ -520,8 +521,8 @@ func TestGatewayServiceRecordUsage_DeepSeekAccountStatsUsesRequestPricingAtAndUp
 		name        string
 		offPeakCost float64
 	}{
-		{"deepseek-v4-flash", 1000*1.5e-7 + 500*6e-7 + 1000*3e-9},
-		{"deepseek-v4-pro", 1000*6.6e-7 + 500*1.98e-6 + 1000*2.2e-8},
+		{"deepseek-v4-flash", 1000*1e-6 + 500*4e-6 + 1000*0.02e-6},
+		{"deepseek-v4-pro", 1000*4.5e-6 + 500*13.5e-6 + 1000*0.15e-6},
 	} {
 		for _, slot := range []struct {
 			name       string

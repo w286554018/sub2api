@@ -348,6 +348,7 @@ const syncUpstreamModels = async () => {
   if (isSyncingUpstream.value || !canSyncUpstream.value) return
 
   const syncVersion = upstreamSyncVersion
+  const draftSnapshot = JSON.stringify([props.modelValue, props.modelMappings])
   const accountId = props.accountId
   const previewCredentials = props.syncCredentials
   const isCurrentSync = () => syncVersion === upstreamSyncVersion
@@ -361,7 +362,7 @@ const syncUpstreamModels = async () => {
     } else {
       return
     }
-    if (!isCurrentSync()) return
+    if (!isCurrentSync() || draftSnapshot !== JSON.stringify([props.modelValue, props.modelMappings])) return
 
     if (result.discovery_source === 'configured_fallback') {
       appStore.showWarning(t('admin.accounts.grokModelDiagnostics.configuredFallback'))

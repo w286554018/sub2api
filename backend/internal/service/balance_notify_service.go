@@ -378,8 +378,8 @@ func (s *BalanceNotifyService) sendBalanceLowEmails(parent context.Context, reci
 	if displayName == "" {
 		displayName = userEmail
 	}
-	// Share the existing daily delivery identity with post-deduction alerts.
-	reminderKey := time.Now().UTC().Format("2006-01-02")
+	// Deduction crossings have their own identity; rejection reminders stay daily.
+	reminderKey := balanceLowReminderKey(deductionKey)
 	sourceID := strconv.FormatInt(userID, 10)
 	delivery := &NotificationEmailService{settingRepo: s.settingRepo}
 	subject := fmt.Sprintf("[%s] 余额不足提醒 / Balance Low Alert", sanitizeEmailHeader(siteName))

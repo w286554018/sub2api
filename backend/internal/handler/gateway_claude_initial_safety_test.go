@@ -154,6 +154,29 @@ func TestGatewayMessagesClaudeInitialSafetyRejection(t *testing.T) {
 				h.Messages(c)
 				upstream.mu.Lock()
 				defer upstream.mu.Unlock()
+				if passthrough {
+					billing.mu.Lock()
+					defer billing.mu.Unlock()
+					require.Empty(t, billing.commands)
+					require.Empty(t, usage.created)
+					require.Zero(t, writer.afterWrite)
+					if tc.keepalive {
+						require.Empty(t, upstream.accounts, "do not POST after a committed compatibility prelude")
+					} else {
+						require.Equal(t, []int64{9561}, upstream.accounts)
+						require.Equal(t, int32(1), upstream.closed.Load())
+						if tc.fault != "write" {
+							require.Equal(t, first.payload, writer.Body.String())
+						}
+						if tc.fault != "" {
+							require.True(t, writer.failed)
+						}
+						if first.status != 0 {
+							require.Equal(t, first.status, writer.Code)
+						}
+					}
+					return
+				}
 				require.Equal(t, wantAccounts, upstream.accounts, "initial safety rejection cannot retry or switch accounts")
 				require.Equal(t, int32(len(steps)), upstream.closed.Load())
 				out := writer.Body.String()

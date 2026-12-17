@@ -1100,6 +1100,9 @@ concurrency:
 # 数据库配置 (PostgreSQL)
 # =============================================================================
 database:
+  # apply 保持启动自动迁移；validate 只读检查迁移历史后再启动业务。
+  # 独立迁移/多节点示例：docs/DATABASE_MIGRATIONS.md
+  migration_mode: "apply"
   # Database host address
   # 数据库主机地址
   host: "localhost"
@@ -1403,6 +1406,11 @@ billing:
   # Set to 0 to only require balance > 0.
   # 余额计费请求转发前要求的保守最小余额；设为 0 则仅要求余额 > 0。
   minimum_balance_reserve: 0.000001
+  # 开启后，空名单对所有用户生效；填写 ID 则仅对名单内用户生效。仅合并普通个人钱包 Token 扣费。
+  # 停止入队时先关闭开关，保留名单运行至待扣队列清空，再移除名单。
+  # See docs/balance-merge-settlement.md for rollout and drain.
+  balance_merge_settlement_enabled: false
+  balance_merge_settlement_user_ids: []
   # Cache TTL (seconds) for per-user × per-platform quota records
   # 用户 × 平台 quota 缓存 TTL（秒），默认 86400=1天，覆盖典型 daily 窗口
   user_platform_quota_cache_ttl_seconds: 86400
@@ -1415,6 +1423,12 @@ billing:
   # 用户无在途请求时始终放行（与旧行为一致）；估算失败/Redis 不可用时 fail-open。
   inflight_reservation:
     enabled: true
+    # Opt-in incremental totals. Drain ALL legacy writers sharing Redis first.
+    # Every new writer must use the same epoch. Empty keeps legacy summation.
+    # After any legacy rollback, use a NEW epoch before enabling again.
+    # 原子切换全部共享 Redis 写入节点后启用；同集群使用相同标记。
+    # 回滚旧版后再次启用必须换新标记，禁止新旧求和模式混跑。
+    aggregation_epoch: ""
     # Reservation TTL. Renewed every ttl/3 while the request is running; after the
     # handler returns it is held (not renewed) until the async billing task has
     # deducted the cached balance, so a stuck billing task frees it after at most one TTL.

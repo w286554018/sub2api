@@ -481,11 +481,11 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	req OpenAIAccountScheduleRequest,
 ) (selection *AccountSelectionResult, decision OpenAIAccountScheduleDecision, err error) {
 	if s.service != nil {
-		if err := s.service.checkPrimaryOnlyPreviousResponseOwner(ctx, req.GroupID, req.PreviousResponseID); err != nil {
+		if err := s.service.checkRestrictedPreviousResponseOwner(ctx, req.GroupID, req.PreviousResponseID); err != nil {
 			return nil, decision, err
 		}
 	}
-	if _, restricted := primaryOnlyGroupFromContext(ctx); restricted && strings.TrimSpace(req.PreviousResponseID) != "" {
+	if strings.TrimSpace(req.PreviousResponseID) != "" && apiKeyAccountScopeRestricted(ctx) {
 		req.PreviousResponseCanMove = false
 		req.StickyWeighted = false
 	}
@@ -801,7 +801,7 @@ func (s *defaultOpenAIAccountScheduler) Select(
 		if selection != nil && selection.Account != nil {
 			compatible, _ := s.isAccountRequestCompatibleReason(withOpenAIImageSizeStickyAccount(ctx, selection.Account.ID), selection.Account, req)
 			hasGroupMetadata := len(selection.Account.GroupIDs) > 0 || len(selection.Account.AccountGroups) > 0
-			groupCompatible := !hasGroupMetadata || openAIStickyAccountMatchesGroup(selection.Account, req.GroupID)
+			groupCompatible := !hasGroupMetadata || selection.Account.matchesSchedulingGroup(req.GroupID)
 			if hasGroupMetadata && s.service != nil {
 				groupCompatible = s.service.openAIAccountMatchesRequestGroup(ctx, selection.Account, req.GroupID)
 			}
@@ -846,7 +846,7 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	if previousResponseID != "" && req.priorityLatencyPool != nil {
 		return nil, decision, priorityLatencyAdmissionError(false)
 	}
-	if _, restricted := primaryOnlyGroupFromContext(ctx); restricted && previousResponseID != "" {
+	if previousResponseID != "" && apiKeyAccountScopeRestricted(ctx) {
 		return nil, decision, denyOpenAITurn("group_membership_changed")
 	}
 
@@ -1839,6 +1839,11 @@ func (s *defaultOpenAIAccountScheduler) tryFallbackToWeightedSticky(
 		if err != nil || account == nil {
 			continue
 		}
+		// composite pool denied 平台：weighted sticky 回落同样不得回到被暂时
+		// 排除的平台（不 delete，仅跳过）。
+		if compositePoolPlatformDenied(ctx, account.Platform) {
+			continue
+		}
 		if !s.isAccountRequestCompatible(ctx, account, req) || !s.isAccountTransportCompatible(account, req.RequiredTransport, req.RequestedModel) {
 			continue
 		}
@@ -2490,6 +2495,11 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if req.RequirePrivacySet && !account.IsPrivacySet() {
 		return false, "privacy_not_set"
 	}
+	// composite account_pool：候选池 immutable，粘性/previous_response_id/抢槽后
+	// 复检都必须重新校验池成员资格，防止池外账号经复检路径混入（池塌缩）。
+	if openAICompositePoolActive(ctx) && !openAICompositePoolAllowsAccount(ctx, account) {
+		return false, "platform_mismatch"
+	}
 	if s != nil && s.service != nil && s.service.isOpenAIAccountRequestRuntimeBlocked(account, req.RequestedModel, req.RequireCompact) {
 		return false, "runtime_blocked"
 	}
@@ -2866,6 +2876,9 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForCapability(
 		return selection, decision, err
 	}
 	selection, decision, err := selectAccount(ctx)
+	if errors.Is(err, ErrNoAvailableAccounts) && openAIMediaRouteExcluded(ctx) {
+		err = fmt.Errorf("%w: %w", err, ErrOpenAIMediaUnavailable)
+	}
 	ref, hasRefs := ctx.Value(deepseekReferencesKey{}).(deepseekReferences)
 	if err != nil || !hasRefs || ref.binding.accountID != 0 || selection == nil || selection.Account == nil {
 		return selection, decision, err
@@ -3092,7 +3105,7 @@ func (s *OpenAIGatewayService) selectLegacyAccountByPreviousResponse(
 		if selection.ReleaseFunc != nil {
 			selection.ReleaseFunc()
 		}
-		if _, restricted := primaryOnlyGroupFromContext(ctx); restricted {
+		if apiKeyAccountScopeRestricted(ctx) {
 			return nil, false, denyOpenAITurn("group_membership_changed")
 		}
 		return nil, false, nil
@@ -3118,10 +3131,10 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	previousResponseCanMove bool,
 	useUpstreamTokenCost bool,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
-	if err := s.checkPrimaryOnlyPreviousResponseOwner(ctx, groupID, previousResponseID); err != nil {
+	if err := s.checkRestrictedPreviousResponseOwner(ctx, groupID, previousResponseID); err != nil {
 		return nil, OpenAIAccountScheduleDecision{}, err
 	}
-	if _, restricted := primaryOnlyGroupFromContext(ctx); restricted && strings.TrimSpace(previousResponseID) != "" {
+	if strings.TrimSpace(previousResponseID) != "" && apiKeyAccountScopeRestricted(ctx) {
 		previousResponseCanMove = false
 	}
 	ctx = withOpenAIProxyQuarantineTransport(ctx, requiredTransport)
@@ -3467,7 +3480,7 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 	if !success && len(observedErr) > 0 {
 		var failure *UpstreamFailoverError
 		if errors.Is(observedErr[0], ErrOpenAIWSModelUnavailable) ||
-			(errors.As(observedErr[0], &failure) && failure.Reason == OpenAIWSModelUnavailableReason) {
+			(errors.As(observedErr[0], &failure) && (failure.Reason == OpenAIWSModelUnavailableReason || failure.Reason == OpenAIMediaUnsupportedReason)) {
 			return false
 		}
 	}

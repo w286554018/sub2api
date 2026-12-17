@@ -75,12 +75,13 @@ type InflightReservation struct {
 	scopeCache InflightScopeReservationCache
 	scopes     []string
 
-	refs        atomic.Int64
-	releaseOnce sync.Once
-	stopOnce    sync.Once
-	closeOnce   sync.Once
-	stopRenew   chan struct{}
-	renewDone   chan struct{}
+	refs            atomic.Int64
+	holdUntilExpiry atomic.Bool
+	releaseOnce     sync.Once
+	stopOnce        sync.Once
+	closeOnce       sync.Once
+	stopRenew       chan struct{}
+	renewDone       chan struct{}
 }
 
 // Amount 预留金额。
@@ -121,6 +122,15 @@ func (r *InflightReservation) HandlerDone() {
 	})
 }
 
+// HoldUntilExpiry keeps existing balance/subscription/key reservations when
+// upstream metering is unknown. It does not invent a debit or extend the TTL.
+// HandlerDone still stops renewal and releases all local resources.
+func (r *InflightReservation) HoldUntilExpiry() {
+	if r != nil {
+		r.holdUntilExpiry.Store(true)
+	}
+}
+
 // Release 立即释放预留（幂等），不论引用计数。
 func (r *InflightReservation) Release() {
 	if r == nil {
@@ -129,6 +139,9 @@ func (r *InflightReservation) Release() {
 	r.stopRenewal()
 	r.releaseOnce.Do(func() {
 		r.refs.Store(0)
+		if r.holdUntilExpiry.Load() {
+			return
+		}
 		relCtx, relCancel := context.WithTimeout(context.Background(), inflightReservationReleaseTimeout)
 		defer relCancel()
 		if r.cache != nil {
@@ -298,6 +311,11 @@ func (s *BillingCacheService) reserveInflightScope(ctx context.Context, res *Inf
 }
 
 func (s *BillingCacheService) reserveInflight(ctx context.Context, user *User, group *Group, subscription *UserSubscription, estimate float64, renew, capped bool) (*InflightReservation, error) {
+	if user != nil && user.Team != nil {
+		copy := *user
+		copy.ID = -user.Team.ID
+		user = &copy
+	}
 	cfg, ok := s.inflightReservationConfig()
 	if !ok || user == nil {
 		return nil, nil
@@ -648,6 +666,14 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 
 // estimate 返回保守的单请求费用（USD，已乘倍率）；无法定价返回 (0,false)。
 func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest) (float64, bool) {
+	cost, known := d.estimateBase(ctx, apiKey, req)
+	if known {
+		cost = agentQuotedCost(apiKey, cost)
+	}
+	return cost, known
+}
+
+func (d inflightEstimateDeps) estimateBase(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest) (float64, bool) {
 	if req.MiniMaxH3BaseCost != nil && apiKey != nil && apiKey.Group != nil {
 		cost := *req.MiniMaxH3BaseCost * math.Max(0, apiKey.Group.RateMultiplier)
 		return cost, validCost(cost)

@@ -79,9 +79,23 @@ func UserFromServiceAdmin(u *service.User) *AdminUser {
 	}
 }
 
+func APIKeyFromServiceAdmin(k *service.APIKey) *AdminAPIKey {
+	if k == nil {
+		return nil
+	}
+	return &AdminAPIKey{
+		APIKey:            *APIKeyFromService(k),
+		AllowedAccountIDs: append([]int64{}, k.AllowedAccountIDs...),
+	}
+}
+
 func APIKeyFromService(k *service.APIKey) *APIKey {
 	if k == nil {
 		return nil
+	}
+	key := k.Key
+	if strings.HasPrefix(key, "app:") {
+		key = ""
 	}
 	out := &APIKey{
 		ID:                 k.ID,
@@ -130,6 +144,9 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		t := k.Window7dStart.Add(service.RateLimitWindow7d)
 		out.Reset7dAt = &t
 	}
+	if k.TeamID != nil && !strings.HasPrefix(k.Key, "tk_") {
+		out.Key = ""
+	}
 	return out
 }
 
@@ -155,30 +172,32 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 		return nil
 	}
 	out := &AdminGroup{
-		Group:                       groupFromServiceBase(g),
-		ForceOpenAIFast:             g.ForceOpenAIFast,
-		ForceOpenAIUltrafast:        g.ForceOpenAIUltrafast,
-		FreeOpenAIFast:              g.FreeOpenAIFast,
-		FreeOpenAIUltrafast:         g.FreeOpenAIUltrafast,
-		StreamOnly:                  g.StreamOnly,
-		CodexCLIOnly:                g.CodexCLIOnly,
-		BlockSubagents:              g.BlockSubagents,
-		ProfitControlEnabled:        g.ProfitControlEnabled,
-		ProfitMinMargin:             g.ProfitMinMargin,
-		ProfitSafetyBuffer:          g.ProfitSafetyBuffer,
-		ModelPricing:                g.ModelPricing,
-		ModelRouting:                g.ModelRouting,
-		ModelRoutingEnabled:         g.ModelRoutingEnabled,
-		MCPXMLInject:                g.MCPXMLInject,
-		DefaultMappedModel:          g.DefaultMappedModel,
-		MessagesDispatchModelConfig: g.MessagesDispatchModelConfig,
-		ModelAllowlist:              g.ModelAllowlist,
-		CodexModelsManifestConfig:   g.CodexModelsManifestConfig,
-		SupportedModelScopes:        g.SupportedModelScopes,
-		AccountCount:                g.AccountCount,
-		ActiveAccountCount:          g.ActiveAccountCount,
-		RateLimitedAccountCount:     g.RateLimitedAccountCount,
-		SortOrder:                   g.SortOrder,
+		Group:                         groupFromServiceBase(g),
+		ForceOpenAIFast:               g.ForceOpenAIFast,
+		ForceOpenAIUltrafast:          g.ForceOpenAIUltrafast,
+		ForceOpenAIUltrafastOAuthOnly: g.ForceOpenAIUltrafastOAuthOnly,
+		ForceOpenAIFastOAuthOnly:      g.ForceOpenAIFastOAuthOnly,
+		FreeOpenAIFast:                g.FreeOpenAIFast,
+		FreeOpenAIUltrafast:           g.FreeOpenAIUltrafast,
+		StreamOnly:                    g.StreamOnly,
+		CodexCLIOnly:                  g.CodexCLIOnly,
+		BlockSubagents:                g.BlockSubagents,
+		ProfitControlEnabled:          g.ProfitControlEnabled,
+		ProfitMinMargin:               g.ProfitMinMargin,
+		ProfitSafetyBuffer:            g.ProfitSafetyBuffer,
+		ModelPricing:                  g.ModelPricing,
+		ModelRouting:                  g.ModelRouting,
+		ModelRoutingEnabled:           g.ModelRoutingEnabled,
+		MCPXMLInject:                  g.MCPXMLInject,
+		DefaultMappedModel:            g.DefaultMappedModel,
+		MessagesDispatchModelConfig:   g.MessagesDispatchModelConfig,
+		ModelAllowlist:                g.ModelAllowlist,
+		CodexModelsManifestConfig:     g.CodexModelsManifestConfig,
+		SupportedModelScopes:          g.SupportedModelScopes,
+		AccountCount:                  g.AccountCount,
+		ActiveAccountCount:            g.ActiveAccountCount,
+		RateLimitedAccountCount:       g.RateLimitedAccountCount,
+		SortOrder:                     g.SortOrder,
 	}
 	// Admin endpoints expose stored configuration so disabled or zero-ratio
 	// groups can be edited without effective runtime values masking the inputs.
@@ -577,20 +596,21 @@ func ProxyFromService(p *service.Proxy) *Proxy {
 		return nil
 	}
 	return &Proxy{
-		ID:             p.ID,
-		Name:           p.Name,
-		Protocol:       p.Protocol,
-		Host:           p.Host,
-		Port:           p.Port,
-		MihomoNodeID:   p.MihomoNodeID,
-		Username:       p.Username,
-		Status:         p.Status,
-		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
-		ExpiresAt:      p.ExpiresAt,
-		FallbackMode:   p.FallbackMode,
-		BackupProxyID:  p.BackupProxyID,
-		ExpiryWarnDays: p.ExpiryWarnDays,
+		InitialStaticEligible: service.IsInitialStaticProxy(p, time.Now()),
+		ID:                    p.ID,
+		Name:                  p.Name,
+		Protocol:              p.Protocol,
+		Host:                  p.Host,
+		Port:                  p.Port,
+		MihomoNodeID:          p.MihomoNodeID,
+		Username:              p.Username,
+		Status:                p.Status,
+		CreatedAt:             p.CreatedAt,
+		UpdatedAt:             p.UpdatedAt,
+		ExpiresAt:             p.ExpiresAt,
+		FallbackMode:          p.FallbackMode,
+		BackupProxyID:         p.BackupProxyID,
+		ExpiryWarnDays:        p.ExpiryWarnDays,
 	}
 }
 
@@ -645,22 +665,23 @@ func ProxyWithAccountCountFromServiceAdmin(p *service.ProxyWithAccountCount) *Ad
 		return nil
 	}
 	return &AdminProxyWithAccountCount{
-		AdminProxy:     *admin,
-		AccountCount:   p.AccountCount,
-		LatencyMs:      p.LatencyMs,
-		LatencyStatus:  p.LatencyStatus,
-		LatencyMessage: p.LatencyMessage,
-		IPAddress:      p.IPAddress,
-		Country:        p.Country,
-		CountryCode:    p.CountryCode,
-		Region:         p.Region,
-		City:           p.City,
-		QualityStatus:  p.QualityStatus,
-		QualityScore:   p.QualityScore,
-		QualityGrade:   p.QualityGrade,
-		QualitySummary: p.QualitySummary,
-		QualityChecked: p.QualityChecked,
-		LatencyChecked: p.LatencyChecked,
+		AdminProxy:      *admin,
+		OAuthUsageToday: p.OAuthUsageToday,
+		AccountCount:    p.AccountCount,
+		LatencyMs:       p.LatencyMs,
+		LatencyStatus:   p.LatencyStatus,
+		LatencyMessage:  p.LatencyMessage,
+		IPAddress:       p.IPAddress,
+		Country:         p.Country,
+		CountryCode:     p.CountryCode,
+		Region:          p.Region,
+		City:            p.City,
+		QualityStatus:   p.QualityStatus,
+		QualityScore:    p.QualityScore,
+		QualityGrade:    p.QualityGrade,
+		QualitySummary:  p.QualitySummary,
+		QualityChecked:  p.QualityChecked,
+		LatencyChecked:  p.LatencyChecked,
 	}
 }
 
@@ -748,6 +769,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		requestedModel = l.Model
 	}
 	return UsageLog{
+		ImageFailureReason:        l.ImageFailureReason,
 		ID:                        l.ID,
 		UserID:                    l.UserID,
 		APIKeyID:                  l.APIKeyID,

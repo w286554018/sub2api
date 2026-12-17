@@ -256,8 +256,12 @@ type OpenAIUsage struct {
 
 // OpenAIForwardResult represents the result of forwarding
 type OpenAIForwardResult struct {
-	SLAExcluded      bool // A metered rejection must not become a successful SLA request.
-	AuthConnectionID string
+	FundingLeaseID string `json:"-"`
+	// Populated only by server-side asynchronous task settlement.
+	AgentPricing         *AgentBillingSnapshot `json:"-"`
+	AgentPricingCaptured bool                  `json:"-"`
+	SLAExcluded          bool                  // A metered rejection must not become a successful SLA request.
+	AuthConnectionID     string
 	// RegionalMetered prevents the legacy asynchronous path from double charging.
 	RegionalMetered bool
 	RequestID       string
@@ -342,9 +346,11 @@ type OpenAIForwardResult struct {
 	// VideoDurationSeconds 是提交时请求的生成时长（xAI 按输出秒数计费），已归一化到 1-15 秒。
 	VideoDurationSeconds int
 	// MiniMaxH3BaseCost is a server-only create-time tariff snapshot in USD.
-	MiniMaxH3BaseCost *float64
-	WanBilledSeconds  float64
-	WanBaseCost       *float64
+	MiniMaxH3BaseCost       *float64
+	VideoTaskTerminalStatus string
+	VideoTaskReceiptBody    []byte `json:"-"`
+	WanBilledSeconds        float64
+	WanBaseCost             *float64
 	// WebSearchCalls 是 Codex alpha/search 网页搜索调用次数（每次成功请求为 1）。
 	// 上游不返回 usage 字段，>0 时走按次计费（分组单价 × 次数 × 倍率）。
 	WebSearchCalls int
@@ -616,6 +622,7 @@ type OpenAIGatewayService struct {
 	openaiWSSessionPreemptions     openAIWSSessionPreemptRegistry
 	openaiAccountStats             *openAIAccountRuntimeStats
 	openaiModelTransient           *openAIAccountModelTransientState
+	mediaCapabilities              openAIMediaCapabilityCache
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 
@@ -634,6 +641,7 @@ type OpenAIGatewayService struct {
 	codexSnapshotThrottle               *accountWriteThrottle
 	codexSnapshotMu                     sync.Mutex
 	codexSnapshotClosed                 bool
+	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	excelBPSModelsCache                 openAIModelsCache
 	openaiCompatSessionResponses        sessionMemoryCache
@@ -761,9 +769,7 @@ func NewOpenAIGatewayService(
 	for _, option := range options {
 		option(svc)
 	}
-	if registrar, ok := httpUpstream.(interface{ SetAstraTicketLifecycle(AstraTicketLifecycle) }); ok {
-		registrar.SetAstraTicketLifecycle(svc)
-	}
+
 	svc.logOpenAIWSModeBootstrap()
 	return svc
 }
@@ -901,6 +907,7 @@ func (s *OpenAIGatewayService) getCodexSnapshotThrottle() *accountWriteThrottle 
 
 func (s *OpenAIGatewayService) billingDeps() *billingDeps {
 	return &billingDeps{
+		cfg:                   s.cfg,
 		accountRepo:           s.accountRepo,
 		userRepo:              s.userRepo,
 		userSubRepo:           s.userSubRepo,

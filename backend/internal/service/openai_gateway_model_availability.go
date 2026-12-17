@@ -85,15 +85,41 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 			return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}, false
 		}
 
-	diag := ModelAvailabilityDiagnosis{Complete: true}
-	now := time.Now()
-	for i := range accounts {
-		if !accountAllowedByAPIKeyGroup(ctx, &accounts[i]) {
-			continue
+		diag := ModelAvailabilityDiagnosis{Complete: true}
+		now := time.Now()
+		var earliestRecovery time.Duration
+		// A supporting account with no persisted cooldown is waiting on a runtime
+		// filter (quota, RPM, window cost, ...) whose recovery time is unknown, so
+		// the pool-level hint must be omitted rather than inflated by a cooling peer.
+		hasUncooledCandidate := false
+		for i := range accounts {
+			if !accountAllowedByAPIKeyGroup(ctx, &accounts[i]) {
+				continue
+			}
+			diag.HasAccountsInPool = true
+			if isRetiredOpenAISubscriptionModel(&accounts[i], resolveOpenAIAccountUpstreamModelForRequest(&accounts[i], requestedModel, false)) {
+				diag.HasRetiredSubscriptionModel = true
+			}
+			supported := false
+			if poolActive {
+				supported = openAISchedulingModelSupported(ctx, &accounts[i], requestedModel, false)
+			} else {
+				supported = accounts[i].IsModelSupportedInGroup(groupID, requestedModel)
+			}
+			diag.recordAccount(&accounts[i], supported, now)
+			if supported {
+				diag.HasModelSupport = true
+				if remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel); remaining > 0 {
+					if earliestRecovery == 0 || remaining < earliestRecovery {
+						earliestRecovery = remaining
+					}
+				} else {
+					hasUncooledCandidate = true
+				}
+			}
 		}
-		diag.HasAccountsInPool = true
-		if isRetiredOpenAISubscriptionModel(&accounts[i], resolveOpenAIAccountUpstreamModelForRequest(&accounts[i], requestedModel, false)) {
-			diag.HasRetiredSubscriptionModel = true
+		if hasUncooledCandidate {
+			earliestRecovery = 0
 		}
 		// Configured mapping and group allowlists decide this downstream verdict.
 		// Expiring upstream capability observations remain scheduling hints only.

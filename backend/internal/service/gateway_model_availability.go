@@ -25,6 +25,11 @@ type ModelAvailabilityDiagnosis struct {
 	// HasRetiredSubscriptionModel records a ChatGPT upstream blocked by model
 	// retirement, so an unsupported request can include migration guidance.
 	HasRetiredSubscriptionModel bool
+	// RetryAfterSeconds is the shortest known cooldown among model-capable
+	// accounts, rounded up and capped by gateway.retry_after_max_seconds. Zero
+	// means no recovery time could be determined, in which case handlers must
+	// omit the Retry-After header rather than guess.
+	RetryAfterSeconds int
 
 	// Complete is false when the authority could not be queried. Counts must
 	// never be interpreted as an empty group in that case.
@@ -164,14 +169,44 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 			return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}, false
 		}
 
-	diag := ModelAvailabilityDiagnosis{Complete: true}
-	now := time.Now()
-	for i := range accounts {
-		if !accountAllowedByAPIKeyGroup(ctx, &accounts[i]) {
-			continue
+		diag := ModelAvailabilityDiagnosis{Complete: true}
+		now := time.Now()
+		var earliestRecovery time.Duration
+		// A supporting account with no persisted cooldown is waiting on a runtime
+		// filter (quota, RPM, window cost, ...) whose recovery time is unknown, so
+		// the pool-level hint must be omitted rather than inflated by a cooling peer.
+		hasUncooledCandidate := false
+		for i := range accounts {
+			if !accountAllowedByAPIKeyGroup(ctx, &accounts[i]) {
+				continue
+			}
+			if useMixed && accounts[i].Platform == PlatformAntigravity && !accounts[i].IsMixedSchedulingEnabled() {
+				continue
+			}
+			if poolActive && !genericCompositePoolAccountServable(&accounts[i]) {
+				continue
+			}
+			diag.HasAccountsInPool = true
+			supported := false
+			if poolActive {
+				supported = s.gatewaySchedulingModelSupported(ctx, &accounts[i], requestedModel, groupID)
+			} else {
+				supported = s.isModelSupportedByAccountInGroup(ctx, &accounts[i], groupID, requestedModel)
+			}
+			diag.recordAccount(&accounts[i], supported, now)
+			if supported {
+				diag.HasModelSupport = true
+				if remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel); remaining > 0 {
+					if earliestRecovery == 0 || remaining < earliestRecovery {
+						earliestRecovery = remaining
+					}
+				} else {
+					hasUncooledCandidate = true
+				}
+			}
 		}
-		if useMixed && accounts[i].Platform == PlatformAntigravity && !accounts[i].IsMixedSchedulingEnabled() {
-			continue
+		if hasUncooledCandidate {
+			earliestRecovery = 0
 		}
 		diag.recordAccount(&accounts[i], s.isModelSupportedByAccountInGroup(ctx, &accounts[i], groupID, requestedModel), now)
 	}

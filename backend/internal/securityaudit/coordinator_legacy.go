@@ -20,7 +20,7 @@ func (a *LegacyModerationAdapter) Check(ctx context.Context, req Request) (*Lega
 	}
 	decision, err := a.service.Check(ctx, service.ContentModerationCheckInput{
 		UpstreamAccount: req.UpstreamAccount, UpstreamConfig: req.UpstreamConfig,
-		RequestID: req.RequestID, UserID: req.UserID, UserEmail: req.UserEmail,
+		RequestID: req.RequestID, AccountID: req.AccountID, UserID: req.UserID, UserEmail: req.UserEmail,
 		APIKeyID: req.APIKeyID, APIKeyName: req.APIKeyName, GroupID: cloneInt64Ptr(req.GroupID),
 		GroupName: req.GroupName, Endpoint: req.Endpoint, Provider: req.Provider,
 		Model: req.Model, Protocol: req.Protocol, Body: req.Body,

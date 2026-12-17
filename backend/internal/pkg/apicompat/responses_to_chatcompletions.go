@@ -41,8 +41,18 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 		case "message":
 			for _, part := range item.Content {
 				switch {
-				case part.Type == "output_text" && part.Text != "":
-					contentParts = append(contentParts, part.Text)
+				case part.Type == "output_text":
+					if len(part.Annotations) > 0 {
+						for _, ann := range part.Annotations {
+							if chatAnn, ok := responsesAnnotationToChat(ann, textRuneOffset); ok {
+								annotations = append(annotations, chatAnn)
+							}
+						}
+					}
+					if part.Text != "" {
+						contentParts = append(contentParts, part.Text)
+						textRuneOffset += len([]rune(part.Text))
+					}
 				case part.Type == "refusal" && part.Refusal != "":
 					refusalParts = append(refusalParts, part.Refusal)
 				}
@@ -84,6 +94,9 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 	}
 	if len(toolCalls) > 0 {
 		msg.ToolCalls = toolCalls
+	}
+	if len(annotations) > 0 {
+		msg.Annotations = annotations
 	}
 	if len(contentParts) > 0 {
 		raw, _ := json.Marshal(strings.Join(contentParts, ""))

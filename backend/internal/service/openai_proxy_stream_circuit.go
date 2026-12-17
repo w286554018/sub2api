@@ -277,11 +277,16 @@ func openAIResponseEgressProxyID(account *Account, responses ...*http.Response) 
 			return id, id > 0
 		}
 	}
-	return openAIProxyStreamCircuitProxyID(account)
+	key, ok := openAIProxyStreamCircuitKeyForAccount(account)
+	return key.proxyID, ok
 }
 
 func (s *OpenAIGatewayService) recordOpenAIProxyStreamDisconnect(account *Account, streamErr error, upstreamRequestID string, responses ...*http.Response) {
 	proxyID, ok := openAIResponseEgressProxyID(account, responses...)
+	key := openAIProxyStreamCircuitKey{}
+	if account != nil {
+		key = openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: proxyID}
+	}
 	if !ok || streamErr == nil || errors.Is(streamErr, context.Canceled) || errors.Is(streamErr, context.DeadlineExceeded) {
 		return
 	}
@@ -302,6 +307,10 @@ func (s *OpenAIGatewayService) recordOpenAIProxyStreamDisconnect(account *Accoun
 
 func (s *OpenAIGatewayService) clearOpenAIProxyStreamDisconnect(account *Account, responses ...*http.Response) {
 	proxyID, ok := openAIResponseEgressProxyID(account, responses...)
+	key := openAIProxyStreamCircuitKey{}
+	if account != nil {
+		key = openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: proxyID}
+	}
 	if !ok {
 		return
 	}
@@ -347,7 +356,7 @@ func (s *OpenAIGatewayService) isOpenAIProxyStreamQuarantined(ctx context.Contex
 		return false
 	}
 	circuit := s.getOpenAIProxyStreamCircuit()
-	if circuit == nil || !circuit.isBlocked(proxyID, time.Now()) {
+	if circuit == nil || !circuit.isBlocked(key, time.Now()) {
 		return false
 	}
 	if native, _ := ctx.Value(openAIProxyQuarantineNativeTransportKey{}).(bool); native {

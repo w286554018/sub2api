@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+import type { RouteLocationNormalized } from 'vue-router'
 import { resolveCompletedSetupRedirectPath } from '@/router/setupRedirect'
+import { isLegacyRedeemNavigation } from '../legacyRedeemRedirect'
 
 // Mock 导航加载状态
 vi.mock('@/composables/useNavigationLoading', () => {
@@ -64,7 +66,8 @@ interface MockAuthState {
 function simulateGuard(
   toPath: string,
   toMeta: Record<string, any>,
-  authState: MockAuthState
+  authState: MockAuthState,
+  redirectedFromPath?: string,
 ): string | null {
   const requiresAuth = toMeta.requiresAuth !== false
   const requiresAdmin = toMeta.requiresAdmin === true
@@ -126,9 +129,15 @@ function simulateGuard(
       '/admin/subscriptions',
       '/admin/redeem',
       '/subscriptions',
-      '/redeem',
     ]
-    if (restrictedPaths.some((path) => toPath.startsWith(path))) {
+    const redirectedFrom = redirectedFromPath
+      ? ({ path: redirectedFromPath } as RouteLocationNormalized)
+      : undefined
+    const legacyRedeemNavigation = isLegacyRedeemNavigation({
+      path: toPath,
+      redirectedFrom,
+    } as RouteLocationNormalized)
+    if (restrictedPaths.some((path) => toPath.startsWith(path)) || legacyRedeemNavigation) {
       return authState.isAdmin ? '/admin/dashboard' : '/dashboard'
     }
   }
@@ -304,7 +313,7 @@ describe('路由守卫逻辑', () => {
       expect(redirect).toBe('/dashboard')
     })
 
-    it('普通用户简易模式访问 /redeem 重定向到 /dashboard', () => {
+    it('普通用户简易模式从旧 /redeem 链接访问账单页仍重定向到 /dashboard', () => {
       const authState: MockAuthState = {
         isAuthenticated: true,
         isAdmin: false,
@@ -312,7 +321,7 @@ describe('路由守卫逻辑', () => {
         backendModeEnabled: false,
         hasPendingAuthSession: false,
       }
-      const redirect = simulateGuard('/redeem', {}, authState)
+      const redirect = simulateGuard('/billing', {}, authState, '/redeem')
       expect(redirect).toBe('/dashboard')
     })
 

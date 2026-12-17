@@ -51,6 +51,9 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		return nil, nil, err
 	}
 	setAnthropicToolMarkupScope(c, nil, "", nil)
+	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body, modelID); err != nil {
+		return nil, nil, err
+	}
 	body = stripDeferredToolCacheControl(body)
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
@@ -67,7 +70,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// GetBaseURL()+"/v1/messages?beta=true" 现状。认证 / max_tokens clamp 与本次
 	// 实际选用的 base 同源（getAnthropicGatewayBaseURL）。
 	targetURL := claudeAPIURL
-	baseURL := ""
+	anthropicBase := anthropicUpstreamBaseForAuth(account)
 	if account.Type == AccountTypeAPIKey {
 		baseURL = getAnthropicGatewayBaseURL(account)
 		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
@@ -187,9 +190,9 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	}
 
 	// Ollama Cloud DeepSeek 出站 max_tokens clamp：判定与上方 targetURL 的
-	// base 取值同源，仅实际上游为 ollama.com 且映射后出站模型
-	// 为 DeepSeek 系时压到 cap，详见 helper 注释。
-	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, baseURL, body)
+	// base 取值同源（GetAnthropicProtocolBaseURL / GetBaseURL 协议化解析），仅
+	// 实际上游为 ollama.com 且映射后出站模型为 DeepSeek 系时压到 cap，详见 helper 注释。
+	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, anthropicBase, body)
 
 	setAnthropicToolMarkupScope(c, account, modelID, body)
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
@@ -202,8 +205,8 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		setHeaderRaw(req.Header, "authorization", "Bearer "+token)
 	} else {
 		// Ollama Cloud Anthropic 兼容端点按实际 base_url 强制 Bearer（同上方
-		// targetURL 的 base 取值），其余保持 extra/default 行为。
-		setAnthropicAPIKeyAuthHeader(req.Header, account, token, baseURL)
+		// targetURL 的协议化 base 取值），其余保持 extra/default 行为。
+		setAnthropicAPIKeyAuthHeader(req.Header, account, token, anthropicBase)
 	}
 
 	// 白名单透传 headers
@@ -302,6 +305,12 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if isDeepseekOfficialHost(req.URL.String()) {
 		req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(req.Context()))
 	}
+	// 发送前记录本次实际出站端点与最终映射模型：Do 之后即使 404/500 等失败
+	// 没有 ForwardResult，错误日志也能报告真实上游路径（含错误拼接，如
+	// /v1/v1/messages），而不是按入站路径推导的值。仅记录 URL path，不含
+	// query（?beta=true）/userinfo/凭证。
+	SetOpsUpstreamRequestTarget(c, req, modelID)
+
 	return req, body, nil
 }
 
@@ -440,6 +449,9 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 	if err := checkAPIKeyLongContextBeforeForward(ctx, c, s.billingService, vertexBody, modelID); err != nil {
 		return nil, err
 	}
+	// 与直连路径一致：发送前记录实际出站端点与最终模型，失败也保留。
+	SetOpsUpstreamRequestTarget(c, req, modelID)
+
 	return req, nil
 }
 

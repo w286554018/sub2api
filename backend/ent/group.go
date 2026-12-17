@@ -136,6 +136,10 @@ type Group struct {
 	ForceOpenaiFast bool `json:"force_openai_fast,omitempty"`
 	// 是否对支持 Ultrafast 的模型强制使用 service_tier=ultrafast（优先于 force_openai_fast）
 	ForceOpenaiUltrafast bool `json:"force_openai_ultrafast,omitempty"`
+	// 仅对 OAuth 账号强制 Fast；关闭时保持所有账号适用
+	ForceOpenaiFastOauthOnly bool `json:"force_openai_fast_oauth_only,omitempty"`
+	// 仅对 OAuth 账号强制 UltraFast；关闭时保持所有账号适用
+	ForceOpenaiUltrafastOauthOnly bool `json:"force_openai_ultrafast_oauth_only,omitempty"`
 	// 是否让此 OpenAI/Composite 分组的 Fast 请求按 Standard 价格计费
 	FreeOpenaiFast bool `json:"free_openai_fast,omitempty"`
 	// 是否让此 OpenAI/Composite 分组的 UltraFast 请求按 Standard 价格向用户计费
@@ -698,6 +702,18 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.ForceOpenaiUltrafast = value.Bool
 			}
+		case group.FieldForceOpenaiFastOauthOnly:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field force_openai_fast_oauth_only", values[i])
+			} else if value.Valid {
+				_m.ForceOpenaiFastOauthOnly = value.Bool
+			}
+		case group.FieldForceOpenaiUltrafastOauthOnly:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field force_openai_ultrafast_oauth_only", values[i])
+			} else if value.Valid {
+				_m.ForceOpenaiUltrafastOauthOnly = value.Bool
+			}
 		case group.FieldFreeOpenaiFast:
 			if value, ok := values[i].(*sql.NullBool); !ok {
 				return fmt.Errorf("unexpected type %T for field free_openai_fast", values[i])
@@ -1131,6 +1147,12 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("force_openai_ultrafast=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ForceOpenaiUltrafast))
+	builder.WriteString(", ")
+	builder.WriteString("force_openai_fast_oauth_only=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ForceOpenaiFastOauthOnly))
+	builder.WriteString(", ")
+	builder.WriteString("force_openai_ultrafast_oauth_only=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ForceOpenaiUltrafastOauthOnly))
 	builder.WriteString(", ")
 	builder.WriteString("free_openai_fast=")
 	builder.WriteString(fmt.Sprintf("%v", _m.FreeOpenaiFast))

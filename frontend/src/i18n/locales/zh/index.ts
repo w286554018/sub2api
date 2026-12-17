@@ -39,13 +39,6 @@ import channelMonitorV3 from './channelMonitorV3'
 import supportTickets from './supportTickets'
 import batchImage from './batchImage'
 import admin from './admin'
-import misc from './misc'
-
-import requestTiming from './requestTiming'
-import latencyObservability from './latencyObservability'
-
-import autoConfig from './autoConfig'
-
 export default {
   imageUsage,
   coupon,

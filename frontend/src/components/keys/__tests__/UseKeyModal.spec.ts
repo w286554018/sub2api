@@ -365,7 +365,8 @@ describe('UseKeyModal', () => {
     expect(configToml).toMatch(/# experimental_bearer_token = "sk-grok-codex-test"/)
     expect(configToml).not.toContain('supports_websockets = true')
     expect(configToml).not.toContain('responses_websockets_v2')
-    expect(configToml).not.toMatch(/^(disable_response_storage|network_access|windows_wsl_setup_acknowledged) =/m)
+    expect(configToml).not.toMatch(/^(disable_response_storage|windows_wsl_setup_acknowledged) =/m)
+    expect(configToml!.split(/\r?\n\[/, 1)[0]).not.toMatch(/^network_access =/m)
     expect(wrapper.text()).not.toContain('auth.json')
     expect(codeBlocks.join('\n')).toContain('SUB2API_API_KEY')
 

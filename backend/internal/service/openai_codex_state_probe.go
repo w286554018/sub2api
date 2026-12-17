@@ -136,6 +136,12 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		return result
 	}
 
+	proxy, err := s.codexProbeProxy(ctx, account)
+	if err != nil {
+		result.fail(OpenAICodexStateFailureAccountError, "账号绑定代理不可用，无法发起探针", "")
+		return result
+	}
+
 	token, authMode, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，无法取得访问令牌", SanitizeUpstreamErrorMessage(truncateString(err.Error(), openAICodexStateProbeMaxDetailByte)))
@@ -149,12 +155,27 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，访问令牌为空", "")
 		return result
 	}
-	proxy := openAIAccountProxyURL(account)
-
 	runOpenAICodexStateProbe(ctx, result, "", func(state, cookie string) (openAICodexStateShot, error) {
 		return s.fireOpenAICodexStateShot(ctx, account, token, upstreamModel, proxy, state, cookie)
 	})
 	return result
+}
+
+func (s *OpenAIGatewayService) codexProbeProxy(ctx context.Context, account *Account) (string, error) {
+	bound, required, err := requiredOAuthMaintenanceProxy(ctx, account, s.proxyRepo)
+	if err != nil {
+		return "", err
+	}
+	if required {
+		if strings.TrimSpace(bound) == "" {
+			return "", ErrOAuthInitialProxyUnavailable
+		}
+		return bound, nil
+	}
+	if account.RequireInitialProxy() {
+		return resolveInitialProxy(ctx, account, s.proxyRepo)
+	}
+	return openAIAccountProxyURL(account), nil
 }
 
 // The account probe and gateway borrowing share the same two-shot verdict.

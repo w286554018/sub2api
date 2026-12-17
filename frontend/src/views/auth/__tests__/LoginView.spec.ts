@@ -34,7 +34,7 @@ const publicSettings = {
 vi.mock('vue-router', () => ({
   useRouter: () => ({
     push: pushMock,
-    currentRoute: { value: { query: {} } }
+    currentRoute: { value: { query: loginQuery } }
   })
 }))
 
@@ -153,5 +153,25 @@ describe('LoginView registration entry', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(loginMock).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('LoginView error report return path', () => {
+  it('submits normal login and returns the exact encoded error filters', async () => {
+    getPublicSettingsMock.mockResolvedValue(publicSettings)
+    loginMock.mockResolvedValue({})
+    const target = '/admin/usage?' + new URLSearchParams({ tab: 'errors', start_date: '2026-12-04T09:32:00Z', end_date: '2026-12-04T09:37:00Z', account_id: '42', model: 'model/a + 漢', error_code: 'rate_limit_exceeded', reason_key: 'b'.repeat(32), report_key: 'a'.repeat(32) }).toString()
+    loginQuery.redirect = target
+    const wrapper = mountLogin()
+    await flushPromises()
+    await wrapper.get('#email').setValue('admin@example.invalid')
+    await wrapper.get('#password').setValue('synthetic-password')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(loginMock).toHaveBeenCalled()
+    expect(pushMock).toHaveBeenLastCalledWith(target)
+    wrapper.unmount()
+    delete loginQuery.redirect
   })
 })

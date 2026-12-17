@@ -19,6 +19,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -301,9 +302,33 @@ func prepareOpenAIWSHTTPBridgeSessionBody(account *Account, payload []byte, pres
 type openAIWSToolCallReplayCollector struct {
 	items      []json.RawMessage
 	seen       map[string]struct{}
-	allItems   []json.RawMessage
-	allSeen    map[string]struct{}
+	all        openAIWSReplayOutput
+	reserve    func(int) bool
+	disabled   bool
+	overflow   bool
 	finalItems []json.RawMessage
+	hasVideo   bool
+}
+
+func (c *openAIWSToolCallReplayCollector) videoReplayItem(item gjson.Result) gjson.Result {
+	// Video replay requires the entire output in order, including encrypted
+	// reasoning. A client read can omit execution in the response, but the
+	// replayed input must specify it. Only patch our copy of the item.
+	if isCodexVideoCallItemType(item.Get("type").String()) {
+		c.hasVideo = true
+		return normalizeVideoReplayItem(item)
+	}
+	return item
+}
+
+func normalizeVideoReplayItem(item gjson.Result) gjson.Result {
+	if item.Get("type").String() == "video_read_call" && item.Get("execution").Type == gjson.Null &&
+		item.Get("video_id").String() != "" && item.Get("file_id").String() == "" {
+		if raw, err := sjson.Set(item.Raw, "execution", "client"); err == nil {
+			return gjson.Parse(raw)
+		}
+	}
+	return item
 }
 
 func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []byte) {
@@ -342,19 +367,57 @@ func forEachOpenAIWSReplayOutputItem(eventType string, message []byte, add func(
 			// A nonempty terminal is authoritative, including updated message
 			// contents and exclusions from previously streamed done items.
 			c.finalItems = nil
-			for _, item := range items {
+			output.ForEach(func(_, item gjson.Result) bool {
+				item = c.videoReplayItem(item)
+				if c.reserve != nil && !c.reserve(len(item.Raw)+responsesWSBridgeHistoryItemOverhead) {
+					c.overflow = true
+					return false
+				}
 				c.finalItems = append(c.finalItems, json.RawMessage(item.Raw))
+				return true
+			})
+			if c.overflow {
+				c.finalItems, c.items, c.seen = nil, nil, nil
+				c.all = openAIWSReplayOutput{}
+				return
 			}
 		}
-		for _, item := range items {
-			c.addAllItem(item)
+	}
+	forEachOpenAIWSReplayOutputItem(eventType, message, func(item gjson.Result) bool {
+		item = c.videoReplayItem(item)
+		c.all.addItem(item)
+		if !c.hasVideo && !c.all.overflow {
 			c.addItem(item)
+		}
+		c.overflow = c.overflow || c.all.overflow
+		if c.overflow {
+			c.all = openAIWSReplayOutput{}
+			c.items, c.seen, c.finalItems = nil, nil, nil
+		}
+		return !c.overflow
+	})
+}
+
+func forEachOpenAIWSReplayOutputItem(eventType string, message []byte, add func(gjson.Result) bool) {
+	body := openAIWSPayloadStringView(message)
+	switch strings.TrimSpace(eventType) {
+	case "response.output_item.done":
+		add(gjson.Get(body, "item"))
+	case "response.completed", "response.done":
+		output := gjson.Get(body, "response.output")
+		if output.IsArray() {
+			output.ForEach(func(_, item gjson.Result) bool {
+				return add(item)
+			})
 		}
 	}
 }
 
 // Items and AllItems return independent slice headers with immutable item bytes.
 func (c *openAIWSToolCallReplayCollector) Items() []json.RawMessage {
+	if c.hasVideo {
+		return c.AllItems()
+	}
 	return slices.Clone(c.items)
 }
 
@@ -549,7 +612,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	// 也按回合注册：既覆盖本回合的重试循环，又让下一个回合从干净的 memo 重新开始。
 	defer finishCodexTelemetryTurn(c)
 	ctx = withOpenAITransportMode(ctx, "http_bridge")
-	responseModelObserver := &upstreamResponseModelObserver{}
+	responseModelObserver := &upstreamResponseModelObserver{search: newNativeSearchObservation(account)}
+	defer responseModelObserver.search.emit(ctx)
 
 	strictSession := smartProtocolStrict(ctx)
 	statefulSession := smartProtocolStateful(ctx)
@@ -566,6 +630,27 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	body, err := prepareOpenAIWSHTTPBridgeSessionBody(account, payload, statefulSession || preserveAgentPrevious || preserveStoredPrevious)
 	if err != nil {
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
+	}
+	// Codex fingerprint convergence, same as Forward / forwardOpenAIPassthrough. Builders only read
+	// staged IDs; without staging, the bridge sends no account-level session_id, so clients without
+	// prompt_cache_key get random upstream prompt-cache routing and rarely hit the cache.
+	stageCodexFingerprintIDs(c, nil)
+	if account.UsesOpenAICodexProtocol() && !s.harvestPinsCodexIdentity(ctx, account, extractOpenAICodexTicketModel(body)) {
+		var clientHeaders http.Header
+		if c != nil && c.Request != nil {
+			clientHeaders = c.Request.Header
+		}
+		fpIDs := resolveCodexFingerprintIDsFromRequest(account, clientHeaders)
+		if fpIDs != nil {
+			fpBody, fpChanged, fpErr := applyCodexFingerprintClientMetadataRaw(body, fpIDs)
+			if fpErr != nil {
+				return nil, fmt.Errorf("apply http bridge codex fingerprint: %w", fpErr)
+			}
+			if fpChanged {
+				body = fpBody
+			}
+		}
+		stageCodexFingerprintIDs(c, fpIDs)
 	}
 	var grokIntentSourceBody []byte
 	var clientToolMapping apicompat.ResponsesClientToolMapping
@@ -813,9 +898,14 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			break
 		}
 
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
+		if readErr == nil && len(respBody) < openAIWSHTTPBridgeErrorBodyLimitBytes {
+			if failure := s.observeMediaRejection(ctx, c, account, body, resp.StatusCode, resp.Header, respBody, turn == 1 && !strictSession && !preserveAgentHistory); failure != nil && failure.ShouldRetryNextAccount() {
+				return nil, failure
+			}
+		}
 		if resp.StatusCode == http.StatusBadRequest &&
 			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
@@ -891,7 +981,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	tokenEventCount := 0
 	terminalEventCount := 0
 	replayCollector := &openAIWSToolCallReplayCollector{}
-	var deliveredOutput openAIWSHTTPBridgeOutputHistory
+	if budget, _ := ctx.Value(openAIWSBridgeReplayCollectorKey{}).(*openAIWSBridgeReplayBudget); budget != nil {
+		replayCollector.all.reserve = budget.reserve
+		replayCollector.reserve = budget.reserve
+		replayCollector.disabled = budget.disabled
+		defer func() { budget.overflow = budget.overflow || replayCollector.overflow }()
+	}
+	deliveredOutput := openAIWSHTTPBridgeOutputHistory{reserve: replayCollector.reserve, disabled: replayCollector.disabled}
 	preserveOAuthOutput := account.IsOpenAIOAuth() && openAIWSPlaintextBridgeAccount(account)
 	firstEventType := ""
 	lastEventType := ""
@@ -1260,6 +1356,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 					}
 					if preserveOAuthOutput {
 						deliveredOutput.delivered(message)
+						replayCollector.overflow = replayCollector.overflow || deliveredOutput.overflow
 					}
 				}
 			}
@@ -1366,4 +1463,12 @@ func resolveGrokWSUpstreamModel(account *Account, body []byte, originalModel str
 		upstreamModel = grokDefaultResponsesModel
 	}
 	return upstreamModel
+}
+
+// Retain the pre-adaptive accessor for frozen-source regression harnesses.
+//
+//nolint:unused // Retained for build-tagged regression and historical source compatibility.
+func (s *OpenAIGatewayService) openAIWSHTTPBridgeThresholdBytes() int64 {
+	threshold, _ := s.openAIWSHTTPBridgeThreshold(nil)
+	return threshold
 }

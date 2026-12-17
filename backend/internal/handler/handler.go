@@ -68,7 +68,9 @@ type Handlers struct {
 	APIKey           *APIKeyHandler
 	Usage            *UsageHandler
 	UsageRecords     *UsageRecordsHandler
+	VideoTask        *VideoTaskHandler
 	Redeem           *RedeemHandler
+	Catfk            *CatfkHandler
 	Subscription     *SubscriptionHandler
 	Announcement     *AnnouncementHandler
 	ChannelMonitor   *ChannelMonitorUserHandler
@@ -88,6 +90,8 @@ type Handlers struct {
 	ModelPlaza       *ModelPlazaHandler
 	AsyncImage       *AsyncImageHandler
 	BatchImage       *BatchImageHandler
+	Team             *TeamHandler
+	Subsite          *SubsiteHandler
 }
 
 // BuildInfo contains build-time information

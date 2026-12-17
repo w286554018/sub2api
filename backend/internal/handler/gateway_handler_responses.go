@@ -16,6 +16,24 @@ import (
 	"go.uber.org/zap"
 )
 
+// GeminiResponsesContinuationOwner is used by routing before it chooses a
+// handler family. It validates the authenticated caller before returning an ID.
+func (h *GatewayHandler) GeminiResponsesContinuationOwner(c *gin.Context, responseID string) (int64, error) {
+	if h == nil || h.geminiCompatService == nil {
+		return 0, service.ErrGeminiResponsesStateNotFound
+	}
+	key, ok := middleware2.GetAPIKeyFromContext(c)
+	if !ok || key == nil {
+		return 0, service.ErrGeminiResponsesStateNotFound
+	}
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		return 0, service.ErrGeminiResponsesStateNotFound
+	}
+	service.SetOpenAIHTTPResponseOwner(c, subject.UserID, key.ID)
+	return h.geminiCompatService.GeminiResponsesContinuationOwner(c.Request.Context(), c, responseID)
+}
+
 // Responses handles POST /v1/responses for compatible platform groups.
 func (h *GatewayHandler) Responses(c *gin.Context) {
 	streamStarted := false
@@ -512,6 +530,13 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			defer probeResponse.close()
 			c.Writer = probeResponse
 		}
+		// 池请求的 attempt 局部 ctx 携带选中平台（不写回 requestCtx，否则下一轮
+		// 选号会被 resolved 平台截断池语义）：forward 内的渠道定价作用域与计费
+		// QuotaPlatform 跟随实际平台，对齐 Messages 池 attempt 语义。
+		attemptCtx := requestCtx
+		if isPoolRequest {
+			attemptCtx = compositePoolAttemptContext(attemptCtx, account)
+		}
 		if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
 				h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", "Antigravity compatibility service is not configured")
@@ -521,7 +546,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-			result, err = h.antigravityGatewayService.ForwardAsResponses(requestCtx, c, account, forwardBody, parsedReq)
+			result, err = h.antigravityGatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
 		} else if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				message := "Gemini compatibility service is not configured"
@@ -538,7 +563,18 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointGeminiModels)
-			result, err = h.geminiCompatService.ForwardAsResponses(requestCtx, c, account, forwardBody)
+			result, err = h.geminiCompatService.ForwardAsResponses(attemptCtx, c, account, forwardBody)
+		} else if compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) && compositePoolAccountDelegatesResponsesToOpenAI(account) {
+			// 纯 OpenAI 族 / 原生 Responses 账号在池激活时委派 OpenAI 网关 Responses
+			// 链：入站同族优先（零或近零转换），响应写回与 failover 错误信封都由该
+			// 链完成，错误信封已是 OpenAI Responses 风格，不再二次包装。
+			// promptCacheKey 由链内从 body 派生（与 OpenAI handler Responses 路径一致）。
+			setOpenAIClientTransportHTTP(c)
+			openAIResult, delegateErr := h.openAIGatewayService.Forward(attemptCtx, c, account, forwardBody)
+			delegated = true
+			delegatedResult = openAIResult
+			result = adaptOpenAIForwardResultToForwardResult(openAIResult)
+			err = delegateErr
 		} else {
 			result, err = h.gatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
 		}
@@ -559,6 +595,9 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
+		}
+		if delegated {
+			h.recordDelegatedCyberPolicyIfMarked(c, apiKey, account, subscription, reqModel, err != nil, body, clientRequestedUsageFields(c, billingChannelMapping, reqModel, ""))
 		}
 		if service.IsUpstreamModerationDenied(err) {
 			return
@@ -598,7 +637,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
-					ChannelUsageFields: clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel),
+					ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel),
 				})
 			}
 			if probeResponse != nil && err == nil {
@@ -617,6 +656,25 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				if billingErr := record(ctx); billingErr != nil {
 					reqLog.Error("gateway.record_usage_failed", zap.Error(billingErr))
 				}
+			})
+		}
+
+		// 池委派 OpenAI 网关链的结果按 OpenAI 口径入账（见 submitDelegatedOpenAIUsage）。
+		submitDelegatedUsage := func() {
+			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+			if isPoolAttempt {
+				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
+			}
+			h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+				Result:             delegatedResult,
+				APIKey:             apiKey,
+				Account:            account,
+				Subscription:       subscription,
+				QuotaPlatform:      quotaPlatform,
+				PricingAt:          pricingAt,
+				RequestPayloadHash: service.HashUsageRequestPayload(body),
+				ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
+				LogComponent:       "handler.gateway.responses",
 			})
 		}
 

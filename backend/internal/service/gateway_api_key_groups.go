@@ -16,8 +16,14 @@ func (s *GatewayService) ProbeAPIKeyGroup(ctx context.Context, group *Group, mod
 	ctx = s.withGroupContext(ctx, group)
 	platform, forced := PlatformDeepseek, true
 	var fileOwner int64
+	capability := OpenAIEndpointCapabilityDeepseekTools
 	if kind == DeepseekToolsGroupKind {
-		if group == nil || group.Platform != PlatformDeepseek && group.Platform != PlatformComposite {
+		probe, _ := ctx.Value(openAIFileProbe{}).(bool)
+		if probe && group != nil && group.Platform == PlatformOpenAI {
+			platform = PlatformOpenAI
+			capability = OpenAIEndpointCapabilityFiles
+			ctx = WithOpenAIFileScope(ctx)
+		} else if group == nil || group.Platform != PlatformDeepseek && group.Platform != PlatformComposite {
 			return APIKeyGroupAvailability{}, nil
 		}
 		if fileID, ok := ctx.Value(deepseekGroupFileKey{}).(string); ok {
@@ -30,7 +36,7 @@ func (s *GatewayService) ProbeAPIKeyGroup(ctx context.Context, group *Group, mod
 		}
 	} else {
 		var err error
-		platform, forced, err = s.resolvePlatform(ctx, &group.ID, group, model)
+		ctx, platform, forced, err = s.resolvePlatform(ctx, &group.ID, group, model)
 		if err != nil {
 			return APIKeyGroupAvailability{}, nil
 		}
@@ -42,7 +48,10 @@ func (s *GatewayService) ProbeAPIKeyGroup(ctx context.Context, group *Group, mod
 			if !ok {
 				return APIKeyGroupAvailability{}, nil
 			}
-			model = decision.UpstreamModel
+			// Pools retain the public model; each candidate applies its own mapping.
+			if !isCompositePoolDecision(decision) {
+				model = decision.UpstreamModel
+			}
 			ctx = WithCompositeRouteDecision(ctx, decision)
 		}
 	}
@@ -62,13 +71,13 @@ func (s *GatewayService) ProbeAPIKeyGroup(ctx context.Context, group *Group, mod
 	eligible := make([]AccountWithConcurrency, 0, len(accounts))
 	for i := range accounts {
 		account := &accounts[i]
-		if kind == DeepseekToolsGroupKind && (!account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityDeepseekTools) ||
-			!openAIStickyAccountMatchesGroup(account, &group.ID) || (fileOwner != 0 && fileOwner != account.ID)) {
+		if kind == DeepseekToolsGroupKind && (!account.SupportsOpenAIEndpointCapability(capability) ||
+			!account.matchesSchedulingGroup(&group.ID) || (fileOwner != 0 && fileOwner != account.ID)) {
 			continue
 		}
 		if !s.isAccountSchedulableForSelection(account) || !s.isGatewayAccountProfitEligible(ctx, account) ||
 			(group.RequirePrivacySet && !account.IsPrivacySet()) ||
-			(model != "" && !s.isModelSupportedByAccountInGroup(ctx, account, &group.ID, model)) ||
+			(model != "" && !s.gatewaySchedulingModelSupported(ctx, account, model, &group.ID)) ||
 			!s.isAccountSchedulableForModelSelection(ctx, account, model) ||
 			!s.isAccountSchedulableForQuota(account) ||
 			!s.isAccountSchedulableForWindowCost(ctx, account, false) ||

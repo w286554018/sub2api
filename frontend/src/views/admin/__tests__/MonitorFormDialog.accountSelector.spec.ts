@@ -1,4 +1,5 @@
 import { defineComponent, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -122,6 +123,7 @@ function mountDialog(monitor: ChannelMonitor | null = null) {
   const wrapper = mount(MonitorFormDialog, {
     props: { show: true, monitor },
     global: {
+      plugins: [createPinia()],
       stubs: {
         BaseDialog: BaseDialogStub,
         Toggle: true,

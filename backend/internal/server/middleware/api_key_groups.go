@@ -11,6 +11,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func isMultiGroupBillingInfoRequest(c *gin.Context, key *service.APIKey) bool {
@@ -96,6 +97,25 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 	if target, ok := c.Get("security_penalty.original_group_id"); ok && target != nil {
 		return key, nil
 	}
+	// This capability comes only from the owner-authenticated panel's stored
+	// task, never from an HTTP header. Keep async lookups on their original
+	// authorized group instead of selecting a new cheapest group without a model.
+	if v, ok := c.Request.Context().Value(prepaidVideoRead{}).(*service.VideoPrecharge); ok && v.Task.GroupID != nil && v.Task.APIKeyID == key.ID && v.Task.UserID == key.UserID {
+		pinned, pinErr := keys.PinAPIKeyGroup(c.Request.Context(), key, *v.Task.GroupID)
+		if pinErr != nil {
+			AbortWithError(c, 403, "VIDEO_TASK_GROUP_UNAVAILABLE", "Video task group is unavailable")
+			return nil, pinErr
+		}
+		return pinned, nil
+	}
+	if groupID, _, ok := service.VideoTaskOwnerRoute(c.Request.Context(), key); ok && groupID != nil {
+		pinned, pinErr := keys.PinAPIKeyGroup(c.Request.Context(), key, *groupID)
+		if pinErr != nil {
+			AbortWithError(c, http.StatusForbidden, "VIDEO_TASK_GROUP_UNAVAILABLE", "Video task group is unavailable")
+			return nil, pinErr
+		}
+		return pinned, nil
+	}
 	if len(key.ConfiguredGroupIDs()) < 2 || isMultiGroupBillingInfoRequest(c, key) || IsGatewayUsagePath(c.Request.URL.Path) || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) {
 		return key, nil
 	}
@@ -139,7 +159,15 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 		return nil, infraerrors.ServiceUnavailable("security_penalty_unavailable", "请求权限检查暂时不可用")
 	}
 	canRecoverBalance := false
-	if checkBilling && key.User != nil && groupBalanceNeedsRecovery(key.User.Balance, cfg) {
+	var needsRecovery bool
+	if checkBilling && key.User != nil {
+		balance, readErr := keys.GroupSelectionBalance(c.Request.Context(), key)
+		if readErr != nil {
+			return nil, infraerrors.ServiceUnavailable("BILLING_SERVICE_ERROR", "Balance unavailable")
+		}
+		needsRecovery = groupBalanceNeedsRecovery(balance, cfg)
+	}
+	if needsRecovery {
 		canRecoverBalance, err = keys.CanRecoverAutoCreditAdmission(c.Request.Context(), key)
 		if err != nil {
 			return nil, infraerrors.ServiceUnavailable("AUTO_CREDIT_UNAVAILABLE", "Credit authorization unavailable")
@@ -197,13 +225,16 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 		}
 		// Report balance only after this group passes every request policy.
 		// A forbidden model/client must not become a misleading top-up prompt.
-		if checkBilling && !group.IsSubscriptionType() && groupBalanceNeedsRecovery(candidate.User.Balance, cfg) && !canRecoverBalance {
+		if checkBilling && !group.IsSubscriptionType() && needsRecovery && !canRecoverBalance {
 			balanceDenied = true
 			return false
 		}
 		return true
 	}
 	ctx := context.WithValue(c.Request.Context(), ctxkey.UserID, key.UserID)
+	if toolsRoute && strings.HasPrefix(c.FullPath(), "/v1/files") && !service.IsDeepseekFilesAnthropicRequest(c) {
+		ctx = service.WithOpenAIFileProbe(ctx)
+	}
 	if toolsRoute && (c.FullPath() == "/v1/files/:file_id" || c.FullPath() == "/v1/files/:file_id/content") {
 		ctx = service.WithDeepseekGroupFile(ctx, c.Param("file_id"))
 	}
@@ -230,7 +261,15 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 		SetOpsFallbackAPIKey(c, groups[0])
 		return groups[0], nil
 	}
+	// Group routing uses explicit identities, independently of account sticky keys.
+	var routeRequest *service.GroupRouteRequest
+	ctx, routeRequest = service.WithGroupRouteRequest(ctx, service.ExtractOpenAIClientSessionID(c, body), c.FullPath()+":"+c.Request.Method+":"+gjson.GetBytes(body, "service_tier").String())
+	routeRequest.PreserveOwner = gjson.GetBytes(body, "previous_response_id").String() != "" || strings.HasPrefix(path, "/v1/files")
 	selected, err := keys.SelectRequestGroup(ctx, key, models, kind, subscriptions, accepts, checkBilling)
+	if err == nil {
+		c.Set("api_key.group_route_request", routeRequest)
+		c.Request = c.Request.WithContext(ctx)
+	}
 	if c.IsAborted() {
 		return nil, nil
 	}

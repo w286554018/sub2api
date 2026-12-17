@@ -1393,6 +1393,13 @@ func extractLosslessTextFromContent(content any) (string, bool) {
 			if !ok {
 				return "", false
 			}
+			// Cache breakpoints and other block metadata cannot be represented
+			// by an instructions string. Keep the original developer block.
+			for key := range m {
+				if key != "type" && key != "text" {
+					return "", false
+				}
+			}
 			_, _ = b.WriteString(text)
 		}
 		return b.String(), true
@@ -1552,6 +1559,10 @@ func filterCodexInput(input []any, preserveReferences bool) []any {
 }
 
 func normalizeCodexFilterCallID(itemType, id string, preserve bool) string {
+	// Video calls and their references use the opaque ID returned by the model.
+	if isCodexVideoCallItemType(itemType) {
+		return id
+	}
 	if preserve && len(id) <= codexCallIDMaxLength {
 		return id
 	}
@@ -1896,6 +1907,14 @@ func isCodexToolCallItemType(typ string) bool {
 	default:
 		return false
 	}
+	if callIDVal, exists := item["call_id"]; exists {
+		callID, ok := callIDVal.(string)
+		if !ok || strings.TrimSpace(callID) != "" {
+			return false
+		}
+	}
+	name, ok := item["name"].(string)
+	return ok && strings.TrimSpace(name) != ""
 }
 
 // isCodexToolCallInputType 仅匹配 call-input 类型（不含 output），这些类型的
