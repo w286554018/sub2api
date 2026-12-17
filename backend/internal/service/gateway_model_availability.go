@@ -208,7 +208,7 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 		if hasUncooledCandidate {
 			earliestRecovery = 0
 		}
-		diag.recordAccount(&accounts[i], s.isModelSupportedByAccountInGroup(ctx, &accounts[i], groupID, requestedModel), now)
-	}
-	return remaining
+		diag.RetryAfterSeconds = ceilRetryAfterSeconds(earliestRecovery, DownstreamRetryAfterMaxSeconds(s.cfg))
+		return diag, true
+	})
 }

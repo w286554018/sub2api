@@ -123,7 +123,7 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 		}
 		// Configured mapping and group allowlists decide this downstream verdict.
 		// Expiring upstream capability observations remain scheduling hints only.
-		diag.recordAccount(&accounts[i], accounts[i].IsModelSupportedInGroup(groupID, requestedModel), now)
-	}
-	return diag
+		diag.RetryAfterSeconds = ceilRetryAfterSeconds(earliestRecovery, DownstreamRetryAfterMaxSeconds(s.cfg))
+		return diag, true
+	})
 }

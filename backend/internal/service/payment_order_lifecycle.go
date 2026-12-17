@@ -155,11 +155,14 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 					return "", infraerrors.BadRequest("PAYMENT_NOT_CANCELLABLE", "payment is no longer waiting; refresh its status")
 				}
 			}
-		} else if s.checkPaid(ctx, o) == checkPaidResultAlreadyPaid {
-			return checkPaidResultAlreadyPaid, nil
-		case checkPaidResultQueryFailed:
-			if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow {
-				return checkPaidResultQueryFailed, nil
+		} else {
+			switch s.checkPaid(ctx, o) {
+			case checkPaidResultAlreadyPaid:
+				return checkPaidResultAlreadyPaid, nil
+			case checkPaidResultQueryFailed:
+				if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow && payment.GetBasePaymentType(expectedNotificationProviderKeyForOrder(s.registry, o, "")) != payment.TypeEasyPay {
+					return checkPaidResultQueryFailed, nil
+				}
 			}
 		}
 	}
