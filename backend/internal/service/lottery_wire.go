@@ -11,6 +11,18 @@ func ProvideRedeemService(redeemRepo RedeemCodeRepository, userRepo UserReposito
 	return s
 }
 
+func ProvideAdminServiceForWire(
+	cfg *config.Config, users UserRepository, groups AdminGroupRepository, accounts AdminAccountRepository,
+	proxies ProxyRepository, keys APIKeyRepository, codes RedeemCodeRepository, rates UserGroupRateRepository,
+	rpm UserRPMCache, billing *BillingCacheService, prober ProxyExitInfoProber, latency ProxyLatencyCache,
+	auth APIKeyAuthCacheInvalidator, client *dbent.Client, settings *SettingService, assigner DefaultSubscriptionAssigner,
+	subs UserSubscriptionRepository, privacy PrivacyClientFactory, blocker AccountRuntimeBlocker, affiliate *AffiliateService,
+	routes CompositeModelRouteRepository, resolver *CompositeRouteResolver, channels ChannelCacheInvalidator,
+	quota UserPlatformQuotaRepository, lottery *LotteryService, pricing *BillingService,
+) AdminService {
+	return ProvideAdminService(cfg, users, groups, accounts, proxies, keys, codes, rates, rpm, billing, prober, latency, auth, client, settings, assigner, subs, privacy, blocker, affiliate, routes, resolver, channels, quota, lottery, pricing)
+}
+
 func ProvideAdminService(
 	cfg *config.Config, users UserRepository, groups AdminGroupRepository, accounts AdminAccountRepository,
 	proxies ProxyRepository, keys APIKeyRepository, codes RedeemCodeRepository, rates UserGroupRateRepository,

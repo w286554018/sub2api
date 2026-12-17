@@ -295,6 +295,20 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 
+	// Block previously refused Anthropic sessions before selecting an upstream account.
+	h.gatewayService.BindAnthropicRefusalSession(c.Request.Context(), c, originalDecodedPayload)
+	rejectBlockedSession := func() bool {
+		if h.gatewayService.FindAnthropicRefusalSessionBlocked(c.Request.Context(), apiKey.ID, c, originalDecodedPayload) == "" {
+			return false
+		}
+		reqLog.Info("gateway.anthropic_refusal_session_blocked_local_reject", zap.String("model", reqModel))
+		service.WriteAnthropicRefusalSessionBlocked(c)
+		return true
+	}
+	if rejectBlockedSession() {
+		return
+	}
+
 	originalUserQuery := service.ExtractWebSearchQueryFromBody(body)
 	parsedReq.OriginalUserQuery = &originalUserQuery
 	body = injectMatchingPromptRules(reqLog, h.promptRuleService, apiKey.GroupID, reqModel, service.PromptRuleProtocolAnthropic, body)
@@ -469,21 +483,6 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			account := selection.Account
 			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
-				return
-			}
-			truePassthrough, passthroughAdmissionErr := h.gatewayService.ResolveAnthropicMessagesPassthrough(c.Request.Context(), account, reqModel)
-			if passthroughAdmissionErr != nil {
-				if selection.Acquired && selection.ReleaseFunc != nil {
-					selection.ReleaseFunc()
-				}
-				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Anthropic passthrough routing admission failed", streamStarted)
-				return
-			}
-			if truePassthrough && (reasoningPolicyRewrites || gjson.GetBytes(bytes.TrimPrefix(originalDecodedPayload, []byte{0xef, 0xbb, 0xbf}), "model").String() != reqModel || (channelMapping.Mapped && channelMapping.MappedModel != reqModel) || account.ProbePenaltyMinimum() > 0) {
-				if selection.Acquired && selection.ReleaseFunc != nil {
-					selection.ReleaseFunc()
-				}
-				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Anthropic passthrough requires the actual upstream model, compatible model/effort policies, and no response-dependent probe penalty", streamStarted)
 				return
 			}
 			setOpsSelectedAccount(c, account.ID, account.Platform)
@@ -897,6 +896,21 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						return
 					}
 				}
+			}
+			truePassthrough, passthroughAdmissionErr := h.gatewayService.ResolveAnthropicMessagesPassthrough(c.Request.Context(), account, reqModel)
+			if passthroughAdmissionErr != nil {
+				if selection.Acquired && selection.ReleaseFunc != nil {
+					selection.ReleaseFunc()
+				}
+				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Anthropic passthrough routing admission failed", streamStarted)
+				return
+			}
+			if truePassthrough && (reasoningPolicyRewrites || gjson.GetBytes(bytes.TrimPrefix(originalDecodedPayload, []byte{0xef, 0xbb, 0xbf}), "model").String() != reqModel || (channelMapping.Mapped && channelMapping.MappedModel != reqModel) || account.ProbePenaltyMinimum() > 0) {
+				if selection.Acquired && selection.ReleaseFunc != nil {
+					selection.ReleaseFunc()
+				}
+				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Anthropic passthrough requires the actual upstream model, compatible model/effort policies, and no response-dependent probe penalty", streamStarted)
+				return
 			}
 			setOpsSelectedAccount(c, account.ID, account.Platform)
 

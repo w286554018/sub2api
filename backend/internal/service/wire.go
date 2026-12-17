@@ -1224,7 +1224,7 @@ var ProviderSet = wire.NewSet(
 	ProvideBillingCacheService,
 	NewAnnouncementService,
 	ProvideGatewayService,
-	ProvideAdminService,
+	ProvideAdminServiceForWire,
 	ProvideOpenAIGatewayService,
 	NewSafetyPromptStore,
 	wire.Struct(new(OpenAIGatewayDependencies), "*"),

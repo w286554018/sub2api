@@ -203,13 +203,6 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	selectionCtx := c.Request.Context()
 
-	// composite 账号池 per-attempt 平台策略状态：被配额/渠道限制拒绝的平台记入
-	// deniedPlatforms，重选时以 filtered candidate ctx 传 selector 做整平台 mask；
-	// 原请求 ctx 的候选池 immutable，不把选中账号写回。非池请求恒不生效。
-	poolDenials := newCompositePoolPlatformDenials()
-	var lastPolicyFailure compositePoolAttemptPolicyFailure
-	selectionCtx := c.Request.Context()
-
 	for {
 		if failoverClientGone(c) {
 			return

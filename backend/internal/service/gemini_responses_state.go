@@ -55,7 +55,20 @@ func geminiResponsesAccountAllowed(ctx context.Context, account *Account) bool {
 	return id == 0 || account != nil && account.ID == id && account.Platform == PlatformGemini
 }
 
+// GeminiResponsesContinuationOwner reads tenant-scoped state without exposing history to routing.
+func (s *GeminiMessagesCompatService) GeminiResponsesContinuationOwner(ctx context.Context, c *gin.Context, responseID string) (int64, error) {
+	if s == nil {
+		return 0, ErrGeminiResponsesStateNotFound
+	}
+	stored, err := s.loadGeminiResponsesState(ctx, c, responseID)
+	if err != nil {
+		return 0, err
+	}
+	return stored.AccountID, nil
+}
+
 type geminiResponsesStoredState struct {
+	AccountID    int64             `json:"account_id,omitempty"`
 	StrictAPIKey bool              `json:"strict_api_key,omitempty"`
 	UserID       int64             `json:"user_id,omitempty"`
 	APIKeyID     int64             `json:"api_key_id,omitempty"`
@@ -145,6 +158,9 @@ func geminiResponsesOwnerFromContext(c *gin.Context) openAIHTTPResponseOwner {
 }
 
 func geminiResponsesOwnerAuthorized(stored geminiResponsesStoredState, caller openAIHTTPResponseOwner) bool {
+	if stored.StrictAPIKey && stored.APIKeyID > 0 && caller.apiKeyID != stored.APIKeyID {
+		return false
+	}
 	if stored.UserID > 0 {
 		return caller.userID == stored.UserID
 	}
@@ -196,6 +212,10 @@ func (s *GeminiMessagesCompatService) loadGeminiResponsesState(
 	}
 
 	caller := geminiResponsesOwnerFromContext(c)
+	servingID, _ := ctx.Value(geminiResponsesServingAccountKey{}).(int64)
+	if stored.AccountID > 0 && servingID > 0 && stored.AccountID != servingID {
+		return nil, ErrGeminiResponsesStateNotFound
+	}
 	if !geminiResponsesOwnerAuthorized(stored, caller) {
 		return nil, ErrGeminiResponsesStateNotFound
 	}
@@ -223,10 +243,15 @@ func (s *GeminiMessagesCompatService) saveGeminiResponsesState(
 	}
 
 	owner := geminiResponsesOwnerFromContext(c)
+	accountID, _ := ctx.Value(geminiResponsesServingAccountKey{}).(int64)
+	strictAPIKey, _ := ctx.Value(geminiResponsesStrictAPIKeyContextKey{}).(bool)
+	strictAPIKey = strictAPIKey || c != nil && c.Request != nil && GenericCompositePoolActive(c.Request.Context())
 	payload, err := json.Marshal(geminiResponsesStoredState{
-		UserID:   owner.userID,
+		AccountID: accountID,
+		StrictAPIKey: strictAPIKey,
+		UserID: owner.userID,
 		APIKeyID: owner.apiKeyID,
-		Items:    combined,
+		Items: combined,
 	})
 	if err != nil {
 		return

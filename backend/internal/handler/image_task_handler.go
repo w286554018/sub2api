@@ -27,6 +27,11 @@ type AsyncImageHandler struct {
 	execute func(platform string, c *gin.Context)
 }
 
+const (
+	imageTaskPersistenceAttempts = 3
+	imageTaskPersistenceDelay    = time.Second
+)
+
 func NewAsyncImageHandler(tasks *service.ImageTaskService, openAI *OpenAIGatewayHandler, gateway *GatewayHandler) *AsyncImageHandler {
 	h := &AsyncImageHandler{tasks: tasks, openAI: openAI, gateway: gateway}
 	h.execute = h.executeWithGateway
