@@ -951,51 +951,52 @@ func (s *GatewayService) TempUnscheduleRetryableError(ctx context.Context, accou
 
 // GatewayService handles API gateway operations
 type GatewayService struct {
-	accountRepo              AccountRepository
-	groupRepo                GroupRepository
-	usageLogRepo             UsageLogRepository
-	usageBillingRepo         UsageBillingRepository
-	userRepo                 UserRepository
-	userSubRepo              UserSubscriptionRepository
-	userGroupRateRepo        UserGroupRateRepository
-	cache                    GatewayCache
-	digestStore              *DigestSessionStore
-	cfg                      *config.Config
-	schedulerSnapshot        *SchedulerSnapshotService
-	billingService           *BillingService
-	rateLimitService         *RateLimitService
-	billingCacheService      *BillingCacheService
-	identityService          *IdentityService
-	httpUpstream             HTTPUpstream
-	deferredService          *DeferredService
-	concurrencyService       *ConcurrencyService
-	claudeTokenProvider      *ClaudeTokenProvider
-	kiroTokenProvider        *KiroTokenProvider
-	kiroCooldownStore        KiroCooldownStore
-	kiroCacheEmulationRemote KiroCacheEmulationRemoteStore // Kiro 缓存模拟跨节点共享存储；nil = 纯内存
-	kiroPromptCacheRemote    KiroPromptCacheRemoteStore    // Kiro 提示词缓存推断的跨节点存储；nil = 仅本地内存
-	sessionLimitCache        SessionLimitCache             // 会话数量限制缓存（仅 Anthropic OAuth/SetupToken）
-	rpmCache                 RPMCache                      // RPM 计数缓存（仅 Anthropic OAuth/SetupToken）
-	userGroupRateResolver    *userGroupRateResolver
-	userGroupRateCache       *gocache.Cache
-	userGroupRateSF          singleflight.Group
-	modelsListCache          *gocache.Cache
-	modelCatalogMu           sync.RWMutex
-	modelsListCacheTTL       time.Duration
+	accountRepo                AccountRepository
+	groupRepo                  GroupRepository
+	usageLogRepo               UsageLogRepository
+	usageBillingRepo           UsageBillingRepository
+	userRepo                   UserRepository
+	userSubRepo                UserSubscriptionRepository
+	userGroupRateRepo          UserGroupRateRepository
+	cache                      GatewayCache
+	digestStore                *DigestSessionStore
+	cfg                        *config.Config
+	schedulerSnapshot          *SchedulerSnapshotService
+	billingService             *BillingService
+	rateLimitService           *RateLimitService
+	billingCacheService        *BillingCacheService
+	identityService            *IdentityService
+	httpUpstream               HTTPUpstream
+	deferredService            *DeferredService
+	concurrencyService         *ConcurrencyService
+	claudeTokenProvider        *ClaudeTokenProvider
+	kiroTokenProvider          *KiroTokenProvider
+	kiroCooldownStore          KiroCooldownStore
+	kiroCacheEmulationRemote   KiroCacheEmulationRemoteStore // Kiro 缓存模拟跨节点共享存储；nil = 纯内存
+	kiroPromptCacheRemote      KiroPromptCacheRemoteStore    // Kiro 提示词缓存推断的跨节点存储；nil = 仅本地内存
+	sessionLimitCache          SessionLimitCache             // 会话数量限制缓存（仅 Anthropic OAuth/SetupToken）
+	rpmCache                   RPMCache                      // RPM 计数缓存（仅 Anthropic OAuth/SetupToken）
+	userGroupRateResolver      *userGroupRateResolver
+	userGroupRateCache         *gocache.Cache
+	userGroupRateSF            singleflight.Group
+	modelsListCache            *gocache.Cache
+	modelCatalogMu             sync.RWMutex
+	modelsListGeneration       uint64
+	modelsListCacheTTL         time.Duration
 	modelAvailabilityDiagCache modelAvailabilityDiagnosisCache
-	settingService           *SettingService
-	responseHeaderFilter     *responseheaders.CompiledHeaderFilter
-	debugModelRouting        atomic.Bool
-	debugClaudeMimic         atomic.Bool
-	channelService           *ChannelService
-	resolver                 *ModelPricingResolver
-	compositeResolver        *CompositeRouteResolver
-	debugGatewayBodyFile     atomic.Pointer[os.File] // non-nil when SUB2API_DEBUG_GATEWAY_BODY is set
-	tlsFPProfileService      *TLSFingerprintProfileService
-	balanceNotifyService     *BalanceNotifyService
-	userPlatformQuotaRepo    UserPlatformQuotaRepository
-	leonardoTokenProvider    *LeonardoTokenProvider
-	adobeTokenProvider       *AdobeTokenProvider
+	settingService             *SettingService
+	responseHeaderFilter       *responseheaders.CompiledHeaderFilter
+	debugModelRouting          atomic.Bool
+	debugClaudeMimic           atomic.Bool
+	channelService             *ChannelService
+	resolver                   *ModelPricingResolver
+	compositeResolver          *CompositeRouteResolver
+	debugGatewayBodyFile       atomic.Pointer[os.File] // non-nil when SUB2API_DEBUG_GATEWAY_BODY is set
+	tlsFPProfileService        *TLSFingerprintProfileService
+	balanceNotifyService       *BalanceNotifyService
+	userPlatformQuotaRepo      UserPlatformQuotaRepository
+	leonardoTokenProvider      *LeonardoTokenProvider
+	adobeTokenProvider         *AdobeTokenProvider
 }
 
 // NewGatewayService creates a new GatewayService
@@ -2158,7 +2159,7 @@ func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, gro
 
 // cloneCompositeModelOwnership 复制候选平台切片：缓存值与调用方互不共享底层数组。
 func cloneCompositeModelOwnership(ownership CompositeModelOwnership) CompositeModelOwnership {
-	ownership.CandidatePlatforms = cloneStringSlice(ownership.CandidatePlatforms)
+	ownership.CandidatePlatforms = append([]string(nil), ownership.CandidatePlatforms...)
 	return ownership
 }
 

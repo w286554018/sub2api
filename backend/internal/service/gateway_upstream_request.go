@@ -72,7 +72,6 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	targetURL := claudeAPIURL
 	anthropicBase := anthropicUpstreamBaseForAuth(account)
 	if account.Type == AccountTypeAPIKey {
-		baseURL = getAnthropicGatewayBaseURL(account)
 		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
 		if err != nil {
 			return nil, nil, err

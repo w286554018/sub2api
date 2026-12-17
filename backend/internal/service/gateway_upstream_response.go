@@ -1359,7 +1359,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		if len(pendingEventLines) == 0 {
 			return nil
 		}
-		outputBlocks, data, usagePatch, err := processSSEEvent(pendingEventLines)
+		outputBlocks, data, hold, usagePatch, err := processSSEEvent(pendingEventLines)
 		clear(pendingEventLines)
 		pendingEventLines = pendingEventLines[:0]
 		pendingBytes = 0

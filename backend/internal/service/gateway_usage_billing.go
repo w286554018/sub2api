@@ -964,7 +964,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	// Keep fallback, response-model selection and Free Fast on one policy snapshot.
 	ctx = withModelBillingConfig(ctx, s.settingService)
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, apiKey, user, input.PricingAt, account)
-	billingModel := s.recordUsageBillingModel(ctx, apiKey, result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, apiKey, input.Account, input.Result, input.ChannelUsageFields)
 	cacheStorageCost := s.cacheStorageCost(result, billingModel)
 
 	// 确定 RequestedModel（渠道映射前的原始模型）
@@ -1129,8 +1129,6 @@ func (s *GatewayService) recordUsageBillingModel(ctx context.Context, apiKey *AP
 	if fields.APIKeyMappedModel != "" {
 		requestedBillingModel = fields.APIKeyMappedModel
 	}
-	isCompositeGroup := apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite
-	concreteBillingModel := forwardResultBillingModel(result.Model, result.UpstreamModel)
 	hostedModels := accountServesHostedModels(account)
 	if hostedModels {
 		// 托管模型上游（composite 跨族池经 generic 链转发的 CN / Ollama Cloud 账号）
@@ -1214,7 +1212,7 @@ func isCacheStorageOnlyResult(result *ForwardResult) bool {
 // CacheStoragePriced 判断 RecordUsage 对 input.Result 采用的计费模型（含回退候选）是否配置了显式缓存存储单价。
 func (s *GatewayService) CacheStoragePriced(ctx context.Context, input *RecordUsageInput) bool {
 	ctx = withModelBillingConfig(ctx, s.settingService)
-	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.ChannelUsageFields)
 	return s.cacheStoragePrice(input.Result, billingModel) > 0
 }
 
@@ -1229,7 +1227,7 @@ func (s *GatewayService) QuoteUsageCost(ctx context.Context, input *RecordUsageI
 		user = input.APIKey.User
 	}
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, input.APIKey, user, input.PricingAt, input.Account)
-	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.ChannelUsageFields)
 	cost := s.calculateRecordUsageCost(ctx, input.Result, input.APIKey, billingModel, multiplier, imageMultiplier, pricingAt, &recordUsageOpts{
 		IsKiroAccount:        input.Account != nil && input.Account.Platform == PlatformKiro,
 		ImageBillingPlatform: imageBillingPlatform(input.Account),
