@@ -92,78 +92,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		c.Set("anthropic_passthrough", true)
 		c.Set("anthropic_payload_passthrough", true)
 	}
-	// Pre-filter: strip empty text blocks (including nested in tool_result) to prevent upstream 400.
-	input.Body = StripEmptyTextBlocks(input.Body)
-	// Pre-filter: strip web-search history blocks the upstream cannot accept
-	// (emulation-synthesized ones always; genuine ones additionally for
-	// passback-required third-party upstreams such as GLM/Kimi/DeepSeek,
-	// which reject server_tool_use with 400). input.RequestModel 已是映射后的模型 ID。
-	input.Body = FilterWebSearchHistoryBlocks(input.Body, input.RequestModel, account)
-	if input.Parsed != nil {
-		// 透传分支也会改写实际 wire body，成功 usage hash 依赖这里同步当前 body。
-		if err := input.Parsed.ReplaceBody(input.Body); err != nil {
-			return nil, err
-		}
-	}
-
-	var resp *http.Response
-	var recoveryRequest *http.Request
-	var recoveryWire []byte
-	retryStart := time.Now()
-	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
-		if account.gatewayProtocolSource != nil {
-			latest, err := s.gatewayProtocolAccount(ctx, account.gatewayProtocolSource, "anthropic", account.gatewayProtocolModel)
-			if err != nil {
-				return nil, err
-			}
-			if openAITurnRouteFingerprint(latest) != openAITurnRouteFingerprint(account) {
-				return nil, ErrGatewayAccountIdentity
-			}
-			account = latest
-			token, _, err = s.GetAccessToken(ctx, account)
-			if err != nil {
-				return nil, err
-			}
-			proxyURL = ""
-			if account.ProxyID != nil && account.Proxy != nil {
-				proxyURL = account.Proxy.URL()
-			}
-		}
-		upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, input.RequestStream)
-		upstreamReq, wireBody, err := s.buildUpstreamRequestAnthropicAPIKeyPassthrough(upstreamCtx, c, account, input.Body, token)
-		releaseUpstreamCtx()
-		if err != nil {
-			return nil, err
-		}
-		if input.Parsed != nil && !bytes.Equal(wireBody, input.Body) {
-			// build 阶段会按 beta 能力清理 body，发送前同步到 ParsedRequest 当前视图。
-			if err := input.Parsed.ReplaceBody(wireBody); err != nil {
-				return nil, err
-			}
-			input.Body = input.Parsed.Body.Bytes()
-		}
-
-		recoveryRequest, recoveryWire = upstreamReq, wireBody
-		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
-		s.rateLimitService.observeQualityResponse(upstreamReq.Context(), account, resp, err)
-		if err != nil {
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
-			}
-			return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
-				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
-				Passthrough: true,
-			})
-		}
-		if isAnthropicRequestTooLarge(account, resp) {
-			return handleAnthropicRequestTooLarge(c, resp)
-		}
-		if err := s.interceptAnthropicSafetyRejection(c, resp); err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode == http.StatusBadRequest && aiwanwuThinkingRoute(account, input.RequestModel) {
-			body, readErr := s.readUpstreamErrorBody(resp)
+	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+	s.rateLimitService.observeQualityResponse(req.Context(), account, resp, err)
+	if err != nil {
+		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		// The handler must terminate without inventing a frame or replaying a POST.
@@ -222,12 +154,11 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	body []byte,
 	token string,
 ) (*http.Request, []byte, error) {
-	body = stripDeferredToolCacheControl(body)
-	// 与 buildUpstreamRequest 同源的 base 协议化：CN/多协议账号按协议 base 拼
-	// /v1/messages（无 ?beta=true）；classic anthropic 保持
-	// GetBaseURL()+"/v1/messages?beta=true"。认证 / clamp 与本次实际选用的 base 同源。
+	if !account.IsAnthropicPayloadPassthroughEnabled() {
+		return s.buildUpstreamRequestAnthropicAPIKeyCompatibility(ctx, c, account, body, token)
+	}
 	targetURL := claudeAPIURL
-	baseURL := getAnthropicGatewayBaseURL(account)
+	anthropicBase := anthropicUpstreamBaseForAuth(account)
 	if account.Type == AccountTypeAPIKey {
 		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
 		if err != nil {

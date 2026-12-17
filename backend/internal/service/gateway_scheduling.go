@@ -1342,7 +1342,7 @@ func (s *GatewayService) gatewaySchedulingPlatformMatchesAccount(ctx context.Con
 // 池请求先按契约共享谓词（含 OpenAI passthrough 例外）拦截跨平台冒领，再复用
 // isModelSupportedByAccountWithContext 保留 Antigravity thinking 后缀、Bedrock
 // 模型解析与 OpenAI 退役订阅模型等平台能力校验；单平台请求保持原语义不变。
-func (s *GatewayService) gatewaySchedulingModelSupported(ctx context.Context, account *Account, requestedModel string) bool {
+func (s *GatewayService) gatewaySchedulingModelSupported(ctx context.Context, account *Account, requestedModel string, groups ...*int64) bool {
 	if account == nil || requestedModel == "" {
 		return true
 	}
@@ -1356,7 +1356,11 @@ func (s *GatewayService) gatewaySchedulingModelSupported(ctx context.Context, ac
 			return false
 		}
 	}
-	return s.isModelSupportedByAccountWithContext(ctx, account, requestedModel)
+	var groupID *int64
+	if len(groups) > 0 {
+		groupID = groups[0]
+	}
+	return s.isModelSupportedByAccountInGroup(ctx, account, groupID, requestedModel)
 }
 
 func (s *GatewayService) isAccountSchedulableForSelection(account *Account) bool {
