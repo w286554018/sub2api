@@ -322,8 +322,8 @@ func (a *Account) IsSchedulable() bool {
 	if a.ValidateInitialProxy() != nil {
 		return false
 	}
-	// Fail closed until the four gateway protocols and their final admission
-	// checks are implemented together. Manual switches cannot bypass this gate.
+	// Only a request-scoped gateway protocol view can be scheduled. A neutral
+	// identity has no target platform and must never enter shared candidate pools.
 	if a.IsGateway() || a.Platform == PlatformGateway {
 		return false
 	}

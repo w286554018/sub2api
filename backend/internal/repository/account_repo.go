@@ -193,9 +193,6 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 	if err := service.ValidateGatewayAccountIdentity(account.Platform, account.Type, account.Credentials); err != nil {
 		return err
 	}
-	if account.IsGateway() {
-		account.Schedulable = false
-	}
 
 	if len(account.InitialProxyIDs) > 0 {
 		if err := allocateInitialStaticProxy(ctx, client, account); err != nil {
@@ -746,9 +743,6 @@ func (r *accountRepository) updateLockedAccount(
 	}
 	if !preserveErrorScheduling && (!accounttimer.PreserveSchedulable(ctx) || account.Status == service.StatusError) {
 		builder.SetSchedulable(schedulable)
-	}
-	if account.IsGateway() {
-		builder.SetSchedulable(false)
 	}
 
 	if settings.SetName {

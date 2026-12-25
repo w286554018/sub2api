@@ -11,8 +11,10 @@ func (s *AccountRepoSuite) TestGatewayRequestCandidatesRequireLiveExplicitAnthro
 		Status: service.StatusActive, Concurrency: 2,
 		Credentials: map[string]any{"upstream_kind": "new_api", "base_url": "https://gateway.example", "api_key": "synthetic-only"}}
 	s.Require().NoError(s.repo.CreateWithAccountGroups(s.ctx, a, []service.AccountGroup{{GroupID: group.ID}}))
-	_, err = s.client.Account.UpdateOneID(a.ID).SetSchedulable(true).Save(s.ctx)
+	disabled, _, err := s.repo.ListGatewayRequestCandidates(s.ctx, group.ID, service.PlatformAnthropic)
 	s.Require().NoError(err)
+	s.Empty(disabled)
+	s.Require().NoError(s.repo.SetSchedulable(s.ctx, a.ID, true))
 	accounts, live, err := s.repo.ListGatewayRequestCandidates(s.ctx, group.ID, service.PlatformAnthropic)
 	s.Require().NoError(err)
 	s.Require().Len(accounts, 1)

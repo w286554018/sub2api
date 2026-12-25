@@ -89,6 +89,33 @@ func gatewayProtocolOpenAIForward(t *testing.T, route string, stream bool, repo 
 	return result, upstream, recorder, err
 }
 
+func TestGatewayProtocolSelectionAndForwardAcrossUpstreams(t *testing.T) {
+	for _, kind := range []string{"sub2api", "new_api"} {
+		t.Run(kind, func(t *testing.T) {
+			base, ctx := gatewayProtocolFixture(PlatformOpenAI)
+			base.account.Credentials[GatewayUpstreamKindCredentialKey] = kind
+			base.account.Credentials["model_mapping"] = map[string]any{"public-model": "upstream-model"}
+			ctx = WithGatewayOpenAISelection(ctx, "public-model", "public-model")
+			reader := &gatewayMessagesCandidateRepo{gatewayProtocolAdmissionRepo: base}
+			candidates := appendGatewayCandidates(ctx, reader, nil, &base.group.ID, PlatformOpenAI, nil)
+			require.Len(t, candidates, 1)
+			require.Equal(t, base.account.ID, candidates[0].gatewayProtocolSource.ID)
+			repo := &gatewayProtocolOpenAIRepo{gatewayProtocolAdmissionRepo: base}
+			result, upstream, recorder, err := gatewayProtocolOpenAIForward(t, "responses", false, repo, ctx)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, "upstream-model", result.UpstreamModel)
+			require.Equal(t, base.account.ID, upstream.accountID)
+			require.Equal(t, "/tenant/v1/responses", upstream.lastReq.URL.Path)
+			base.account.Schedulable = false
+			require.Empty(t, appendGatewayCandidates(ctx, reader, nil, &base.group.ID, PlatformOpenAI, nil))
+			_, upstream, _, err = gatewayProtocolOpenAIForward(t, "responses", false, repo, ctx)
+			require.Error(t, err)
+			require.Nil(t, upstream.lastReq)
+		})
+	}
+}
+
 func TestGatewayProtocolOpenAIAuthoritativeAdmission(t *testing.T) {
 	for _, route := range []string{"responses", "chat", "messages"} {
 		t.Run(route, func(t *testing.T) {

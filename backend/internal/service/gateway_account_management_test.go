@@ -71,7 +71,7 @@ func TestGatewayManagementGroupsAcceptConcreteAndCompositeRejectOAuthOnly(t *tes
 	require.Error(t, ValidateGatewayAccountGroup(a, &Group{ID: 1, Platform: PlatformGateway}))
 	require.Error(t, ValidateGatewayAccountGroup(a, nil))
 	require.NoError(t, ValidateGatewayAccountGroup(&Account{Type: AccountTypeAPIKey}, nil), "do not change legacy policy")
-	// A stored/manual schedulable=true cannot bypass the incomplete protocol gate.
+	// A stored/manual schedulable=true cannot bypass request-scoped admission.
 	require.False(t, a.IsSchedulable())
 }
 
@@ -93,17 +93,26 @@ func TestGatewayManagementCreateValidatesBeforeWritesAndBindsExplicitGroups(t *t
 		} else {
 			require.NoError(t, err)
 			require.Equal(t, []int64{1, 2, 3}, repo.bindGroupsByAccount[created.ID])
-			require.False(t, created.Schedulable)
+			require.True(t, created.Schedulable)
+			require.False(t, created.IsSchedulable(), "a neutral account must not enter shared pools")
 		}
 	}
 	// No implicit default lookup even when no group repository was configured.
-	repo := &accountRepoStubForBulkUpdate{createID: 959}
-	a := gatewayManagementFixture()
-	created, err := (&adminServiceImpl{accountRepo: repo}).CreateAccount(context.Background(), &CreateAccountInput{
-		Name: a.Name, Platform: a.Platform, Type: a.Type, Credentials: a.Credentials})
-	require.NoError(t, err)
-	require.Empty(t, created.GroupIDs)
-	require.Empty(t, repo.bindGroupsCalls)
+	for _, kind := range []string{"new_api", "sub2api"} {
+		t.Run(kind, func(t *testing.T) {
+			repo := &accountRepoStubForBulkUpdate{createID: 959}
+			a := gatewayManagementFixture()
+			a.Credentials[GatewayUpstreamKindCredentialKey] = kind
+			created, err := (&adminServiceImpl{accountRepo: repo}).CreateAccount(context.Background(), &CreateAccountInput{
+				Name: a.Name, Platform: a.Platform, Type: a.Type, Credentials: a.Credentials})
+			require.NoError(t, err)
+			require.True(t, created.IsGateway())
+			require.True(t, created.Schedulable)
+			require.Equal(t, kind, created.Credentials[GatewayUpstreamKindCredentialKey])
+			require.Empty(t, created.GroupIDs)
+			require.Empty(t, repo.bindGroupsCalls)
+		})
+	}
 }
 
 func TestGatewayManagementUpdatePreservesKeyAndRejectsIdentityConversion(t *testing.T) {

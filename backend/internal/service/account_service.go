@@ -309,6 +309,7 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 	}
 
 	if account.IsGateway() {
+		account.Schedulable = true
 		if creator, ok := s.accountRepo.(AccountDuplicateRepository); ok {
 			groups := make([]AccountGroup, 0, len(req.GroupIDs))
 			for i, id := range req.GroupIDs {

@@ -21,11 +21,16 @@ func (s *AccountRepoSuite) TestGatewayManagementAtomicMembershipAndOAuthExclusio
 	}))
 	stored, err := s.repo.GetByID(s.ctx, a.ID)
 	s.Require().NoError(err)
-	s.False(stored.Schedulable)
+	s.True(stored.Schedulable)
 	s.Equal("new_api", stored.Credentials["upstream_kind"])
 	s.ElementsMatch([]int64{openai.ID, anthropic.ID, composite.ID}, stored.GroupIDs)
-	// A manual/stale flag cannot leak this incomplete type into any eligible pool.
-	s.Require().NoError(s.repo.SetSchedulable(s.ctx, a.ID, true))
+	s.Require().NoError(s.repo.Update(s.ctx, stored))
+	for _, target := range []string{service.PlatformOpenAI, service.PlatformAnthropic, service.PlatformGemini} {
+		matches, _, err := s.repo.ListGatewayRequestCandidates(s.ctx, composite.ID, target)
+		s.Require().NoError(err)
+		s.Require().Len(matches, 1)
+		s.Equal(a.ID, matches[0].ID)
+	}
 	candidates, err := s.repo.ListSchedulableByGroupID(s.ctx, openai.ID)
 	s.Require().NoError(err)
 	s.Empty(candidates)

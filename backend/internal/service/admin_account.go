@@ -574,7 +574,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Concurrency:              normalizeAccountConcurrency(input.Platform, input.Type, input.Concurrency),
 		Priority:                 input.Priority,
 		Status:                   StatusActive,
-		Schedulable:              (input.initialAutoSchedule == nil || *input.initialAutoSchedule) && input.InitialAdmissionPlan == nil && input.Type != AccountTypeGateway,
+		Schedulable:              (input.initialAutoSchedule == nil || *input.initialAutoSchedule) && input.InitialAdmissionPlan == nil,
 	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
@@ -676,7 +676,8 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateObserverGroupBindings(ctx, input.GroupIDs); err != nil {
 		return nil, err
 	}
-	if !isServableAccountPlatform(input.Platform) {
+	// Gateway is an account-only identity validated above, not a request platform.
+	if input.Platform != PlatformGateway && !isServableAccountPlatform(input.Platform) {
 		return nil, infraerrors.BadRequest("ACCOUNT_PLATFORM_UNSUPPORTED", fmt.Sprintf("unsupported account platform: %s", input.Platform))
 	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
