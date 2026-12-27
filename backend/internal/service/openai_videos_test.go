@@ -537,7 +537,7 @@ func TestOpenAIRecordUsageCostFreshGroup4KOverride(t *testing.T) {
 	}
 
 	cost, err := svc.calculateOpenAIRecordUsageCost(context.Background(), result, key, []string{"seedance-2.5"},
-		9, 7, 1.25, 5, UsageTokens{}, "", nil, false, time.Time{})
+		9, 7, 1.25, 5, UsageTokens{}, "", nil, false, time.Time{}, PlatformOpenAI)
 
 	require.NoError(t, err)
 	require.InDelta(t, 150, cost.TotalCost, 1e-9)

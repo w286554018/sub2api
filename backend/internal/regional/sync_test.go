@@ -239,11 +239,14 @@ func TestSyncHTTPSFullReplacementAndRedirect(t *testing.T) {
 	if err := target.Pull(context.Background(), "http://localhost", nil); err == nil {
 		t.Fatal("plaintext allowed")
 	}
-	if runtime.GOOS != "windows" {
-		stat, err := os.Stat(target.path)
-		if err != nil || stat.Mode().Perm() != 0600 {
-			t.Fatalf("state permissions: %v", err)
-		}
+	stat, err := os.Stat(target.path)
+	if err != nil {
+		t.Fatalf("state stat: %v", err)
+	}
+	// Windows ACLs are inherited from the protected parent directory and are
+	// not expressed as Unix permission bits by os.FileMode.
+	if runtime.GOOS != "windows" && stat.Mode().Perm() != 0600 {
+		t.Fatalf("state permissions: %v", stat.Mode().Perm())
 	}
 }
 func TestSyncConcurrentUpdatesKeepHighestRevision(t *testing.T) {

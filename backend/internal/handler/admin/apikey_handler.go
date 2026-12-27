@@ -136,7 +136,8 @@ func (h *AdminAPIKeyHandler) Reveal(c *gin.Context) {
 type AdminUpdateAPIKeyGroupRequest struct {
 	GroupIDs            *[]int64           `json:"group_ids"`
 	GroupID             *int64             `json:"group_id"`               // nil=不修改, 0=解绑, >0=绑定到目标分组
-	ResetRateLimitUsage *bool              `json:"reset_rate_limit_usage"` // true=重置 5h/1d/7d 限速用量
+	ResetRateLimitUsage *bool              `json:"reset_rate_limit_usage"` // 仅重置 5h 和 7d
+	ResetDailyQuota     *bool              `json:"reset_daily_quota"`
 	ModelMapping        *map[string]string `json:"model_mapping"`
 	ReasoningEffort     *string            `json:"reasoning_effort"`
 	ContextTokenLimit   *int               `json:"context_token_limit"`
@@ -191,23 +192,15 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 		ContextTokenLimit:   req.ContextTokenLimit,
 		ResetRateLimitUsage: req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage,
 	}
-	hasModelPolicy := req.AllowedAccountIDs != nil || req.ContextTokenLimit != nil || req.ModelMapping != nil || req.ReasoningEffort != nil || req.AllowLongContext != nil
+	hasPolicy := req.AllowedAccountIDs != nil || req.ContextTokenLimit != nil || req.ModelMapping != nil || req.ReasoningEffort != nil || req.AllowLongContext != nil
+	input.ResetDailyQuota = req.ResetDailyQuota != nil && *req.ResetDailyQuota
 	if err := input.Validate(); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	var resetKey *service.APIKey
-	if input.ResetRateLimitUsage && !hasModelPolicy {
-		resetKey, err = h.adminService.AdminResetAPIKeyRateLimitUsage(c.Request.Context(), getAdminIDFromContext(c), keyID)
-		if err != nil {
-			response.ErrorFrom(c, err)
-			return
-		}
-	}
-
 	var result *service.AdminUpdateAPIKeyGroupIDResult
-	if hasModelPolicy {
+	if hasPolicy || input.ResetDailyQuota || input.ResetRateLimitUsage {
 		result, err = h.adminService.AdminUpdateAPIKeySettings(c.Request.Context(), getAdminIDFromContext(c), keyID, input)
 	} else {
 		result, err = h.adminService.AdminUpdateAPIKeyGroupID(c.Request.Context(), getAdminIDFromContext(c), keyID, req.GroupID)
@@ -215,9 +208,6 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
-	}
-	if resetKey != nil && req.GroupID == nil && !hasModelPolicy {
-		result.APIKey = resetKey
 	}
 
 	resp := struct {

@@ -39,11 +39,11 @@ func TestOpenAIVideoCreateAliasesEnforceCapabilityAndMediaPermission(t *testing.
 				Credentials: map[string]any{"base_url": "https://relay.example/v1", "openai_capabilities": []string{tc.capability}},
 			}}}
 			gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-			videoHandler := handler.NewOpenAIGatewayHandler(gateway, nil, nil, nil, nil, nil, nil, nil, cfg)
+			videoHandler := handler.NewOpenAIGatewayHandler(gateway, nil, nil, nil, nil, nil, nil, nil, nil, cfg)
 			router := gin.New()
 			RegisterGatewayRoutes(router, &handler.Handlers{
 				Gateway: &handler.GatewayHandler{}, OpenAIGateway: videoHandler,
-				AsyncImage: handler.NewAsyncImageHandler(nil, nil),
+				AsyncImage: handler.NewAsyncImageHandler(nil, nil, nil),
 			}, servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
 				groupID := int64(1)
 				c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{

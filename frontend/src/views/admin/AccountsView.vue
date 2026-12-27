@@ -20,6 +20,7 @@
             <template #after>
 <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.accountUpstreamErrors" :user-id="authStore.user?.id" />
               <a href="/admin/upstream-channels" class="btn btn-secondary" data-testid="manage-upstream-channels">{{ t('upstreamEntities.manage') }}</a>
+              <button v-if="authStore.isAdmin" type="button" class="btn btn-secondary" data-testid="open-upstream-pools" @click="showUpstreamPools = true">{{ t('upstreamPools.upstreamAccountsAndSharedConcurrency') }}</button>
               <!-- Auto Refresh Dropdown -->
               <div class="relative" ref="autoRefreshDropdownRef" data-testid="account-auto-refresh">
                 <div class="flex items-center gap-1">
@@ -418,6 +419,7 @@
                 isDesktopViewport && accountSupportsBatchUsage(row) ? queueBatchedUsage : null
               "
               @account-updated="handleAccountUpdated"
+              @account-error="handleAccountError"
               @usage-loaded="handleAccountUsageLoaded(row.id, $event)"
             />
           </template>
@@ -560,7 +562,10 @@
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
     <NewAPIUpstreamConfigDialog v-if="authStore.isAdmin" :show="newAPIConfigAccount !== null" :account="newAPIConfigAccount" @close="newAPIConfigAccount = null" @saved="reload" />
-    <CreateAccountModal :show="showCreate" :proxies="proxies" :proxies-loading="proxiesLoading" :proxies-load-error="proxiesLoadError" :groups="groups" @retry-proxies="retryProxyCatalog" @close="showCreate = false" @created="handleAccountsCreated" />
+    <BaseDialog :show="showUpstreamPools" :title="t('upstreamPools.upstreamAccountsAndSharedConcurrency')" width="full" @close="showUpstreamPools = false">
+      <UpstreamPools v-if="showUpstreamPools && authStore.isAdmin" ref="upstreamPools" :user-id="authStore.user?.id" in-dialog @changed="reload" />
+    </BaseDialog>
+    <CreateAccountModal :show="showCreate" :proxies="proxies" :proxies-loading="proxiesLoading" :proxies-load-error="proxiesLoadError" :groups="groups" @retry-proxies="retryProxyCatalog" @close="showCreate = false" @created="handleAccountsCreated" @start-pool="startPoolImport" />
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :proxies-loading="proxiesLoading" :proxies-load-error="proxiesLoadError" :groups="groups" @retry-proxies="retryProxyCatalog" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" @tested="reload" />
@@ -579,6 +584,7 @@
       :selected-types="selTypes"
       :target="bulkEditTarget ?? undefined"
       :filtered-preview="bulkEditFromFilters"
+      :direct-video-eligible="bulkDirectVideoOAuth"
       :proxies="proxies"
       :groups="groups"
       @close="showBulkEdit = false"
@@ -631,9 +637,11 @@
 </template>
 
 <script setup lang="ts">
+import UpstreamPools from '@/components/admin/operations/UpstreamPools.vue'
 import UpstreamCostGuardStatus from '@/components/account/UpstreamCostGuardStatus.vue'
 import { isValidAccountCostMultiplier } from '@/utils/accountCost'
-import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -652,7 +660,9 @@ import DataTable from '@/components/common/DataTable.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { isDirectVideoOAuth } from '@/utils/codexVideoRead'
 import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
@@ -773,6 +783,8 @@ const handleConfigureNewAPIUpstream = (account: Account) => {
     newAPIConfigAccount.value = account
   }
 }
+const route = useRoute()
+const showUpstreamPools = ref(false)
 const showCreate = ref(false)
 const showEdit = ref(false)
 const showSync = ref(false)
@@ -836,6 +848,13 @@ watch([showCreate, showEdit, showBulkEdit], (open: boolean[], wasOpen: boolean[]
 })
 // Batch creation can partially succeed and keep the dialog open for the
 // remaining items, so refresh counts on every successful creation too.
+const upstreamPools = ref<InstanceType<typeof UpstreamPools> | null>(null)
+async function startPoolImport(seed: Parameters<InstanceType<typeof UpstreamPools>['startImport']>[0]) {
+  showUpstreamPools.value = true
+  await nextTick()
+  if (upstreamPools.value?.startImport(seed)) showCreate.value = false
+}
+
 const handleAccountsCreated = (): void => {
   void reload()
   void loadProxies()
@@ -1479,6 +1498,7 @@ const {
 
 const selectingAllResults = ref(false)
 const selectedAllResultIDs = ref<Set<number> | null>(null)
+const allResultsDirectVideoOAuth = ref(false)
 const selectionRequestVersion = ref(0)
 const allResultsSelected = computed(() => {
   const snapshot = selectedAllResultIDs.value
@@ -1490,6 +1510,7 @@ const clearSelection = () => {
   selectionRequestVersion.value++
   selectingAllResults.value = false
   selectedAllResultIDs.value = null
+  allResultsDirectVideoOAuth.value = false
   clearSelectedIds()
 }
 
@@ -2703,14 +2724,17 @@ const handleSelectAllResults = async () => {
   const filters = buildBulkEditFilterSnapshot()
   selectingAllResults.value = true
   try {
-    const ids = await fetchAllAccountIds(
-      (page, pageSize, requestFilters) => adminAPI.accounts.list(page, pageSize, requestFilters),
-      filters
-    )
+    let directOAuth = true
+    const ids = await fetchAllAccountIds(async (page, pageSize, requestFilters) => {
+      const result = await adminAPI.accounts.list(page, pageSize, requestFilters)
+      directOAuth = directOAuth && result.items.every(isDirectVideoOAuth)
+      return result
+    }, filters)
     if (requestVersion !== selectionRequestVersion.value) return
 
     setSelectedIds(ids)
     selectedAllResultIDs.value = new Set(ids)
+    allResultsDirectVideoOAuth.value = directOAuth
   } catch (error) {
     if (requestVersion !== selectionRequestVersion.value) return
     console.error('Failed to select all account results:', error)
@@ -2728,7 +2752,12 @@ const collectSelectionMetadata = (rows: Account[]) => {
   return { selectedPlatforms, selectedTypes }
 }
 
+const bulkDirectVideoOAuth = ref(false)
 const openBulkEditSelected = () => {
+  const rows = accounts.value.filter(row => isSelected(row.id))
+  // A partial page cannot establish the identity of every selected account.
+  const covered = rows.length === selIds.value.length || (allResultsSelected.value && allResultsDirectVideoOAuth.value)
+  bulkDirectVideoOAuth.value = covered && rows.every(isDirectVideoOAuth)
   bulkEditFromFilters.value = false
   bulkEditTarget.value = {
     mode: 'selected',
@@ -2766,6 +2795,7 @@ const openBulkEditFiltered = async () => {
       return
     }
     bulkEditFromFilters.value = true
+    bulkDirectVideoOAuth.value = rows.length === accountIds.length && rows.every(isDirectVideoOAuth)
     const { selectedPlatforms, selectedTypes } = collectSelectionMetadata(rows)
     bulkEditTarget.value = {
       mode: 'selected',
@@ -2930,6 +2960,10 @@ const upstreamGroupSource = (account: AccountListItem) => JSON.stringify({
   platform: account.platform, type: account.type, proxy_id: account.proxy_id ?? null,
   credentials: account.credentials
 })
+const handleAccountError = ({ id, message }: { id: number; message: string }) => {
+  const account = accounts.value.find(item => item.id === id)
+  if (account) handleAccountUpdated({ ...account, status: 'error', schedulable: false, error_message: message })
+}
 const syncUpstreamGroup = async (account: AccountListItem) => {
   if (syncingUpstreamGroup.has(account.id)) return
   const original = { name: account.name, notes: account.notes, source: upstreamGroupSource(account) }
@@ -3270,6 +3304,7 @@ onMounted(async () => {
     }
   }
 
+  if (route?.query?.account_id || route?.query?.pool_id) showUpstreamPools.value = true
   load()
   void loadPerformanceErrorThreshold()
   loadUpstreamBillingProbeGlobalState()

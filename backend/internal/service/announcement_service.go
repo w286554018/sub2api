@@ -33,25 +33,29 @@ func NewAnnouncementService(
 }
 
 type CreateAnnouncementInput struct {
-	Title      string
-	Content    string
-	Status     string
-	NotifyMode string
-	Targeting  AnnouncementTargeting
-	StartsAt   *time.Time
-	EndsAt     *time.Time
-	ActorID    *int64 // 管理员用户ID
+	SubsiteID    *int64
+	Title        string
+	Content      string
+	Status       string
+	NotifyMode   string
+	ShowInHeader bool
+	Targeting    AnnouncementTargeting
+	StartsAt     *time.Time
+	EndsAt       *time.Time
+	ActorID      *int64 // 管理员用户ID
 }
 
 type UpdateAnnouncementInput struct {
-	Title      *string
-	Content    *string
-	Status     *string
-	NotifyMode *string
-	Targeting  *AnnouncementTargeting
-	StartsAt   **time.Time
-	EndsAt     **time.Time
-	ActorID    *int64 // 管理员用户ID
+	SubsiteID    *int64
+	Title        *string
+	Content      *string
+	Status       *string
+	NotifyMode   *string
+	ShowInHeader *bool
+	Targeting    *AnnouncementTargeting
+	StartsAt     **time.Time
+	EndsAt       **time.Time
+	ActorID      *int64 // 管理员用户ID
 }
 
 type UserAnnouncement struct {
@@ -98,6 +102,12 @@ func (s *AnnouncementService) Create(ctx context.Context, input *CreateAnnouncem
 	if err != nil {
 		return nil, err
 	}
+	if input.SubsiteID != nil {
+		if *input.SubsiteID <= 0 || targeting.IncludeSubsites || len(targeting.AnyOf) != 0 {
+			return nil, ErrAnnouncementInvalidTarget
+		}
+		targeting.SubsiteID = input.SubsiteID
+	}
 
 	notifyMode := strings.TrimSpace(input.NotifyMode)
 	if notifyMode == "" {
@@ -114,13 +124,14 @@ func (s *AnnouncementService) Create(ctx context.Context, input *CreateAnnouncem
 	}
 
 	a := &Announcement{
-		Title:      title,
-		Content:    content,
-		Status:     status,
-		NotifyMode: notifyMode,
-		Targeting:  targeting,
-		StartsAt:   input.StartsAt,
-		EndsAt:     input.EndsAt,
+		Title:        title,
+		Content:      content,
+		Status:       status,
+		NotifyMode:   notifyMode,
+		ShowInHeader: input.ShowInHeader,
+		Targeting:    targeting,
+		StartsAt:     input.StartsAt,
+		EndsAt:       input.EndsAt,
 	}
 	if input.ActorID != nil && *input.ActorID > 0 {
 		a.CreatedBy = input.ActorID
@@ -143,7 +154,7 @@ func (s *AnnouncementService) Update(ctx context.Context, id int64, input *Updat
 		return nil, ErrAnnouncementInvalidSchedule
 	}
 
-	a, err := s.announcementRepo.GetByID(ctx, id)
+	a, err := s.getForManagement(ctx, id, input.SubsiteID)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +189,14 @@ func (s *AnnouncementService) Update(ctx context.Context, id int64, input *Updat
 		a.NotifyMode = notifyMode
 	}
 
+	if input.ShowInHeader != nil {
+		a.ShowInHeader = *input.ShowInHeader
+	}
+
 	if input.Targeting != nil {
+		if input.SubsiteID != nil {
+			return nil, ErrAnnouncementInvalidTarget
+		}
 		targeting, err := domain.AnnouncementTargeting(*input.Targeting).NormalizeAndValidate()
 		if err != nil {
 			return nil, err
@@ -209,19 +227,40 @@ func (s *AnnouncementService) Update(ctx context.Context, id int64, input *Updat
 	return a, nil
 }
 
-func (s *AnnouncementService) Delete(ctx context.Context, id int64) error {
-	if err := s.announcementRepo.Delete(ctx, id); err != nil {
+func (s *AnnouncementService) Delete(ctx context.Context, id int64, subsiteID *int64) error {
+	if err := s.announcementRepo.Delete(ctx, id, subsiteID); err != nil {
 		return fmt.Errorf("delete announcement: %w", err)
 	}
 	return nil
 }
 
 func (s *AnnouncementService) GetByID(ctx context.Context, id int64) (*Announcement, error) {
-	return s.announcementRepo.GetByID(ctx, id)
+	return s.getForManagement(ctx, id, nil)
+}
+
+func (s *AnnouncementService) getForManagement(ctx context.Context, id int64, subsiteID *int64) (*Announcement, error) {
+	a, err := s.announcementRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !sameAnnouncementSite(a.Targeting.SubsiteID, subsiteID) {
+		return nil, ErrAnnouncementNotFound
+	}
+	return a, nil
+}
+
+func sameAnnouncementSite(owner, site *int64) bool {
+	return owner == nil && site == nil || owner != nil && site != nil && *owner == *site
 }
 
 func (s *AnnouncementService) List(ctx context.Context, params pagination.PaginationParams, filters AnnouncementListFilters) ([]Announcement, *pagination.PaginationResult, error) {
 	return s.announcementRepo.List(ctx, params, filters)
+}
+
+func announcementMatchesUser(a *Announcement, user *User, groups map[int64]struct{}) bool {
+	shared := a.Targeting.SubsiteID == nil && a.Targeting.IncludeSubsites
+	return (shared || sameAnnouncementSite(a.Targeting.SubsiteID, user.SubsiteID)) &&
+		a.Targeting.Matches(user.ID, user.Balance, groups)
 }
 
 func (s *AnnouncementService) ListForUser(ctx context.Context, userID int64, unreadOnly bool) ([]UserAnnouncement, error) {
@@ -230,6 +269,9 @@ func (s *AnnouncementService) ListForUser(ctx context.Context, userID int64, unr
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 
+	if err := CheckSubsiteUser(ctx, user); err != nil {
+		return nil, err
+	}
 	activeSubs, err := s.userSubRepo.ListActiveByUserID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list active subscriptions: %w", err)
@@ -240,7 +282,7 @@ func (s *AnnouncementService) ListForUser(ctx context.Context, userID int64, unr
 	}
 
 	now := time.Now()
-	anns, err := s.announcementRepo.ListActive(ctx, now)
+	anns, err := s.announcementRepo.ListActive(ctx, now, user.SubsiteID)
 	if err != nil {
 		return nil, fmt.Errorf("list active announcements: %w", err)
 	}
@@ -252,7 +294,7 @@ func (s *AnnouncementService) ListForUser(ctx context.Context, userID int64, unr
 		if !a.IsActiveAt(now) {
 			continue
 		}
-		if !a.Targeting.Matches(userID, user.Balance, activeGroupIDs) {
+		if !announcementMatchesUser(&a, user, activeGroupIDs) {
 			continue
 		}
 		visible = append(visible, a)
@@ -305,6 +347,9 @@ func (s *AnnouncementService) MarkRead(ctx context.Context, userID, announcement
 		return fmt.Errorf("get user: %w", err)
 	}
 
+	if err := CheckSubsiteUser(ctx, user); err != nil {
+		return err
+	}
 	a, err := s.announcementRepo.GetByID(ctx, announcementID)
 	if err != nil {
 		return err
@@ -324,7 +369,7 @@ func (s *AnnouncementService) MarkRead(ctx context.Context, userID, announcement
 		activeGroupIDs[activeSubs[i].GroupID] = struct{}{}
 	}
 
-	if !a.Targeting.Matches(userID, user.Balance, activeGroupIDs) {
+	if !announcementMatchesUser(a, user, activeGroupIDs) {
 		return ErrAnnouncementNotFound
 	}
 
@@ -340,7 +385,7 @@ func (s *AnnouncementService) ListUserReadStatus(
 	params pagination.PaginationParams,
 	search string,
 ) ([]AnnouncementUserReadStatus, *pagination.PaginationResult, error) {
-	ann, err := s.announcementRepo.GetByID(ctx, announcementID)
+	ann, err := s.GetByID(ctx, announcementID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -392,7 +437,7 @@ func (s *AnnouncementService) ListUserReadStatus(
 			Email:    u.Email,
 			Username: u.Username,
 			Balance:  u.Balance,
-			Eligible: domain.AnnouncementTargeting(ann.Targeting).Matches(u.ID, u.Balance, activeGroupIDs),
+			Eligible: announcementMatchesUser(ann, &u, activeGroupIDs),
 			ReadAt:   ptr,
 		})
 	}

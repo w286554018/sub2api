@@ -118,11 +118,11 @@ func (u *gatewayTestTransport) DoWithTLS(req *http.Request, proxy string, id int
 
 func newGatewayTestRouter(repo *gatewayTestAccounts, cfg *config.Config) (*gin.Engine, *gatewayTestTransport) {
 	upstream := &gatewayTestTransport{HTTPUpstream: repository.NewHTTPUpstream(cfg), seen: make(chan gatewayTestEgress, 16)}
-	svc := service.NewAccountTestService(repo, nil, nil, nil, nil, upstream, cfg, nil)
+	svc := service.NewAccountTestService(repo, nil, nil, nil, nil, nil, upstream, cfg, nil)
 	// A nonnil recovery service makes success exercise the handler's observation
 	// boundary too; attempting ordinary health recovery here would dereference
 	// its deliberately absent persistence dependencies.
-	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, &service.RateLimitService{}, nil, svc, nil, nil, nil, nil, nil)
+	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, &service.RateLimitService{}, nil, svc, nil, nil, nil, nil, nil)
 	router := gin.New()
 	router.POST("/api/v1/admin/accounts/:id/test", h.Test)
 	return router, upstream

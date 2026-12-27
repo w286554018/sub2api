@@ -209,6 +209,7 @@ type AccountBulkUpdate struct {
 
 // CreateAccountRequest 创建账号请求
 type CreateAccountRequest struct {
+	StreamOnly         bool           `json:"stream_only"`
 	Name               string         `json:"name"`
 	Notes              *string        `json:"notes"`
 	Platform           string         `json:"platform"`
@@ -225,6 +226,7 @@ type CreateAccountRequest struct {
 
 // UpdateAccountRequest 更新账号请求
 type UpdateAccountRequest struct {
+	StreamOnly         *bool           `json:"stream_only"`
 	Name               *string         `json:"name"`
 	Notes              *string         `json:"notes"`
 	Credentials        *map[string]any `json:"credentials"`
@@ -286,6 +288,7 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 		Notes:       normalizeAccountNotes(req.Notes),
 		Platform:    req.Platform,
 		Type:        req.Type,
+		StreamOnly:  req.StreamOnly,
 		Credentials: SanitizeStoredCredentials(req.Platform, req.Credentials),
 		Extra:       prepareCodexFingerprintExtraForCreate(req.Platform, req.Type, req.Extra),
 		ProxyID:     req.ProxyID,

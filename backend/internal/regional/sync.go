@@ -245,7 +245,8 @@ func writeAtomic(path string, wire []byte) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		// Windows does not support syncing a directory handle through os.File.Sync.
+		// Windows cannot flush a directory handle through os.File.Sync. The
+		// snapshot file itself has already been synced before its atomic rename.
 		return nil
 	}
 	d, err := os.Open(dir)

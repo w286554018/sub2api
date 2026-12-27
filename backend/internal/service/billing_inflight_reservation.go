@@ -132,6 +132,11 @@ func (r *InflightReservation) HoldUntilExpiry() {
 	}
 }
 
+// Uncertain reports metering uncertainty that must retain its funding fence.
+func (r *InflightReservation) Uncertain() bool {
+	return r != nil && r.holdUntilExpiry.Load()
+}
+
 // Release 立即释放预留（幂等），不论引用计数。
 func (r *InflightReservation) Release() {
 	if r == nil {
@@ -412,6 +417,8 @@ type InflightEstimateRequest struct {
 	// 音频：模式（tts/stt/realtime）与计量单位（百万字符/小时/分钟）。
 	AudioMode  string
 	AudioUnits float64
+	// Custom is what a request of a custom interface is expected to use.
+	Custom *CustomAPIMeter
 	// Standalone DeepSeek tools have fixed billing models and whole-unit estimates.
 	DeepseekTool *DeepseekToolsUsage
 }
@@ -605,6 +612,13 @@ func validCost(v float64) bool { return v > 0 && !math.IsNaN(v) && !math.IsInf(v
 
 // estimateOne 估算单个候选计费模型（未乘倍率的 token 部分与按次部分分开返回，便于套用不同倍率）。
 func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, model string, req InflightEstimateRequest, textRate, imageRate float64) float64 {
+	if req.Custom.countsUnits() && d.billing != nil {
+		cost, _, err := customAPICost(ctx, d.billing, d.resolver, apiKey, []string{model}, *req.Custom, UsageTokens{}, textRate, inflightPricingAt(ctx))
+		if err != nil || !validCost(cost.ActualCost) {
+			return 0
+		}
+		return cost.ActualCost
+	}
 	cfg := inflightReservationCfg(d.cfg)
 	units := req.Units
 	if units <= 0 {
@@ -637,6 +651,9 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			effectiveTier = "priority"
 		}
 	}
+	if effectiveTier == "ultrafast" && apiKey != nil && apiKey.Group != nil && apiKey.Group.FreeOpenAIUltrafast {
+		effectiveTier = ""
+	}
 	useUnifiedTurnPricing := req.Turns > 1 || req.ExtraTurnBodyBytes > 0 || effectiveTier != "" || req.ReasoningEffort != ""
 	pricingAt := inflightPricingAt(ctx)
 	tokenCostForTurn := func(inTok, outTok int) float64 {
@@ -651,8 +668,13 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		if pricing != nil {
 			baseCost = (float64(inTok)*pricing.InputPricePerToken + float64(outTok)*pricing.OutputPricePerToken) * textRate * resolvedChannelTimeMultiplier(resolved, pricingAt)
 		}
-		if useUnifiedTurnPricing && d.billing != nil {
-			best := baseCost
+		// Price rules own the amount, which can be below the base prices.
+		ruled := pricing != nil && pricing.operatorRule != nil
+		if (useUnifiedTurnPricing || ruled) && d.billing != nil {
+			best, priced := baseCost, false
+			if ruled {
+				best = 0
+			}
 			evalEffort := func(effort string) {
 				costInput := CostInput{
 					Ctx:             ctx,
@@ -670,13 +692,18 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 					costInput.GroupID = &apiKey.Group.ID
 					costInput.Group = apiKey.Group
 				}
-				if b, err := d.billing.CalculateCostUnified(costInput); err == nil && b != nil && validCost(b.ActualCost) && b.ActualCost > best {
+				b, err := d.billing.CalculateCostUnified(costInput)
+				priced = priced || err == nil && b != nil
+				if err == nil && b != nil && validCost(b.ActualCost) && b.ActualCost > best {
 					best = b.ActualCost
 				}
 			}
 			evalEffort(req.ReasoningEffort)
 			if strings.EqualFold(req.ReasoningEffort, "max") {
 				evalEffort("xhigh")
+			}
+			if !priced {
+				return baseCost
 			}
 			return best
 		}
@@ -717,7 +744,11 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		}
 		if d.billing != nil {
 			cfgImg := imagePriceConfigFromAPIKey(apiKey)
-			for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
+			tiers := []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+			if (cfgImg != nil && cfgImg.Price8K != nil) || isGeminiNanoBanana3Model(model) {
+				tiers = append(tiers, ImageBillingSize8K)
+			}
+			for _, tier := range tiers {
 				if b := d.billing.CalculateImageCost(model, tier, units, cfgImg, imageRate); b != nil && b.ActualCost > cost {
 					cost = b.ActualCost
 				}

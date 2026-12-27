@@ -82,6 +82,15 @@
         ></textarea>
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="input-label">{{ t('admin.accounts.streamOnly') }}</label>
+          <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.accountAntiDistillation" :user-id="authStore.user?.id" />
+          <p class="input-hint">{{ t('admin.accounts.streamOnlyHint') }}</p>
+        </div>
+        <Toggle data-testid="edit-stream-only" :aria-label="t('admin.accounts.streamOnly')" v-model="form.stream_only" />
+      </div>
+      <AccountAntiDistillationSettings :account-id="editingAccount.id" :user-id="authStore.user?.id" :active="show" />
 
       <OpenAIAuthConnections v-if="editingAccount.platform === 'openai' && editingAccount.type === 'oauth' && !isSparkShadow"
         :account-id="editingAccount.id" :account-type="editingAccount.type" :active="show" />
@@ -2382,10 +2391,17 @@
         </div>
         <OpenAIProxySettings v-if="openaiProxySupported"
           v-model:mode="openaiProxyMode" v-model:single-proxy-id="form.proxy_id" v-model:proxy-ids="openaiProxyIds"
-          :proxies="proxies" :loading="proxiesLoading" :load-error="proxiesLoadError" :current-account-id="editingAccount.id"
+          :proxies="proxyOptions" :native-ipv6="nativeIpv6" :loading="proxiesLoading" :load-error="proxiesLoadError" :current-account-id="editingAccount.id"
           :user-id="authStore.user?.id" @retry="emit('retry-proxies')" />
-        <ProxySelector v-else v-model="form.proxy_id" :proxies="proxies" />
+        <ProxySelector v-else v-model="form.proxy_id" :proxies="proxyOptions" :native-ipv6="nativeIpv6" />
       </div>
+
+      <UpstreamRoutesEditor
+        v-if="supportsUpstreamRoutes(editingAccount.platform, editingAccount.type)"
+        v-model="upstreamRoutes"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+        :user-id="authStore.user?.id"
+      />
 
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
@@ -2837,66 +2853,6 @@
         </label>
       </div>
 
-      <!-- OpenAI Codex server-side video_read bridge policy (direct OAuth only) -->
-      <div
-        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth' && !isSparkShadow"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <div class="overflow-hidden rounded-lg border border-indigo-100 bg-indigo-50/60 shadow-sm dark:border-indigo-900/50 dark:bg-indigo-950/20">
-          <div class="flex items-start gap-3 px-4 py-3">
-            <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white text-indigo-600 shadow-sm ring-1 ring-indigo-100 dark:bg-dark-800 dark:text-indigo-300 dark:ring-indigo-900/60">
-              <Icon name="play" size="sm" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <label class="input-label mb-0">{{ t('admin.accounts.openai.codexVideoReadBridge') }}</label>
-                <span
-                  class="rounded-full px-2 py-0.5 text-[11px] font-medium"
-                  :class="codexVideoReadBridgeBadgeClass"
-                >
-                  {{ codexVideoReadBridgeBadgeLabel }}
-                </span>
-              </div>
-              <p class="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
-                {{ t('admin.accounts.openai.codexVideoReadBridgeDesc') }}
-              </p>
-            </div>
-          </div>
-          <div class="border-t border-indigo-100 bg-white/70 p-2 dark:border-indigo-900/50 dark:bg-dark-800/70">
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <button
-                v-for="option in codexVideoReadBridgeOptions"
-                :key="option.value"
-                type="button"
-                :data-testid="`codex-video-read-bridge-${option.value}`"
-                @click="codexVideoReadBridgeMode = option.value"
-                :class="[
-                  'group flex min-h-[62px] min-w-0 items-start gap-2 rounded-md border px-3 py-2 text-left transition-all',
-                  codexVideoReadBridgeMode === option.value
-                    ? option.selectedCardClass
-                    : 'border-transparent bg-transparent text-slate-600 hover:border-gray-200 hover:bg-gray-50 dark:text-slate-300 dark:hover:border-dark-500 dark:hover:bg-dark-700'
-                ]"
-              >
-                <span
-                  :class="[
-                    'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors',
-                    codexVideoReadBridgeMode === option.value
-                      ? option.selectedDotClass
-                      : 'border-gray-300 text-transparent group-hover:border-gray-400 dark:border-dark-500'
-                  ]"
-                >
-                  <Icon name="check" size="xs" :stroke-width="2" />
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block break-words text-sm font-medium">{{ option.label }}</span>
-                  <span class="mt-0.5 block break-words text-xs leading-4 text-slate-500 dark:text-slate-400">{{ option.description }}</span>
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <!-- OpenAI WS Mode（off/ctx_pool/passthrough/http_bridge/ws_bridge） -->
       <div
         v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
@@ -2940,16 +2896,20 @@
         v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <div class="flex items-center justify-between gap-4">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.openai.responsesMode') }}</label>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="input-label mb-0">{{ t('admin.accounts.openai.responsesMode') }}</span>
+              <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.openaiFollowInbound" :user-id="authStore.user?.id" />
+            </div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.openai.responsesModeDesc') }}
             </p>
           </div>
-          <div class="w-56">
+          <div class="w-full sm:w-64 sm:shrink-0">
             <Select
               v-model="openAIResponsesMode"
+              :aria-label="t('admin.accounts.openai.responsesMode')"
               :options="openAIResponsesModeOptions"
               :disabled="!openAITextGenerationCapabilityEnabled"
               data-testid="openai-responses-mode-select"
@@ -2969,6 +2929,7 @@
         >
           {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
         </div>
+        <OpenAIAzureResponseHeaders v-model="openAIAzureHeaders" :user-id="authStore.user?.id" />
         <div>
           <label class="input-label mb-2 block">{{ t('admin.accounts.openai.endpointCapabilities') }}</label>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -3512,6 +3473,54 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
+      <div
+        v-if="editingAccount?.platform === 'openai' && editingAccount.type === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label
+              id="edit-openai-ignore-default-service-tier-downgrade-label"
+              class="input-label mb-0"
+            >
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+            role="switch"
+            aria-labelledby="edit-openai-ignore-default-service-tier-downgrade-label"
+            :disabled="!isCustomOpenAIBaseUrl(editBaseUrl)"
+            :aria-checked="ignoreDefaultTierDowngrade"
+            @click="openAIIgnoreDefaultServiceTierDowngradeEnabled = !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+              ignoreDefaultTierDowngrade ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                ignoreDefaultTierDowngrade ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(editBaseUrl) && !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >
+          {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}
+        </p>
+      </div>
+
       <div
         v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -3628,6 +3637,18 @@
           </button>
         </div>
       </div>
+
+      <CodexVideoReadSettings
+        v-if="showVideoSettings"
+        :key="editingAccount?.id"
+        :account="editingAccount"
+        :connection-changed="platformChanged || !!editApiKey.trim() || billingBaseUrl !== savedBillingBaseUrl || form.proxy_id !== editingAccount?.proxy_id"
+        :user-id="authStore.user?.id"
+        :api-key="editingAccount?.type === 'apikey'"
+        v-model:mode="videoMode"
+        v-model:audio="videoAudio"
+        scope="edit"
+      />
 
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
@@ -4355,7 +4376,7 @@
         <button
           type="submit"
           form="edit-account-form"
-          :disabled="submitting"
+          :disabled="submitting || nativeIpv6?.allocating"
           class="btn btn-primary"
           data-tour="account-form-submit"
         >
@@ -4428,6 +4449,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import GatewayAccountFields from './GatewayAccountFields.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import OpenAIAzureResponseHeaders from './OpenAIAzureResponseHeaders.vue'
 import ProbePenaltySettings from './ProbePenaltySettings.vue'
 import OpenAIProxySettings from '@/components/account/OpenAIProxySettings.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
@@ -4468,8 +4490,12 @@ import {
   type LeonardoImageLimitsForm
 } from '@/utils/leonardoImageLimits'
 import { FISH_MAX_QUALITY_VALUES, applyFishMaxQualityToExtra, fishMaxQualityFromExtra } from '@/utils/fishImageLimits'
+import CodexVideoReadSettings from '@/components/account/CodexVideoReadSettings.vue'
+import { type VideoAudioMode, videoAudioSetting, videoAudioMode, type VideoReadMode, accountVideoReadMode, isVideoOAuthIdentity, writeVideoReadMode } from '@/utils/codexVideoRead'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
+import UpstreamRoutesEditor from '@/components/account/UpstreamRoutesEditor.vue'
+import { UPSTREAM_ROUTES_EXTRA_KEY, buildUpstreamRoutes, findUpstreamRouteProblem, readUpstreamRoutes, supportsUpstreamRoutes, type UpstreamRouteRow } from '@/utils/upstreamRoutes'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
@@ -4479,12 +4505,16 @@ import {
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
 import Toggle from '@/components/common/Toggle.vue'
+import AccountAntiDistillationSettings from '@/components/account/AccountAntiDistillationSettings.vue'
 import PoolErrorGuardFields from './PoolErrorGuardFields.vue'
 import { readPoolErrorGuard, validPoolErrorGuard, applyPoolErrorGuard } from '@/utils/poolErrorGuard'
 import AccountRpmSettings from '@/components/account/AccountRpmSettings.vue'
 import { applyAccountRPMSettings } from '@/components/account/accountRpm'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import { useAccountProxies } from '@/composables/useAccountProxies'
+import { useCustomApiOptions } from '@/composables/useCustomApiOptions'
+import { normalizeCapabilities, readCapabilities } from '@/utils/openaiCapabilities'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import GatewayModelSettings from '@/components/account/GatewayModelSettings.vue'
@@ -4626,6 +4656,7 @@ const { t } = useI18n()
 const siwcEnabled = ref(false)
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const { proxyOptions, nativeIpv6 } = useAccountProxies(props)
 const gatewayKind = ref<'sub2api' | 'new_api'>('sub2api')
 const globalBpsEnabled = computed(() => appStore.cachedPublicSettings?.excel_bps_enabled !== false)
 const globalPrismEnabled = computed(() => appStore.cachedPublicSettings?.prism_browser_enabled === true)
@@ -5337,7 +5368,7 @@ const autoResetCredit5hSelected = ref(true)
 const autoResetCredit7dSelected = ref(true)
 const autoResetCredit5hThreshold = ref(100)
 const autoResetCredit7dThreshold = ref(100)
-const isValidAutoResetThreshold = (value: number) => Number.isFinite(value) && value >= 0.1 && value <= 100
+const isValidAutoResetThreshold = (value: number) => value === 0 || (Number.isFinite(value) && value >= 0.1 && value <= 100)
 const upstreamGroupSyncEnabled = ref(false)
 function setUpstreamGroupSync(enabled: boolean) {
   upstreamGroupSyncEnabled.value = enabled
@@ -5348,6 +5379,7 @@ const upstreamBillingRateSyncEnabled = ref(false)
 const isNewAPIUpstream = computed(() => editingAccount.value?.extra?.upstream_billing_provider === 'new_api')
 const mixedScheduling = ref(false) // For antigravity accounts: enable mixed scheduling
 // 上游ID：直接上游声明请求标识的响应头名，留空不记录。
+const upstreamRoutes = ref<UpstreamRouteRow[]>([])
 const upstreamRequestIdHeader = ref('')
 const readUpstreamRequestIdHeader = (extra: unknown): string => {
   const value = (extra as Record<string, unknown> | undefined)?.upstream_request_id_header
@@ -5512,6 +5544,7 @@ const ignoreDefaultTierDowngrade = computed<boolean>(() =>
 // 存于 credentials.plan_type;'' 表示清空/自动识别
 const editPlanType = ref<string>('')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
+const openAIAzureHeaders = ref(false)
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
@@ -5540,13 +5573,18 @@ const normalizeIQCheckInterval = (value: number | ''): number => {
 const codexCLIOnlyAppServerEnabled = ref(false)
 const codexTelemetryEnabled = ref(false)
 const codexRequestCompressionEnabled = ref(false)
+const videoMode = ref<VideoReadMode>('inherit')
+const videoAudio = ref<VideoAudioMode>('frames')
+const showVideoSettings = computed(() => !!editingAccount.value && (
+  (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'apikey' && editingAccount.value.parent_account_id == null) ||
+  (isVideoOAuthIdentity(editingAccount.value) && !openaiPassthroughEnabled.value && !siwcEnabled.value && !prismBrowserEnabled.value && !excelBPSEnabled.value)
+))
+
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 const codexFingerprintConvergenceEnabled = ref(false)
 type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
 const codexImageToolMode = ref<CodexImageToolMode>('inherit')
-type CodexVideoReadBridgeMode = 'inherit' | 'enabled' | 'disabled'
-const codexVideoReadBridgeMode = ref<CodexVideoReadBridgeMode>('inherit')
 type AnthropicAPIKeyAuthScheme = 'x_api_key' | 'authorization_bearer'
 const anthropicPassthroughEnabled = ref(false)
 const anthropicStripClaudeCodeIdentityEnabled = ref(false)
@@ -5685,55 +5723,6 @@ const codexImageToolBadgeClass = computed(() => {
       return 'bg-slate-100 text-slate-600 dark:bg-dark-600 dark:text-slate-300'
   }
 })
-const codexVideoReadBridgeOptions = computed<Array<{
-  value: CodexVideoReadBridgeMode
-  label: string
-  description: string
-  selectedCardClass: string
-  selectedDotClass: string
-}>>(() => [
-  {
-    value: 'inherit',
-    label: t('admin.accounts.openai.codexVideoReadBridgeInherit'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeInheritDesc'),
-    selectedCardClass: 'border-indigo-300 bg-indigo-50 text-indigo-900 shadow-sm ring-1 ring-indigo-200 dark:border-indigo-700 dark:bg-indigo-900/25 dark:text-indigo-100 dark:ring-indigo-800',
-    selectedDotClass: 'border-indigo-500 bg-indigo-500 text-white'
-  },
-  {
-    value: 'enabled',
-    label: t('admin.accounts.openai.codexVideoReadBridgeEnabled'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeEnabledDesc'),
-    selectedCardClass: 'border-emerald-300 bg-emerald-50 text-emerald-900 shadow-sm ring-1 ring-emerald-200 dark:border-emerald-700 dark:bg-emerald-900/25 dark:text-emerald-100 dark:ring-emerald-800',
-    selectedDotClass: 'border-emerald-500 bg-emerald-500 text-white'
-  },
-  {
-    value: 'disabled',
-    label: t('admin.accounts.openai.codexVideoReadBridgeDisabled'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeDisabledDesc'),
-    selectedCardClass: 'border-amber-300 bg-amber-50 text-amber-900 shadow-sm ring-1 ring-amber-200 dark:border-amber-700 dark:bg-amber-900/25 dark:text-amber-100 dark:ring-amber-800',
-    selectedDotClass: 'border-amber-500 bg-amber-500 text-white'
-  }
-])
-const codexVideoReadBridgeBadgeLabel = computed(() => {
-  switch (codexVideoReadBridgeMode.value) {
-    case 'enabled':
-      return t('admin.accounts.openai.codexVideoReadBridgeBadgeEnabled')
-    case 'disabled':
-      return t('admin.accounts.openai.codexVideoReadBridgeBadgeDisabled')
-    default:
-      return t('admin.accounts.openai.codexVideoReadBridgeBadgeInherit')
-  }
-})
-const codexVideoReadBridgeBadgeClass = computed(() => {
-  switch (codexVideoReadBridgeMode.value) {
-    case 'enabled':
-      return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-    case 'disabled':
-      return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-    default:
-      return 'bg-slate-100 text-slate-600 dark:bg-dark-600 dark:text-slate-300'
-  }
-})
 const openAICompactModeOptions = computed(() => [
   { value: 'auto', label: t('admin.accounts.openai.compactModeAuto') },
   { value: 'force_on', label: t('admin.accounts.openai.compactModeForceOn') },
@@ -5745,10 +5734,14 @@ const planTypeOptions = computed(() =>
 )
 const openAIResponsesModeOptions = computed(() => [
   { value: 'auto', label: t('admin.accounts.openai.responsesModeAuto') },
+  { value: 'follow_inbound', label: t('admin.accounts.openai.responsesModeFollowInbound') },
   { value: 'force_responses', label: t('admin.accounts.openai.responsesModeForceResponses') },
   { value: 'force_chat_completions', label: t('admin.accounts.openai.responsesModeForceChatCompletions') }
 ])
 const openAITextEndpointCapabilityLabel = computed(() => {
+  if (openAIResponsesMode.value === 'follow_inbound') {
+    return t('admin.accounts.openai.responsesModeFollowInbound')
+  }
   if (openAIResponsesMode.value === 'force_responses') {
     return t('admin.accounts.openai.capabilityResponses')
   }
@@ -5764,41 +5757,19 @@ const openAITextEndpointCapabilityLabel = computed(() => {
   }
   return t('admin.accounts.openai.capabilityTextAuto')
 })
+const customApis = useCustomApiOptions(computed(() => props.show && editingAccount.value?.platform === 'openai' && editingAccount.value?.type === 'apikey'))
 const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
   { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
   { value: 'seedance', label: 'Seedance (Ark)' },
-  { value: 'videos', label: 'OpenAI Videos' }
+  { value: 'videos', label: 'OpenAI Videos' },
+  ...customApis.withChosen(openAIEndpointCapabilities.value)
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
 )
 
-const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance', 'videos']
-  const selected = allowed.filter((value) => values.includes(value))
-  return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
-}
-
-const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): OpenAIEndpointCapability[] => {
-  const raw = credentials?.openai_capabilities
-  if (Array.isArray(raw)) {
-    return normalizeOpenAIEndpointCapabilities(
-      raw.filter((value): value is OpenAIEndpointCapability =>
-        value === 'chat_completions' || value === 'embeddings' || value === 'seedance' || value === 'videos'
-      )
-    )
-  }
-  if (raw !== null && typeof raw === 'object') {
-    const capabilityMap = raw as Record<string, unknown>
-    return normalizeOpenAIEndpointCapabilities(
-      openAIEndpointCapabilityOptions.value
-        .map((option) => option.value)
-        .filter((value) => capabilityMap[value] === true)
-    )
-  }
-  return ['chat_completions', 'embeddings']
-}
+const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>) => readCapabilities(credentials?.openai_capabilities)
 
 const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, event?: Event) => {
   if (openAIEndpointCapabilities.value.includes(capability)) {
@@ -5815,14 +5786,14 @@ const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, ev
     }
     return
   }
-  openAIEndpointCapabilities.value = normalizeOpenAIEndpointCapabilities([
+  openAIEndpointCapabilities.value = normalizeCapabilities([
     ...openAIEndpointCapabilities.value,
     capability
   ])
 }
 
 const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) => {
-  const capabilities = normalizeOpenAIEndpointCapabilities(openAIEndpointCapabilities.value)
+  const capabilities = normalizeCapabilities(openAIEndpointCapabilities.value)
   if (capabilities.length === 2 && capabilities.includes('chat_completions') && capabilities.includes('embeddings')) {
     delete credentials.openai_capabilities
     return
@@ -5830,7 +5801,7 @@ const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) =
   credentials.openai_capabilities = capabilities
 }
 const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
-  if (mode === 'force_responses' || mode === 'force_chat_completions') {
+  if (mode === 'force_responses' || mode === 'force_chat_completions' || mode === 'follow_inbound') {
     return mode
   }
   return 'auto'
@@ -5839,6 +5810,9 @@ const isOpenAIModelRestrictionDisabled = computed(() =>
   editingAccount.value?.platform === 'openai' && (copilotSDKEnabled.value || (openaiPassthroughEnabled.value && !openaiPassthroughModelFilterEnabled.value))
 )
 const openAIResponsesStatusKey = computed(() => {
+  if (openAIResponsesMode.value === 'follow_inbound') {
+    return 'admin.accounts.openai.responsesFollowInboundHint'
+  }
   if (openAIResponsesMode.value === 'force_responses') {
     return 'admin.accounts.openai.responsesStatusForcedResponses'
   }
@@ -5982,6 +5956,7 @@ const form = reactive({
   rate_multiplier: 1,
   group_rate_multiplier: 1,
   status: 'active' as 'active' | 'inactive' | 'error',
+  stream_only: false,
   group_ids: [] as number[],
   expires_at: null as number | null
 })
@@ -6124,6 +6099,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedChannelWarningRawMessage.value = ''
   mixedChannelWarningAction.value = null
   form.name = newAccount.name
+  form.stream_only = newAccount.stream_only ?? false
   form.notes = newAccount.notes || ''
   form.proxy_id = newAccount.proxy_id
   form.concurrency = newAccount.concurrency
@@ -6200,19 +6176,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
+	upstreamRoutes.value = readUpstreamRoutes(extra)
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
-	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
-	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
-	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
-	autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
-	autoResetCreditEnabled.value = extra?.auto_reset_credit_enabled === true
-	autoResetCredit5hSelected.value = extra?.auto_reset_credit_5h_disabled !== true
-	autoResetCredit7dSelected.value = extra?.auto_reset_credit_7d_disabled !== true
-	autoResetCredit5hThreshold.value =
-		typeof extra?.auto_reset_credit_5h_threshold === 'number' ? extra.auto_reset_credit_5h_threshold * 100 : 100
-	autoResetCredit7dThreshold.value =
-		typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
-	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
   upstreamGroupSyncEnabled.value =
     upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
   upstreamBillingRateSyncEnabled.value =
@@ -6268,11 +6233,14 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   iqCheckInterval.value = IQ_CHECK_DEFAULT_INTERVAL
   codexTelemetryEnabled.value = false
   codexRequestCompressionEnabled.value = false
+  videoMode.value = accountVideoReadMode(extra)
+  if (videoMode.value === 'auto' && editingAccount.value?.type !== 'apikey') videoMode.value = 'inherit'
+  if (editingAccount.value?.type === 'apikey' && videoMode.value === 'inherit') videoMode.value = 'disabled'
+  videoAudio.value = videoAudioMode(extra?.codex_video_read_audio)
   codexFingerprintMode.value = 'off'
   codexFingerprintConvergenceEnabled.value =
     canEditCodexFingerprintConvergence.value && extra?.codex_experimental_fingerprint_convergence === true
   codexImageToolMode.value = 'inherit'
-  codexVideoReadBridgeMode.value = 'inherit'
   anthropicPassthroughEnabled.value = false
   anthropicStripClaudeCodeIdentityEnabled.value = false
   cacheTtlBillingFromRequestEnabled.value = false
@@ -6339,6 +6307,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     iqCheckModel.value = typeof iqModel === 'string' ? iqModel : ''
     iqCheckInterval.value = typeof iqInterval === 'number' ? iqInterval : IQ_CHECK_DEFAULT_INTERVAL
     if (newAccount.type === 'apikey') {
+      openAIAzureHeaders.value = extra?.openai_azure_response_headers === true
       openAIResponsesMode.value = normalizeOpenAIResponsesMode(extra?.openai_responses_mode)
       openAIEndpointCapabilities.value = readOpenAIEndpointCapabilities(
         newAccount.credentials as Record<string, unknown> | undefined
@@ -6358,25 +6327,6 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       codexImageToolMode.value = 'disabled'
     }
     openaiOAuthWSSSEAcceleration.value = newAccount.type === 'oauth' && extra?.openai_oauth_ws_sse_acceleration === true
-    if (newAccount.type === 'oauth') {
-      const nestedOpenAIExtra =
-        extra?.openai && typeof extra.openai === 'object' && !Array.isArray(extra.openai)
-          ? (extra.openai as Record<string, unknown>)
-          : undefined
-      const codexVideoReadBridgeValue =
-        typeof extra?.codex_video_read_bridge === 'boolean'
-          ? extra.codex_video_read_bridge
-          : typeof extra?.codex_video_read_bridge_enabled === 'boolean'
-            ? extra.codex_video_read_bridge_enabled
-            : typeof nestedOpenAIExtra?.codex_video_read_bridge === 'boolean'
-              ? nestedOpenAIExtra.codex_video_read_bridge
-              : nestedOpenAIExtra?.codex_video_read_bridge_enabled
-      if (codexVideoReadBridgeValue === true) {
-        codexVideoReadBridgeMode.value = 'enabled'
-      } else if (codexVideoReadBridgeValue === false) {
-        codexVideoReadBridgeMode.value = 'disabled'
-      }
-    }
     openaiOAuthResponsesWebSocketV2Mode.value = resolveOpenAIWSModeFromExtra(extra, {
       modeKey: 'openai_oauth_responses_websockets_v2_mode',
       enabledKey: 'openai_oauth_responses_websockets_v2_enabled',
@@ -6655,7 +6605,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       newAccount.platform === 'kiro' && !isKiroRelayAccount(newAccount) ? { kiroDirect: true } : undefined
     )
     if (
-      newAccount.platform === 'ollama_cloud' &&
+      (newAccount.platform === 'ollama_cloud' || newAccount.platform === 'typesafe') &&
       allowedModels.value.length === 0 &&
       modelMappings.value.length === 0 &&
       Array.isArray((newAccount.extra as Record<string, unknown> | undefined)?.allowed_models)
@@ -7552,6 +7502,7 @@ const applyOpenAIAutoPauseExtra = (newExtra: Record<string, unknown>) => {
 }
 
 const handleSubmit = async () => {
+  if (nativeIpv6.value?.allocating) return
   if (poolModeEnabled.value && !validPoolErrorGuard(poolErrorGuard.value)) {
     appStore.showError(t('admin.accounts.poolErrorGuard.invalid'))
     return
@@ -8501,6 +8452,11 @@ const handleSubmit = async () => {
         } else {
           newExtra.openai_responses_mode = openAIResponsesMode.value
         }
+        if (openAIAzureHeaders.value) {
+          newExtra.openai_azure_response_headers = true
+        } else {
+          delete newExtra.openai_azure_response_headers
+        }
         if (openAIImagesUrlToB64JsonEnabled.value) {
           newExtra.images_url_to_b64_json = true
         } else {
@@ -8520,10 +8476,11 @@ const handleSubmit = async () => {
 			newExtra.auto_reset_credit_7d_disabled = !autoResetCredit7dSelected.value
 			const assignAutoResetThreshold = (
 				key: 'auto_reset_credit_5h_threshold' | 'auto_reset_credit_7d_threshold',
-				draft: number
+				draft: number,
+				selected: boolean
 			) => {
-				const saved = props.account?.extra?.[key]
-				if (isValidAutoResetThreshold(draft)) {
+				const saved = editingAccount.value?.extra?.[key]
+				if (selected && isValidAutoResetThreshold(draft)) {
 					newExtra[key] = draft / 100
 				} else if (typeof saved === 'number' && isValidAutoResetThreshold(saved * 100)) {
 					newExtra[key] = saved
@@ -8531,8 +8488,8 @@ const handleSubmit = async () => {
 					delete newExtra[key]
 				}
 			}
-			assignAutoResetThreshold('auto_reset_credit_5h_threshold', autoResetCredit5hThreshold.value)
-			assignAutoResetThreshold('auto_reset_credit_7d_threshold', autoResetCredit7dThreshold.value)
+			assignAutoResetThreshold('auto_reset_credit_5h_threshold', autoResetCredit5hThreshold.value, autoResetCredit5hSelected.value)
+			assignAutoResetThreshold('auto_reset_credit_7d_threshold', autoResetCredit7dThreshold.value, autoResetCredit7dSelected.value)
 		}
 		// 运行态只允许后端服务更新，账号编辑不得回写旧状态。
 		delete newExtra.codex_auto_reset_credit_state
@@ -8551,30 +8508,6 @@ const handleSubmit = async () => {
         default:
           delete newExtra.codex_image_generation_bridge
           delete newExtra.codex_image_generation_explicit_tool_policy
-      }
-
-      if (editingAccount.value.type === 'oauth' && !isSparkShadow.value) {
-        delete newExtra.codex_video_read_bridge_enabled
-        if (newExtra.openai && typeof newExtra.openai === 'object' && !Array.isArray(newExtra.openai)) {
-          const openaiExtra = { ...(newExtra.openai as Record<string, unknown>) }
-          delete openaiExtra.codex_video_read_bridge
-          delete openaiExtra.codex_video_read_bridge_enabled
-          if (Object.keys(openaiExtra).length > 0) {
-            newExtra.openai = openaiExtra
-          } else {
-            delete newExtra.openai
-          }
-        }
-        switch (codexVideoReadBridgeMode.value) {
-          case 'enabled':
-            newExtra.codex_video_read_bridge = true
-            break
-          case 'disabled':
-            newExtra.codex_video_read_bridge = false
-            break
-          default:
-            delete newExtra.codex_video_read_bridge
-        }
       }
 
       if (editingAccount.value.type === 'oauth' || editingAccount.value.type === 'setup-token') {
@@ -8608,6 +8541,13 @@ const handleSubmit = async () => {
         delete newExtra.codex_experimental_fingerprint_convergence
       }
 
+      if (showVideoSettings.value) {
+        if (editingAccount.value?.type === 'apikey' && videoMode.value === 'disabled') writeVideoReadMode(newExtra, 'inherit')
+        else writeVideoReadMode(newExtra, videoMode.value)
+        if (videoAudio.value !== 'frames' || 'codex_video_read_audio' in newExtra) {
+          newExtra.codex_video_read_audio = videoAudioSetting(videoAudio.value)
+        }
+      }
       // 指纹收敛模式：默认 off（不写入）；device/session/full 是显式 opt-in，
       // 必须落键，否则管理员的选择会被后端当作"未设置"而回落到 off（#5610）。
       if (editingAccount.value.type === 'oauth') {
@@ -8676,7 +8616,10 @@ const handleSubmit = async () => {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
         delete newExtra.upstream_billing_group_sync_enabled
-        if (props.account?.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
+        if (
+          (editingAccount.value.platform === 'ollama_cloud' || editingAccount.value.platform === 'typesafe') &&
+          !isOpenAIModelRestrictionDisabled.value
+        ) {
           // 编辑弹窗统一通过 credentials.model_mapping 维护模型限制；清理历史 extra.allowed_models，
           // 防止清空模型保存后被旧 extra.allowed_models 静默复活或绕过空清单拒绝。
           delete newExtra.allowed_models
@@ -8742,6 +8685,20 @@ const handleSubmit = async () => {
         delete newExtra.upstream_request_id_header
       }
       updatePayload.extra = newExtra
+    }
+
+    if (supportsUpstreamRoutes(editingAccount.value.platform, editingAccount.value.type)) {
+      const nextRoutes = buildUpstreamRoutes(upstreamRoutes.value)
+      if (JSON.stringify(nextRoutes) !== JSON.stringify(buildUpstreamRoutes(readUpstreamRoutes(editingAccount.value.extra)))) {
+        if (findUpstreamRouteProblem(upstreamRoutes.value)) {
+          appStore.showError(t('admin.accounts.upstreamRoutes.fixProblems'))
+          return
+        }
+        const newExtra = { ...((updatePayload.extra as Record<string, unknown>) || (editingAccount.value.extra as Record<string, unknown>) || {}) }
+        if (nextRoutes.length) newExtra[UPSTREAM_ROUTES_EXTRA_KEY] = nextRoutes
+        else delete newExtra[UPSTREAM_ROUTES_EXTRA_KEY]
+        updatePayload.extra = newExtra
+      }
     }
 
     if (updatePayload.extra && typeof updatePayload.extra === 'object') {

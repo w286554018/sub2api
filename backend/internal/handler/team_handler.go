@@ -239,12 +239,11 @@ func (h *TeamHandler) DissolveTeam(c *gin.Context) {
 }
 
 type teamWalletTransferRequest struct {
-	WaitForSettlement bool                     `json:"wait_for_settlement"`
-	Amount            float64                  `json:"amount" binding:"required"`
-	RefID             string                   `json:"ref_id"`
-	Note              string                   `json:"note"`
-	Password          string                   `json:"password"`
-	Verification      *teamVerificationRequest `json:"verification"`
+	Amount       float64                  `json:"amount" binding:"required"`
+	RefID        string                   `json:"ref_id"`
+	Note         string                   `json:"note"`
+	Password     string                   `json:"password"`
+	Verification *teamVerificationRequest `json:"verification"`
 }
 
 // DepositPreview handles GET /api/v1/teams/:id/wallet/deposit/preview.
@@ -286,11 +285,7 @@ func (h *TeamHandler) DepositToTeam(c *gin.Context) {
 	if !h.requireSensitiveVerification(c, userID, req.Verification, req.Password) {
 		return
 	}
-	deposit := h.teamService.DepositToTeam
-	if req.WaitForSettlement {
-		deposit = h.teamService.DepositAfterSettlement
-	}
-	res, err := deposit(c.Request.Context(), teamID, userID, req.Amount, req.RefID, req.Note)
+	res, err := h.teamService.DepositToTeam(c.Request.Context(), teamID, userID, req.Amount, req.RefID, req.Note)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -843,8 +838,9 @@ func teamKeyResponse(k *service.APIKey, locale string, issued bool) teamKeyPaylo
 	dtoKey := dto.APIKeyFromService(k).Localized(locale)
 	dtoKey.User = nil
 	dtoKey.LastUsedIP = nil
-	if !issued || !strings.HasPrefix(k.Key, "tk_") {
-		dtoKey.Key = ""
+	dtoKey.Key = ""
+	if issued && strings.HasPrefix(k.Key, "tk_") {
+		dtoKey.Key = k.Key
 	}
 	out := teamKeyPayload{APIKey: dtoKey, TeamID: k.TeamID}
 	if k.User != nil {

@@ -215,7 +215,7 @@
         </form>
         <template #footer>
           <button type="button" class="btn btn-secondary" :disabled="mutationBusy" @click="closeEditor">{{ t('tokenGuardV2.cancel') }}</button>
-          <button type="submit" form="token-guard-v2-editor" class="btn btn-primary" :disabled="mutationBusy || !draft.account_id || !encryptionReady">{{ saving ? t('tokenGuardV2.saving') : t('tokenGuardV2.save') }}</button>
+          <button type="submit" form="token-guard-v2-editor" class="btn btn-primary" :disabled="mutationBusy || !draft.account_id || !encryptionReady || assignedProxySelected">{{ saving ? t('tokenGuardV2.saving') : t('tokenGuardV2.save') }}</button>
         </template>
       </BaseDialog>
       <BaseDialog :show="!!pendingRemoval" :title="t('tokenGuardV2.remove')" @close="pendingRemoval = null">
@@ -253,6 +253,7 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import { list as listAccounts } from '@/api/admin/accounts'
 import { getByPlatform as listGroups } from '@/api/admin/groups'
 import { getAllWithCount as listProxies } from '@/api/admin/proxies'
+import { formatProxyAddress } from '@/utils/proxyUrl'
 import { openAIPlanTypeLabel } from '@/utils/planType'
 import type { AccountListItem, AdminGroup, Proxy } from '@/types'
 import {
@@ -437,7 +438,11 @@ const proxyChoice = computed({
     draft.proxy_id = null
   }
 })
-const proxyOptionLabel = (proxy: Proxy) => `${proxy.protocol.toUpperCase()} · ${proxy.name} · ${proxy.host}:${proxy.port}`
+const proxyOptionLabel = (proxy: Proxy) => `${proxy.protocol.toUpperCase()} · ${proxy.name} · ${formatProxyAddress(proxy)}`
+const accountProxyId = computed(() => candidates.value.find(account => account.id === draft.account_id)?.proxy_id)
+const assignedElsewhere = (proxy: Proxy) => proxy.protocol === 'ipv6' && (proxy.account_count ?? 0) > 0 && proxy.id !== accountProxyId.value
+const assignedProxySelected = computed(() => draft.proxy_source === 'managed_proxy' &&
+  proxies.value.some(proxy => proxy.id === draft.proxy_id && assignedElsewhere(proxy)))
 const engineOptions = computed<SelectOption[]>(() => {
   const options: SelectOption[] = []
   if (!runtimeDraft.engine) options.push({ value: '', label: t('tokenGuardV2.legacyEngine'), disabled: true })
@@ -449,7 +454,7 @@ const concurrencyOptions: SelectOption[] = Array.from({ length: 16 }, (_, index)
 const proxyOptions = computed<SelectOption[]>(() => [
   { value: 'account', label: t('tokenGuardV2.accountProxyDefault') },
   { value: 'mihomo', label: t('tokenGuardV2.mihomoManagedPool') },
-  ...proxies.value.map(proxy => ({ value: `proxy:${proxy.id}`, label: proxyOptionLabel(proxy) })),
+  ...proxies.value.map(proxy => ({ value: `proxy:${proxy.id}`, label: proxyOptionLabel(proxy), disabled: assignedElsewhere(proxy) })),
 ])
 const pendingRemoval = ref<TokenGuardV2Account | null>(null)
 const proxyLabel = (source: TokenGuardV2ProxySource = 'account', proxyId?: number) => {
@@ -591,7 +596,7 @@ async function saveRulesConfig() {
 }
 
 async function save() {
-  if (mutationBusy.value || !draft.account_id || !encryptionReady.value) return
+  if (mutationBusy.value || !draft.account_id || !encryptionReady.value || assignedProxySelected.value) return
   invalidateLoad()
   saving.value = true; error.value = ''; notice.value = ''
   try {

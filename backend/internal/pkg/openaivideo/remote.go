@@ -100,6 +100,7 @@ type Remote struct {
 	Do                     HTTPDoFunc
 	Token                  string
 	AccountID              string
+	UserAgent              string
 	FedRAMP                bool
 	HeaderTimeout          time.Duration
 	IdleReadTimeout        time.Duration
@@ -224,8 +225,9 @@ func (r Remote) Upload(ctx context.Context, data []byte, model string) (string, 
 	return fileURIPrefix + createResp.FileID, nil
 }
 
-// View returns up to 12 frames of ref between start and end as image data URLs, in order.
-// end <= 0 lets the server choose the window end; fps <= 0 uses the server default.
+// View returns up to 12 image data URLs in order. WithAudio requires a bounded
+// window and appends one WAV data URL after the frames. Otherwise end <= 0
+// lets the server choose the window end. fps <= 0 uses the server default.
 func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) ([]string, error) {
 	if err := r.checkReady(); err != nil {
 		return nil, err
@@ -260,7 +262,18 @@ func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) (
 	if err := setAll(args, "resolution", viewResolution); err != nil {
 		return nil, err
 	}
-	if err := args.SetRaw("modalities", `["frames"]`); err != nil {
+	modalities := `["frames"]`
+	audioLimit := audioBudget(ctx)
+	if audioEnabled(ctx) {
+		if err := checkAudioWindow(start, end); err != nil {
+			return nil, err
+		}
+		if audioLimit <= 0 {
+			return nil, errAudioBudget
+		}
+		modalities = `["frames","audio"]`
+	}
+	if err := args.SetRaw("modalities", modalities); err != nil {
 		return nil, err
 	}
 
@@ -284,7 +297,7 @@ func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) (
 
 	session := &mcpSession{
 		remote:         r,
-		toolReadLimit:  int64(frameBudget) + mcpEnvelopeOverheadBytes,
+		toolReadLimit:  int64(frameBudget+audioLimit) + mcpEnvelopeOverheadBytes,
 		workingLease:   WorkingLeaseFromContext(ctx),
 		headerTimeout:  r.effectiveHeaderTimeout(),
 		idleReadTimout: r.effectiveIdleReadTimeout(),
@@ -300,11 +313,92 @@ func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) (
 	if err != nil {
 		return nil, err
 	}
-	frames, _, err := framesFromResult(result, frameBudget, session.workingLease)
+	frames, retained, err := framesFromResult(result, frameBudget, session.workingLease)
 	if err != nil {
 		return nil, err
 	}
+	if audioLimit > 0 {
+		clip, err := audioBlock(ojson.GetBytesNoCopy(result, "content"), audioLimit, end-start, session.workingLease)
+		if err != nil {
+			session.workingLease.ReleaseFrameBytes(int64(retained))
+			return nil, err
+		}
+		frames = append(frames, clip)
+	}
 	return frames, nil
+}
+
+const (
+	maxToolsListPages         = 8
+	maxToolsListResponseBytes = 8 << 20
+)
+
+// ProbeVideoTool checks whether the upstream OAuth account's MCP runtime
+// currently exposes video_understanding.video_view before uploading any media
+// bytes. It tries a single-RTT stateless tools/list call first and falls back
+// to an explicit initialize handshake only when the server rejects uninitialized
+// stateless tool listing.
+func (r Remote) ProbeVideoTool(ctx context.Context) (bool, error) {
+	if err := r.checkReady(); err != nil {
+		return false, err
+	}
+	probeCtx, cancel := withStageTimeout(ctx, createTimeout)
+	defer cancel()
+
+	normalizeProbeErr := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if statusErr, ok := errors.AsType[UpstreamStatusError](err); ok && !statusErr.BeforeUpload() {
+			return NewPreUploadStatusError(statusErr.StatusCode(), statusErr.ResponseHeaders(), statusErr.ResponseBody())
+		}
+		return err
+	}
+
+	lease := WorkingLeaseFromContext(ctx)
+	if lease != nil {
+		defer lease.ClearReadBytes()
+	}
+
+	fastSession := &mcpSession{
+		remote:         r,
+		protocol:       mcpProtocolVersion,
+		isToolsList:    true,
+		workingLease:   lease,
+		headerTimeout:  r.effectiveHeaderTimeout(),
+		idleReadTimout: r.effectiveIdleReadTimeout(),
+	}
+	supported, fastErr := fastSession.listHasVideoViewTool(probeCtx)
+	fastSession.close(ctx)
+	if lease != nil {
+		lease.ClearReadBytes()
+	}
+	if fastErr == nil {
+		return supported, nil
+	}
+	if !shouldRetryToolsListWithInitialize(fastErr) {
+		return false, normalizeProbeErr(fastErr)
+	}
+
+	fullSession := &mcpSession{
+		remote:         r,
+		isToolsList:    true,
+		workingLease:   lease,
+		headerTimeout:  r.effectiveHeaderTimeout(),
+		idleReadTimout: r.effectiveIdleReadTimeout(),
+	}
+	defer fullSession.close(ctx)
+	if initErr := fullSession.initialize(probeCtx); initErr != nil {
+		return false, normalizeProbeErr(initErr)
+	}
+	supported, listErr := fullSession.listHasVideoViewTool(probeCtx)
+	if listErr != nil {
+		return false, normalizeProbeErr(listErr)
+	}
+	return supported, nil
 }
 
 func (r Remote) checkReady() error {
@@ -322,6 +416,9 @@ func (r Remote) setAuthHeaders(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(r.Token))
 	if accountID := strings.TrimSpace(r.AccountID); accountID != "" {
 		req.Header.Set("ChatGPT-Account-ID", accountID)
+	}
+	if ua := strings.TrimSpace(r.UserAgent); ua != "" {
+		req.Header.Set("User-Agent", ua)
 	}
 	if r.FedRAMP {
 		req.Header.Set("X-OpenAI-FedRAMP", "true")
@@ -555,10 +652,45 @@ type mcpSession struct {
 	remote         Remote
 	sessionID      string
 	protocol       string
+	isToolsList    bool
 	toolReadLimit  int64
 	workingLease   *WorkingLease
 	headerTimeout  time.Duration
 	idleReadTimout time.Duration
+}
+
+type mcpHTTPStatusError struct {
+	code int
+	body string
+}
+
+func (e mcpHTTPStatusError) Error() string {
+	return fmt.Sprintf("openaivideo: MCP request failed with status %d: %s", e.code, e.body)
+}
+
+type mcpRPCError struct {
+	code int64
+	msg  string
+}
+
+func (e mcpRPCError) Error() string {
+	return fmt.Sprintf("openaivideo: MCP error %d: %s", e.code, e.msg)
+}
+
+func shouldRetryToolsListWithInitialize(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[mcpRPCError](err); ok {
+		return true
+	}
+	if httpErr, ok := errors.AsType[mcpHTTPStatusError](err); ok {
+		switch httpErr.code {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusPreconditionRequired:
+			return true
+		}
+	}
+	return false
 }
 
 func (s *mcpSession) initialize(ctx context.Context) error {
@@ -592,13 +724,85 @@ func (s *mcpSession) request(ctx context.Context, body []byte, id string) ([]byt
 		return nil, errors.New("openaivideo: MCP server accepted a request without a response")
 	}
 	if rpcErr := ojson.GetBytesNoCopy(message, "error"); rpcErr.Exists() {
-		return nil, fmt.Errorf("openaivideo: MCP error %d: %s", rpcErr.Get("code").Int(), truncate(rpcErr.Get("message").String()))
+		code := rpcErr.Get("code").Int()
+		msg := rpcErr.Get("message").String()
+		if isUnknownVideoToolRPCError(code, msg, rpcErr.Get("data")) {
+			return nil, ErrVideoToolUnsupported
+		}
+		return nil, mcpRPCError{code: code, msg: truncate(msg)}
 	}
 	result := ojson.GetBytesNoCopy(message, "result")
 	if !result.Exists() {
 		return nil, errors.New("openaivideo: MCP response has no result")
 	}
 	return rawJSONBytesNoCopy(result.Raw), nil
+}
+
+func isUnknownVideoToolRPCError(code int64, message string, data ojson.Result) bool {
+	if data.IsObject() {
+		if toolName := strings.TrimSpace(data.Get("name").String()); toolName != "" && toolName != videoViewTool {
+			return false
+		}
+	}
+	switch code {
+	case -32001, -32601, -32602:
+	default:
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(message))
+	return strings.Contains(lower, "unknown tool") ||
+		strings.Contains(lower, "tool not found") ||
+		(strings.Contains(lower, videoViewTool) && strings.Contains(lower, "not found"))
+}
+
+func (s *mcpSession) listHasVideoViewTool(ctx context.Context) (bool, error) {
+	cursor := ""
+	seenCursors := make(map[string]struct{}, maxToolsListPages)
+	for page := 0; page < maxToolsListPages; page++ {
+		reqID := strconv.Itoa(100 + page)
+		listDoc := ojson.NewDocString(`{"jsonrpc":"2.0","method":"tools/list","params":{}}`)
+		if err := listDoc.Set("id", 100+page); err != nil {
+			return false, err
+		}
+		if cursor != "" {
+			if err := listDoc.Set("params.cursor", cursor); err != nil {
+				return false, err
+			}
+		}
+		result, err := s.request(ctx, listDoc.Bytes(), reqID)
+		if err != nil {
+			return false, err
+		}
+		parsed := ojson.ParseBytes(result)
+		tools := parsed.Get("tools")
+		if !parsed.IsObject() || !tools.IsArray() {
+			if s.workingLease != nil {
+				s.workingLease.ClearReadBytes()
+			}
+			return false, errors.New("openaivideo: MCP tools/list response missing tools array")
+		}
+		for _, tool := range tools.Array() {
+			if tool.IsObject() && strings.TrimSpace(tool.Get("name").String()) == videoViewTool {
+				if s.workingLease != nil {
+					s.workingLease.ClearReadBytes()
+				}
+				return true, nil
+			}
+		}
+		nextCursor := strings.TrimSpace(parsed.Get("nextCursor").String())
+		if s.workingLease != nil {
+			s.workingLease.ClearReadBytes()
+		}
+		if nextCursor == "" {
+			return false, nil
+		}
+		if _, dup := seenCursors[nextCursor]; dup {
+			return false, nil
+		}
+		seenCursors[nextCursor] = struct{}{}
+		cursor = nextCursor
+	}
+	return false, nil
 }
 
 func rawJSONBytesNoCopy(raw string) []byte {
@@ -647,13 +851,17 @@ func (s *mcpSession) post(ctx context.Context, body []byte, id string) ([]byte, 
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode > 299 {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusTooManyRequests {
+			if s.isToolsList {
+				rawBody, _ := readLimited(idleBody, maxErrorBodyBytes)
+				return nil, NewPreUploadStatusError(resp.StatusCode, resp.Header, rawBody)
+			}
 			return nil, NewPostUploadStatusError(resp.StatusCode)
 		}
 		payload, _ := readLimited(idleBody, maxErrorBodyBytes)
 		if resp.StatusCode == http.StatusNotFound && s.sessionID != "" {
 			return nil, errors.New("openaivideo: MCP session expired with 404 Not Found")
 		}
-		return nil, fmt.Errorf("openaivideo: MCP request failed with status %d: %s", resp.StatusCode, errorBody(payload))
+		return nil, mcpHTTPStatusError{code: resp.StatusCode, body: errorBody(payload)}
 	}
 	if id == "" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(idleBody, maxErrorBodyBytes))
@@ -668,6 +876,9 @@ func (s *mcpSession) post(ctx context.Context, body []byte, id string) ([]byte, 
 			readLimit = DefaultMaxTurnFrameBytes + mcpEnvelopeOverheadBytes
 		}
 		limitExceededErr = NewFrameBudgetExceededError()
+		lease = s.workingLease
+	} else if s.isToolsList && id != "0" {
+		readLimit = maxToolsListResponseBytes
 		lease = s.workingLease
 	}
 	limitedBody := &limitedReader{
@@ -957,6 +1168,33 @@ func isResponseFor(message []byte, id string) bool {
 	return strings.TrimSpace(parsed.Get("id").Raw) == id && (parsed.Get("result").Exists() || parsed.Get("error").Exists())
 }
 
+// MCP servers may report pagination in the result, its _meta or structured
+// content, or on one media block. Inspect structured fields only. Text returned
+// by the tool (including quoted JSON) must not trigger protocol decisions.
+func incompleteVideoResult(item ojson.Result, depth int) bool {
+	if depth > 12 {
+		return true // refuse uninspectable metadata
+	}
+	incomplete := false
+	item.ForEach(func(key, value ojson.Result) bool {
+		switch key.Str {
+		case "nextCursor", "next_cursor", "nextPageToken", "next_page_token":
+			incomplete = value.Type != ojson.Null && strings.TrimSpace(value.String()) != ""
+		case "hasMore", "has_more", "truncated", "isTruncated", "is_truncated", "incomplete", "isIncomplete", "is_incomplete":
+			incomplete = value.Bool()
+		case "complete", "isComplete", "is_complete":
+			incomplete = value.IsBool() && !value.Bool()
+		case "status":
+			incomplete = value.Str == "incomplete" || value.Str == "truncated" || value.Str == "partial"
+		}
+		if !incomplete && (value.IsObject() || value.IsArray()) {
+			incomplete = incompleteVideoResult(value, depth+1)
+		}
+		return !incomplete
+	})
+	return incomplete
+}
+
 func framesFromResult(result []byte, maxFrameBytes int, lease *WorkingLease) ([]string, int, error) {
 	if maxFrameBytes <= 0 {
 		maxFrameBytes = DefaultMaxTurnFrameBytes
@@ -967,6 +1205,9 @@ func framesFromResult(result []byte, maxFrameBytes int, lease *WorkingLease) ([]
 	parsed := ojson.ParseBytes(result)
 	if !parsed.IsObject() {
 		return nil, 0, errors.New("openaivideo: decode video_view result: expected JSON object")
+	}
+	if incompleteVideoResult(parsed, 0) {
+		return nil, 0, ErrVideoIncomplete
 	}
 	if isErrVal := parsed.Get("isError"); isErrVal.Exists() && isErrVal.Type != ojson.Null && !isErrVal.IsBool() {
 		return nil, 0, errors.New("openaivideo: decode video_view result: invalid isError")

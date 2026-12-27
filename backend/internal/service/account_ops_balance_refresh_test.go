@@ -42,7 +42,7 @@ func (u *opsRefreshHTTP) DoWithTLS(r *http.Request, p string, id int64, n int, _
 
 func newOpsRefreshFixture(a *Account, upstream *opsRefreshHTTP, cfg *config.Config) (*UpstreamBillingProbeService, *opsRefreshRepo) {
 	repo := &opsRefreshRepo{upstreamBillingProbeAccountRepo: &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{a.ID: a}}}
-	transport := NewAccountTestService(repo, nil, nil, nil, nil, upstream, cfg, nil)
+	transport := NewAccountTestService(repo, nil, nil, nil, nil, nil, upstream, cfg, nil)
 	svc := NewUpstreamBillingProbeService(repo, transport, nil)
 	svc.SetCNBalanceService(NewCNProviderBalanceService(repo, nil, upstream, cfg))
 	return svc, repo

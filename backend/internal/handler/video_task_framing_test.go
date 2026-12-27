@@ -101,7 +101,7 @@ func TestVideoTaskBufferedAcknowledgements(t *testing.T) {
 			usage := &cachedBillingUsageRepo{}
 			gateway := service.NewOpenAIGatewayService(repo, nil, usage, nil, nil, nil, nil, bindings, cfg, nil, concurrency,
 				pricing, nil, billing, upstream, nil, nil, service.NewGrokTokenProvider(repo, nil), resolver, nil, nil, nil, nil)
-			h := NewOpenAIGatewayHandler(gateway, concurrency, billing, service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
+			h := NewOpenAIGatewayHandler(gateway, concurrency, billing, service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
 			entered, finished, release := make(chan string, 1), make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }

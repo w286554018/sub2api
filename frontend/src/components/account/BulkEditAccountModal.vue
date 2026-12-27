@@ -375,6 +375,59 @@
         </p>
       </div>
 
+      <div
+        v-if="allOpenAIAPIKey"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <div class="flex-1">
+            <label
+              id="bulk-edit-openai-ignore-default-service-tier-downgrade-label"
+              class="input-label mb-0"
+              for="bulk-edit-openai-ignore-default-service-tier-downgrade-enabled"
+            >
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}
+            </p>
+          </div>
+          <input
+            v-model="enableOpenAIIgnoreDefaultServiceTierDowngrade"
+            id="bulk-edit-openai-ignore-default-service-tier-downgrade-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-ignore-default-service-tier-downgrade-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-ignore-default-service-tier-downgrade-body"
+          :class="!enableOpenAIIgnoreDefaultServiceTierDowngrade && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-openai-ignore-default-service-tier-downgrade-label"
+        >
+          <button
+            type="button"
+            data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"
+            role="switch"
+            :disabled="!enableOpenAIIgnoreDefaultServiceTierDowngrade"
+            :aria-checked="openAIIgnoreDefaultServiceTierDowngradeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              openAIIgnoreDefaultServiceTierDowngradeEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+            @click="openAIIgnoreDefaultServiceTierDowngradeEnabled = !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                openAIIgnoreDefaultServiceTierDowngradeEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Excel / BPS 协议：仅当所选账号全部为 BPS OAuth 时提供 -->
       <div
         v-if="allBPSOAuthOnly"
@@ -1269,35 +1322,16 @@
         </div>
       </div>
 
-      <!-- Codex 视频读取桥接（仅 OpenAI OAuth） -->
-      <div v-if="allOpenAIOAuthOnly" class="border-t border-gray-200 pt-4 dark:border-dark-600">
-        <div class="mb-3 flex items-center justify-between">
-          <label
-            id="bulk-edit-codex-video-read-bridge-label"
-            class="input-label mb-0"
-            for="bulk-edit-codex-video-read-bridge-enabled"
-          >
-            {{ t('admin.accounts.openai.codexVideoReadBridge') }}
-          </label>
-          <input
-            id="bulk-edit-codex-video-read-bridge-enabled"
-            v-model="enableCodexVideoReadBridge"
-            type="checkbox"
-            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-        </div>
-        <div :class="!enableCodexVideoReadBridge && 'pointer-events-none opacity-50'">
-          <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
-            {{ t('admin.accounts.openai.codexVideoReadBridgeDesc') }}
-          </p>
-          <Select
-            v-model="codexVideoReadBridgeMode"
-            data-testid="bulk-codex-video-read-bridge-select"
-            :options="codexVideoReadBridgeModeOptions"
-            aria-labelledby="bulk-edit-codex-video-read-bridge-label"
-          />
-        </div>
-      </div>
+      <CodexVideoReadSettings
+        v-if="showVideoSettings"
+        :user-id="authStore.user?.id"
+        :api-key="allOpenAIAPIKey"
+        v-model:mode="videoMode"
+        v-model:audio="videoAudio"
+        v-model:apply-bridge="applyVideoBridge"
+        v-model:apply-audio="applyVideoAudio"
+        scope="bulk"
+      />
 
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
@@ -1419,6 +1453,23 @@
         </div>
       </div>
 
+      <!-- Upstream API formats -->
+      <div v-if="allUpstreamRoutesCapable" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="flex items-center justify-between gap-3">
+          <span>
+            <span class="input-label mb-0">{{ t('admin.accounts.upstreamRoutes.title') }}</span>
+            <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.upstreamRoutes.bulkHint') }}</span>
+          </span>
+          <input
+            v-model="enableUpstreamRoutes"
+            type="checkbox"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            data-testid="bulk-edit-upstream-routes-enabled"
+          />
+        </label>
+        <UpstreamRoutesEditor v-if="enableUpstreamRoutes" v-model="upstreamRoutes" :user-id="authStore.user?.id" />
+      </div>
+
       <!-- OpenAI API Key endpoint capabilities -->
       <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between gap-4">
@@ -1471,17 +1522,29 @@
         </div>
       </div>
 
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <OpenAIAzureResponseHeaders
+          v-model="openAIAzureHeaders"
+          v-model:apply="enableOpenAIAzureHeaders"
+          :user-id="authStore.user?.id"
+          bulk
+        />
+      </div>
+
       <!-- OpenAI API Key Responses route -->
       <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between gap-4">
           <div class="flex-1">
-            <label
-              id="bulk-edit-openai-responses-mode-label"
-              class="input-label mb-0"
-              for="bulk-edit-openai-responses-mode-enabled"
-            >
-              {{ t('admin.accounts.openai.responsesMode') }}
-            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <label
+                id="bulk-edit-openai-responses-mode-label"
+                class="input-label mb-0"
+                for="bulk-edit-openai-responses-mode-enabled"
+              >
+                {{ t('admin.accounts.openai.responsesMode') }}
+              </label>
+              <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.openaiFollowInbound" :user-id="authStore.user?.id" />
+            </div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.openai.responsesModeDesc') }}
             </p>
@@ -1507,6 +1570,9 @@
             :options="openAIResponsesModeOptions"
             aria-labelledby="bulk-edit-openai-responses-mode-label"
           />
+          <p v-if="enableOpenAIResponsesMode && openAIResponsesMode === 'follow_inbound'" class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+            {{ t('admin.accounts.openai.responsesFollowInboundHint') }}
+          </p>
           <p
             v-if="enableOpenAIEndpointCapabilities && !openAITextGenerationCapabilityEnabled"
             class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
@@ -1797,6 +1863,16 @@
     @confirm="handleMixedChannelConfirm"
     @cancel="handleMixedChannelCancel"
   />
+  <ConfirmDialog
+    :show="showModelClearConfirm"
+    :title="t('admin.accounts.batchUpstream.clearTitle', { count: modelClearTargetCount })"
+    :message="t('admin.accounts.batchUpstream.clearMessage', { count: modelClearTargetCount })"
+    :confirm-text="t('admin.accounts.batchUpstream.clearConfirm')"
+    :cancel-text="t('common.cancel')"
+    danger
+    @confirm="confirmModelClear"
+    @cancel="cancelModelClear"
+  />
   <ConfirmDialog :show="showErrorCodeWarning" :title="t('admin.accounts.customErrorCodes')" :message="errorCodeWarningMessage" :confirm-text="t('common.confirm')" :cancel-text="t('common.cancel')" @confirm="confirmAddErrorCode" @cancel="showErrorCodeWarning = false" />
 </template>
 
@@ -1805,6 +1881,7 @@ import { useBatchUpstreamWhitelist } from '@/composables/useBatchUpstreamWhiteli
 import BatchUpstreamWhitelist from './BatchUpstreamWhitelist.vue'
 import BatchUpstreamWhitelistStatus from './BatchUpstreamWhitelistStatus.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import OpenAIAzureResponseHeaders from './OpenAIAzureResponseHeaders.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import { DEFAULT_ACCOUNT_COST_MULTIPLIER, isValidAccountCostMultiplier } from '@/utils/accountCost'
 
@@ -1814,6 +1891,8 @@ import ExcelBPSModeSwitches from './ExcelBPSModeSwitches.vue'
 import ExcelBPSSearchOptions from './ExcelBPSSearchOptions.vue'
 import type { ExcelBPSMode } from '@/utils/excelBPSDefaults'
 import { useExcelBPSDefaults } from '@/composables/useExcelBPSDefaults'
+import { useCustomApiOptions } from '@/composables/useCustomApiOptions'
+import { normalizeCapabilities } from '@/utils/openaiCapabilities'
 import { DEFAULT_BPS_RECOVERY_INTERVAL_MINUTES, MAX_BPS_RECOVERY_INTERVAL_MINUTES, isValidBPSRecoveryInterval, bpsRecoveryIntervalOrDefault } from '@/utils/excelBPSRecovery'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -1832,6 +1911,10 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountUpstreamChannelBinding from './AccountUpstreamChannelBinding.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
+import CodexVideoReadSettings from '@/components/account/CodexVideoReadSettings.vue'
+import UpstreamRoutesEditor from '@/components/account/UpstreamRoutesEditor.vue'
+import { UPSTREAM_ROUTES_EXTRA_KEY, buildUpstreamRoutes, findUpstreamRouteProblem, supportsUpstreamRoutes, type UpstreamRouteRow } from '@/utils/upstreamRoutes'
+import { type VideoAudioMode, videoAudioSetting, type VideoReadMode, writeVideoReadMode } from '@/utils/codexVideoRead'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -1876,6 +1959,7 @@ interface Props {
   batchStatusTarget?: HTMLElement | null
   accountIds: number[]
   filteredPreview?: boolean
+  directVideoEligible?: boolean
   selectedPlatforms: AccountPlatform[]
   selectedTypes: AccountType[]
   target?: {
@@ -1996,6 +2080,12 @@ const allOpenAIAPIKey = computed(() => {
   )
 })
 
+const allUpstreamRoutesCapable = computed(() =>
+  targetSelectedPlatforms.value.length > 0 &&
+  targetSelectedTypes.value.length > 0 &&
+  targetSelectedPlatforms.value.every(p => targetSelectedTypes.value.every(ty => supportsUpstreamRoutes(p, ty)))
+)
+
 // 上游倍率自动探测已放宽到全部 API-key 平台：只要求所选类型全为 apikey，
 // 平台不限（sub2api 上游即可应答 /v1/sub2api/billing）。
 const allBillingProbeCapable = computed(() => {
@@ -2083,10 +2173,13 @@ const enableOpenAILongContextBilling = ref(false)
 const applyExcelBPS = ref(false)
 const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
+const enableOpenAIAzureHeaders = ref(false)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
+const enableUpstreamRoutes = ref(false)
+const upstreamRoutes = ref<UpstreamRouteRow[]>([])
 const enableCodexCLIOnly = ref(false)
 const enableCodexCLIOnlyAppServer = ref(false)
 const enableOpenAICompactMode = ref(false)
@@ -2164,26 +2257,32 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const enableOpenAIIgnoreDefaultServiceTierDowngrade = ref(false)
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
   'embeddings'
 ])
+const openAIAzureHeaders = ref(false)
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
-type CodexVideoReadBridgeMode = 'inherit' | 'enabled' | 'disabled'
-const enableCodexVideoReadBridge = ref(false)
-const codexVideoReadBridgeMode = ref<CodexVideoReadBridgeMode>('inherit')
-const codexVideoReadBridgeModeOptions = computed(() => [
-  { value: 'inherit' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeInherit') },
-  { value: 'enabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeEnabled') },
-  { value: 'disabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeDisabled') },
-])
+const videoMode = ref<VideoReadMode>('inherit')
+const videoAudio = ref<VideoAudioMode>('frames')
+const applyVideoBridge = ref(false)
+const applyVideoAudio = ref(false)
+const showVideoSettings = computed(() => (allOpenAIOAuthOnly.value && props.directVideoEligible
+  && !(enableOpenAIPassthrough.value && openaiPassthroughEnabled.value)
+  && !(enableExcelBPS.value && excelBPSEnabled.value)) || allOpenAIAPIKey.value)
+watch(allOpenAIAPIKey, (isAPIKeyOnly) => {
+  if (isAPIKeyOnly && videoMode.value === 'inherit') videoMode.value = 'disabled'
+  if (!isAPIKeyOnly && videoMode.value === 'auto') videoMode.value = 'inherit'
+}, { immediate: true })
+
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const enableCodexFingerprintMode = ref(false)
 const enableCodexTelemetry = ref(false)
@@ -2252,6 +2351,7 @@ const openAICompactModeOptions = computed(() => [
 ])
 const openAIResponsesModeOptions = computed(() => [
   { value: 'auto', label: t('admin.accounts.openai.responsesModeAuto') },
+  { value: 'follow_inbound', label: t('admin.accounts.openai.responsesModeFollowInbound') },
   { value: 'force_responses', label: t('admin.accounts.openai.responsesModeForceResponses') },
   {
     value: 'force_chat_completions',
@@ -2259,6 +2359,9 @@ const openAIResponsesModeOptions = computed(() => [
   }
 ])
 const openAITextEndpointCapabilityLabel = computed(() => {
+  if (openAIResponsesMode.value === 'follow_inbound') {
+    return t('admin.accounts.openai.responsesModeFollowInbound')
+  }
   if (openAIResponsesMode.value === 'force_responses') {
     return t('admin.accounts.openai.capabilityResponses')
   }
@@ -2267,13 +2370,15 @@ const openAITextEndpointCapabilityLabel = computed(() => {
   }
   return t('admin.accounts.openai.capabilityTextAuto')
 })
+const customApis = useCustomApiOptions(enableOpenAIEndpointCapabilities)
 const openAIEndpointCapabilityOptions = computed<
   Array<{ value: OpenAIEndpointCapability; label: string }>
 >(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
   { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
   { value: 'seedance', label: 'Seedance (Ark)' },
-  { value: 'videos', label: 'OpenAI Videos' }
+  { value: 'videos', label: 'OpenAI Videos' },
+  ...customApis.withChosen(openAIEndpointCapabilities.value)
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
@@ -2281,12 +2386,6 @@ const openAITextGenerationCapabilityEnabled = computed(() =>
 const openAIResponsesModeApplicable = computed(
   () => !enableOpenAIEndpointCapabilities.value || openAITextGenerationCapabilityEnabled.value
 )
-
-const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance', 'videos']
-  const selected = allowed.filter((value) => values.includes(value))
-  return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
-}
 
 const toggleOpenAIEndpointCapability = (
   capability: OpenAIEndpointCapability,
@@ -2306,7 +2405,7 @@ const toggleOpenAIEndpointCapability = (
     }
     return
   }
-  openAIEndpointCapabilities.value = normalizeOpenAIEndpointCapabilities([
+  openAIEndpointCapabilities.value = normalizeCapabilities([
     ...openAIEndpointCapabilities.value,
     capability
   ])
@@ -2537,6 +2636,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_responses_flatten_namespaces = openaiFlattenNamespacesEnabled.value
   }
 
+  if (enableOpenAIIgnoreDefaultServiceTierDowngrade.value && allOpenAIAPIKey.value) {
+    ensureExtra().openai_ignore_default_service_tier_downgrade = openAIIgnoreDefaultServiceTierDowngradeEnabled.value
+  }
+
   if (applyOpenAILongContextBilling) {
     const extra = ensureExtra()
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
@@ -2551,6 +2654,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   if (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) {
     // extra 按 JSONB 合并写入，不限档位用空列表覆盖旧值。
     ensureExtra()[OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY] = openAIImageSizeTiersPayload(openAIImageSizeTiers.value) ?? []
+  }
+
+  if (enableOpenAIAzureHeaders.value && allOpenAIAPIKey.value) {
+    ensureExtra().openai_azure_response_headers = openAIAzureHeaders.value
   }
 
   if (applyOpenAIEndpointCapabilities) {
@@ -2589,7 +2696,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       credentials.model_mapping = modelMapping ?? {}
       credentialsChanged = true
     }
-    if (props.selectedPlatforms.includes('ollama_cloud')) {
+    if (props.selectedPlatforms.includes('ollama_cloud') || props.selectedPlatforms.includes('typesafe')) {
       ensureExtra().allowed_models = null
     }
   }
@@ -2635,6 +2742,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     )
   }
 
+  if (enableUpstreamRoutes.value && allUpstreamRoutesCapable.value) {
+    ensureExtra()[UPSTREAM_ROUTES_EXTRA_KEY] = buildUpstreamRoutes(upstreamRoutes.value)
+  }
+
   if (enableUpstreamBillingAutoProbe.value) {
     updates.upstream_billing_probe_enabled = upstreamBillingAutoProbeMode.value === 'enabled'
   }
@@ -2655,17 +2766,15 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.codex_cli_only_allow_app_server = codexCLIOnlyAppServerEnabled.value
   }
 
-  if (enableCodexVideoReadBridge.value && allOpenAIOAuthOnly.value) {
-    const extra = ensureExtra()
-    // 批量更新走 JSONB 合并：inherit 时显式写 null 清除账号级覆盖并回退到渠道/全局策略。
-    extra.codex_video_read_bridge_enabled = null
-    if (codexVideoReadBridgeMode.value === 'enabled') {
-      extra.codex_video_read_bridge = true
-    } else if (codexVideoReadBridgeMode.value === 'disabled') {
-      extra.codex_video_read_bridge = false
-    } else {
-      extra.codex_video_read_bridge = null
+  if (showVideoSettings.value) {
+    if (applyVideoBridge.value) {
+      if (allOpenAIAPIKey.value && videoMode.value === 'disabled') {
+        writeVideoReadMode(ensureExtra(), 'inherit', true)
+      } else {
+        writeVideoReadMode(ensureExtra(), videoMode.value, true)
+      }
     }
+    if (applyVideoAudio.value) ensureExtra().codex_video_read_audio = videoAudioSetting(videoAudio.value)
   }
 
   if (enableCodexFingerprintMode.value) {
@@ -2755,6 +2864,11 @@ const cancelModelClear = () => {
   showModelClearConfirm.value = false
   pendingModelClearContext.value = null
 }
+const confirmModelClear = () => {
+  const context = pendingModelClearContext.value
+  cancelModelClear()
+  if (context) void handleSubmit(context)
+}
 watch(syncAdminId, () => {
   dialogGeneration++
   cancelModelClear()
@@ -2813,15 +2927,22 @@ const handleSubmit = async (approvedClearContext?: string) => {
     return
   }
 
+  if (enableUpstreamRoutes.value && allUpstreamRoutesCapable.value && findUpstreamRouteProblem(upstreamRoutes.value)) {
+    appStore.showError(t('admin.accounts.upstreamRoutes.fixProblems'))
+    return
+  }
+
   const hasAnyFieldEnabled =
     enableBaseUrl.value ||
     (enableExcelBPS.value && allOpenAIOAuthOnly.value) ||
     enableOpenAIPassthrough.value ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
+    (enableOpenAIIgnoreDefaultServiceTierDowngrade.value && allOpenAIAPIKey.value) ||
     (enableOpenAILongContextBilling.value && allOpenAILongContextCapable.value) ||
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
+    (enableOpenAIAzureHeaders.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
     (applyExcelBPS.value && allBPSOAuthOnly.value) ||
     enableModelRestriction.value ||
@@ -2841,9 +2962,10 @@ const handleSubmit = async (approvedClearContext?: string) => {
     enableOpenAIWSMode.value ||
     enableOpenAIAPIKeyWSMode.value ||
     enableUpstreamBillingAutoProbe.value ||
+    (enableUpstreamRoutes.value && allUpstreamRoutesCapable.value) ||
     enableCodexCLIOnly.value ||
     enableCodexCLIOnlyAppServer.value ||
-    (enableCodexVideoReadBridge.value && allOpenAIOAuthOnly.value) ||
+    (showVideoSettings.value && (applyVideoBridge.value || applyVideoAudio.value)) ||
     enableCodexFingerprintMode.value ||
     (enableCodexFingerprintConvergence.value && allOpenAIOAuth.value) ||
     enableCodexTelemetry.value ||
@@ -2915,7 +3037,6 @@ const handleSubmit = async (approvedClearContext?: string) => {
       showModelClearConfirm.value = true
       return
     }
-  } else {
   }
 
   checkingSubmit.value = true
@@ -3053,17 +3174,24 @@ watch(
       enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
+      enableOpenAIIgnoreDefaultServiceTierDowngrade.value = false
       openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
+      enableOpenAIAzureHeaders.value = false
+      openAIAzureHeaders.value = false
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
       enableUpstreamBillingAutoProbe.value = false
+      enableUpstreamRoutes.value = false
+      upstreamRoutes.value = []
       enableCodexCLIOnly.value = false
       enableCodexCLIOnlyAppServer.value = false
-      enableCodexVideoReadBridge.value = false
-      codexVideoReadBridgeMode.value = 'inherit'
+      applyVideoBridge.value = false
+      applyVideoAudio.value = false
+      videoMode.value = allOpenAIAPIKey.value ? 'disabled' : 'inherit'
+      videoAudio.value = 'frames'
       enableCodexFingerprintMode.value = false
       enableCodexTelemetry.value = false
       codexFingerprintMode.value = 'off'

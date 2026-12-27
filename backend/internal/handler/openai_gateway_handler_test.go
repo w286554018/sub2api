@@ -2191,6 +2191,7 @@ func TestOpenAIWSNativeCompactionPreservedAcrossFailover(t *testing.T) {
 	t.Cleanup(billingCacheSvc.Stop)
 	gatewaySvc := service.NewOpenAIGatewayService(
 		accountRepo,
+		nil,
 		usageRepo,
 		nil,
 		nil,
@@ -3373,8 +3374,12 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	if strings.TrimSpace(tc.secondPayload) != "" {
 		turnCount++
 	}
+	midTurn := gjson.Get(tc.midPayload, "type").String() == "response.create"
+	if midTurn {
+		turnCount++
+	}
 	frameCount := turnCount
-	if strings.TrimSpace(tc.midPayload) != "" {
+	if strings.TrimSpace(tc.midPayload) != "" && !midTurn {
 		frameCount++
 	}
 	upstreamPayloadCh := make(chan []byte, frameCount)
@@ -3770,21 +3775,15 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 			_ = clientConn.CloseNow()
 			return openAIResponsesWSUsageLogResult{}
 		}
-		readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
-		_, event, readErr := clientConn.Read(readCtx)
-		cancelRead()
-		if tc.midFrameCloseExpected {
-			require.Error(t, readErr, "mid frame should have been rejected with a close")
-			var closeErr coderws.CloseError
-			require.ErrorAs(t, readErr, &closeErr)
-			require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
-			require.Contains(t, closeErr.Reason, tc.closeReason)
-			require.Len(t, upstreamPayloadCh, 1, "rejected mid frame must not reach upstream")
-			_ = clientConn.CloseNow()
-			return openAIResponsesWSUsageLogResult{}
+		if midTurn {
+			readCompleted()
+		} else {
+			readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
+			_, event, readErr := clientConn.Read(readCtx)
+			cancelRead()
+			require.NoError(t, readErr)
+			require.Equal(t, "session.updated", gjson.GetBytes(event, "type").String())
 		}
-		require.NoError(t, readErr)
-		require.Equal(t, "session.updated", gjson.GetBytes(event, "type").String())
 	}
 	if strings.TrimSpace(tc.secondPayload) != "" && (turnCount >= 2) {
 		if tc.timing != nil {

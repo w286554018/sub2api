@@ -87,7 +87,7 @@ func TestVideoPrechargePricesAndFreezesBeforeSinglePost(t *testing.T) {
 	t.Cleanup(billing.Stop)
 	concurrency := service.NewConcurrencyService(slots)
 	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, &videoAcceptanceBindings{openAIVideoBindings: openAIVideoBindings{tasks: map[string]int64{}}}, cfg, nil, concurrency, service.NewBillingService(cfg, nil), nil, billing, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
-	h := NewOpenAIGatewayHandler(gateway, concurrency, billing, nil, nil, nil, nil, nil, cfg)
+	h := NewOpenAIGatewayHandler(gateway, concurrency, billing, nil, nil, nil, nil, nil, nil, cfg)
 	h.videoTasks = memory
 	c, w := grokMediaSlotContext(context.Background(), false)
 	key := &service.APIKey{ID: 20, UserID: 10, GroupID: &groupID, Group: group, User: &service.User{ID: 10}}

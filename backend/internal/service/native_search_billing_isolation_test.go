@@ -35,7 +35,7 @@ func TestNativeSearchObservationDoesNotChangeBillingCommand(t *testing.T) {
 		require.Len(t, upstreamResponseModelObserverFromContext(c).search.measures(), tc.n)
 		require.Zero(t, res.SearchCount)
 		require.Zero(t, res.WebSearchCalls)
-		cost, err := svc.calculateOpenAIRecordUsageCost(ctx, res, key, []string{"claude-sonnet-4"}, 1, 1, 1, 1, UsageTokens{InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens}, "", boolPtr(false), false, time.Time{})
+		cost, err := svc.calculateOpenAIRecordUsageCost(ctx, res, key, []string{"claude-sonnet-4"}, 1, 1, 1, 1, UsageTokens{InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens}, "", boolPtr(false), false, time.Time{}, PlatformOpenAI)
 		require.NoError(t, err)
 		require.InDelta(t, 0.0105, cost.ActualCost, 1e-9)
 		p := &postUsageBillingParams{Cost: cost, User: &User{ID: 1}, APIKey: key, Account: a}

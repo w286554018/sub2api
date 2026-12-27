@@ -514,6 +514,12 @@ func (c *schedulerCache) loadSnapshotEntry(ctx context.Context, bucket service.S
 		if err != nil {
 			return nil, err
 		}
+		if _, legacy := account.Credentials["chatgpt_account_id"]; legacy {
+			account.SchedulerCodexVideoReadEligible = account.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityCodexVideoRead)
+			delete(account.Credentials, "chatgpt_account_id")
+			delete(account.Credentials, "client_id")
+			payload = ""
+		}
 		// 母本发布进缓存前由本 goroutine 完成预处理，发布后只读。
 		account.PrepareSharedSnapshot()
 		masters[i] = account
@@ -1687,6 +1693,14 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		Credentials:             filterSchedulerCredentials(account.Credentials),
 		Extra:                   filterSchedulerExtra(account.Extra),
 	}
+	if account.RequiresFixedEgress() {
+		metadata.ProxyID = account.ProxyID
+		if account.Proxy != nil {
+			proxy := *account.Proxy
+			proxy.Username, proxy.Password = "", ""
+			metadata.Proxy = &proxy
+		}
+	}
 	// Media admission runs on this projection before full-account hydration.
 	// Preserve the live JWT tier precedence without copying tokens to metadata.
 	if account.IsGrokOAuth() {
@@ -1701,6 +1715,10 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 			metadata.Credentials["subscription_tier"] = tier
 		}
 	}
+	// Keep workspace and OAuth client identifiers out of the scheduler
+	// projection. Evaluate credential-dependent exclusions before redaction.
+	metadata.SchedulerCodexVideoReadEligible = account.IsOpenAIOAuth() &&
+		account.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityCodexVideoRead)
 	if override := account.CodexVideoReadBridgeOverride(); override != nil {
 		if metadata.Extra == nil {
 			metadata.Extra = make(map[string]any)
@@ -1775,10 +1793,6 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 	// Candidate-list admission evaluates the account override before hydrating
 	// the full account. Dropping it silently falls back to the platform threshold.
 	keys := []string{"model_mapping", "model_mapping_mode", "compact_model_mapping", "api_key", "project_id", "oauth_type", "plan_type", "account_scheduling_threshold",
-		// OpenAI OAuth video_read 候选过滤按 SupportsOpenAIEndpointCapability 校验
-		// GetChatGPTAccountID() 非空；缺失 chatgpt_account_id 会导致快照态下全部直连
-		// OAuth 账号在选号阶段被判 capability_mismatch，表现为 /v1/files 成功但 /v1/responses 503。
-		"chatgpt_account_id",
 		// OpenAI 端点能力集必须进投影：候选过滤按 SupportsOpenAIEndpointCapability 判
 		// capability_mismatch，而 Seedance 分支直接读该键、不走「未配置即放行」。
 		// 裁掉后 Seedance 账号在选号阶段必然被剔除，表现为 /v1/models 能列出模型、
@@ -1804,7 +1818,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 	if len(extra) == 0 {
 		return nil
 	}
-	keys := []string{
+	keys := append([]string{}, service.UpstreamPoolManagedKeys...)
+	keys = append(keys, []string{
 		service.UpstreamCostGuardStateExtraKey,
 		service.OAuthDegradationActionExtraKey,
 		// Images candidate authorization runs before full-account hydration.
@@ -1861,6 +1876,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_ws_enabled",
 		"openai_ws_force_http",
 		"openai_responses_mode",
+		service.AccountExtraUpstreamRoutes,
+		"openai_azure_response_headers",
 		"openai_responses_supported",
 		"deepseek_tools_supported", "deepseek_tools_mode",
 		// 透传开关必须进投影：候选过滤(ListSchedulableAccounts)读的是本投影，
@@ -1889,10 +1906,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_excel_bps_models",
 		// 透传账号显式开启按模型筛选后，候选过滤同样依赖本投影里的开关判定白名单。
 		"openai_passthrough_model_filter",
-		// OpenAI OAuth video_read 账号级桥接开关必须进投影：候选过滤按
-		// CodexVideoReadBridgeOverride 判断该账号是否显式启用/禁用 video_read。
-		service.CodexVideoReadBridgeExtraKey,
-		service.CodexVideoReadBridgeLegacyExtraKey,
+		service.CodexVideoReadBridgeExtraKey, service.CodexVideoReadBridgeLegacyExtraKey, service.CodexVideoReadAudioExtraKey,
 		// 生图尺寸档位在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的档位。
 		service.AccountExtraOpenAIImageSizeTiers,
 		// ollama_cloud 空 mapping 的出站白名单必须进投影：候选过滤的
@@ -1943,7 +1957,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"fish_max_quality",
 		service.GrokRateLimitHistoryExtraKey,
 		"grok_usage_snapshot",
-	}
+	}...)
 	filtered := make(map[string]any)
 	for _, key := range keys {
 		if value, ok := extra[key]; ok && (value != nil || key == "openai_excel_bps_models" || key == service.OpenAIProxyModeKey) {

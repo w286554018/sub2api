@@ -21,7 +21,7 @@ func TestGatewayPathContractRealAuthentication(t *testing.T) {
 	calls := 0
 	r.Use(func(c *gin.Context) { calls++; c.Next() })
 	cfg := &config.Config{Gateway: config.GatewayConfig{MaxBodySize: 1 << 20, TextMaxBodySize: 1 << 20}}
-	RegisterGatewayRoutes(r, &handler.Handlers{Gateway: &handler.GatewayHandler{}, OpenAIGateway: &handler.OpenAIGatewayHandler{}, AsyncImage: handler.NewAsyncImageHandler(nil, nil)}, middleware.NewAPIKeyAuthMiddleware(nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
+	RegisterGatewayRoutes(r, &handler.Handlers{Gateway: &handler.GatewayHandler{}, OpenAIGateway: &handler.OpenAIGatewayHandler{}, AsyncImage: handler.NewAsyncImageHandler(nil, nil, nil)}, middleware.NewAPIKeyAuthMiddleware(nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
 	h := middleware.GatewayPathAlias(r)
 	for _, tc := range []struct{ method, path, canonical string }{
 		{"POST", "/messages", "/v1/messages"},

@@ -126,7 +126,7 @@ func newVideoAcceptanceFixture(t *testing.T) *videoAcceptanceFixture {
 	t.Cleanup(billing.Stop)
 	f.gateway = service.NewOpenAIGatewayService(openAIImagesFailoverAccountRepo{accounts: []service.Account{account}}, nil, f.usage, nil,
 		nil, nil, nil, f.bindings, cfg, nil, concurrency, service.NewBillingService(cfg, nil), nil, billing, f.upstream, nil, nil, nil, nil, nil, nil, nil, nil)
-	f.handler = NewOpenAIGatewayHandler(f.gateway, concurrency, billing, service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
+	f.handler = NewOpenAIGatewayHandler(f.gateway, concurrency, billing, service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
 	f.router = gin.New()
 	f.router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 20, UserID: 10, GroupID: &f.groupID, Group: group, User: &service.User{ID: 10}})

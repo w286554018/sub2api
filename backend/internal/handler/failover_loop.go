@@ -96,6 +96,13 @@ func wsSameAccountRetryAllowed(account *service.Account, failoverErr *service.Up
 	return sameAccountRetryAllowed(failoverErr, retryCount, effectiveSameAccountRetryLimit(failoverErr, account))
 }
 
+// Only requests that opted into automatic switching should suppress a retry
+// based on a relay's key or balance error.
+func requestSameAccountRetryAllowed(ctx context.Context, failoverErr *service.UpstreamFailoverError, retryCount, retryLimit int) bool {
+	return sameAccountRetryAllowed(failoverErr, retryCount, retryLimit) &&
+		(service.RequestFailoverFromContext(ctx) == nil || !failoverErr.RelayAccountUnusable())
+}
+
 func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCount, retryLimit int) bool {
 	if failoverErr == nil || !failoverErr.RetryableOnSameAccount {
 		return false
@@ -207,12 +214,9 @@ type FailoverState struct {
 	// 供 ForceCacheBillingFor 判断最终服务账号是否就是原绑定账号。
 	boundAccountID int64
 
-	// profitVetoedAccountIDs 记录被分组利润门终检否决的账号，是 FailedAccountIDs
-	// 的子集。之所以单独维护：HandleSelectionExhausted 的 503 退避分支会清空
-	// FailedAccountIDs，而利润否决在同一请求内的判定不会改变（下游倍率 D 已在
-	// 请求开始冻结），被清空的账号会被立即重选并再次否决，形成没有任何上游请求、
-	// SwitchCount 也不前进的活锁。清空后必须把它们放回排除集。
-	profitVetoedAccountIDs map[int64]struct{}
+	// 本轮请求内确定不再尝试的账号。即使其他账号的 503 触发退避，
+	// 利润门否决和明确预扣失败的账号也不能重新进入候选池。
+	nonRetryableAccountIDs map[int64]struct{}
 	// profitVetoCount 本次请求累计的利润否决次数，用于 maxProfitVetoAttempts 上限。
 	profitVetoCount int
 }
@@ -224,7 +228,7 @@ func NewFailoverState(maxSwitches int, hasBoundSession bool) *FailoverState {
 		FailedAccountIDs:       make(map[int64]struct{}),
 		SameAccountRetryCount:  make(map[int64]int),
 		hasBoundSession:        hasBoundSession,
-		profitVetoedAccountIDs: make(map[int64]struct{}),
+		nonRetryableAccountIDs: make(map[int64]struct{}),
 	}
 }
 
@@ -248,18 +252,22 @@ func (s *FailoverState) ForceCacheBillingFor(accountID int64) bool {
 	return s.boundAccountID == 0 || accountID != s.boundAccountID
 }
 
+func (s *FailoverState) excludeForRequest(accountID int64) {
+	s.FailedAccountIDs[accountID] = struct{}{}
+	if s.nonRetryableAccountIDs == nil {
+		s.nonRetryableAccountIDs = make(map[int64]struct{})
+	}
+	s.nonRetryableAccountIDs[accountID] = struct{}{}
+}
+
 // RecordProfitVeto 记录一次分组利润门终检否决：把账号加入排除列表（同时登记到
-// 利润否决集，使其不被 503 退避分支清掉）并递增否决计数。
+// 不重试的账号集合，使其不被 503 退避分支清掉）并递增否决计数。
 //
 // 返回 FailoverContinue 表示调用方可以继续重选下一个账号；返回 FailoverExhausted
 // 表示本次请求的利润否决次数已达上限，调用方应按「无可用账号」终止，
 // 不得继续 continue。
 func (s *FailoverState) RecordProfitVeto(accountID int64) FailoverAction {
-	s.FailedAccountIDs[accountID] = struct{}{}
-	if s.profitVetoedAccountIDs == nil {
-		s.profitVetoedAccountIDs = make(map[int64]struct{})
-	}
-	s.profitVetoedAccountIDs[accountID] = struct{}{}
+	s.excludeForRequest(accountID)
 	s.profitVetoCount++
 	if s.profitVetoCount >= maxProfitVetoAttempts {
 		return FailoverExhausted
@@ -270,14 +278,14 @@ func (s *FailoverState) RecordProfitVeto(accountID int64) FailoverAction {
 // ProfitVetoCount 返回本次请求累计的利润否决次数（供日志使用）。
 func (s *FailoverState) ProfitVetoCount() int { return s.profitVetoCount }
 
-// allExclusionsAreProfitVetoed 判断排除列表是否已全部由利润门否决贡献。
+// allExclusionsAreNonRetryable 判断退避后是否仍须排除全部账号。
 // 此时清空 FailedAccountIDs 会被原样恢复，退避重试不会带来任何新候选。
-func (s *FailoverState) allExclusionsAreProfitVetoed() bool {
-	if len(s.profitVetoedAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
+func (s *FailoverState) allExclusionsAreNonRetryable() bool {
+	if len(s.nonRetryableAccountIDs) == 0 || len(s.FailedAccountIDs) == 0 {
 		return false
 	}
 	for id := range s.FailedAccountIDs {
-		if _, ok := s.profitVetoedAccountIDs[id]; !ok {
+		if _, ok := s.nonRetryableAccountIDs[id]; !ok {
 			return false
 		}
 	}
@@ -306,13 +314,14 @@ func (s *FailoverState) HandleFailoverError(
 
 	// 同账号重试不算切换账号，粘性会话仅在实际切换时强制缓存计费。
 	retryCount := s.SameAccountRetryCount[accountID]
-	sameAccountRetry := sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
+	sameAccountRetry := requestSameAccountRetryAllowed(ctx, failoverErr, retryCount, retryLimit)
 	if !sameAccountRetry && failoverErr.SameAccountRetryOnly() {
 		return FailoverExhausted
 	}
 	if needForceCacheBilling(s.hasBoundSession, failoverErr, sameAccountRetry) {
 		s.ForceCacheBilling = true
 	}
+	service.RequestFailoverFromContext(ctx).RecordFailure(accountID, failoverErr, sameAccountRetry)
 
 	// 同账号重试：对 RetryableOnSameAccount 的临时性错误，先在同一账号上重试。
 	// 重试次数上限 retryLimit 由调用方传入（账号级 pool_mode_retry_count 配置）。
@@ -339,8 +348,11 @@ func (s *FailoverState) HandleFailoverError(
 		gatewayService.TempUnscheduleRetryableError(ctx, accountID, failoverErr)
 	}
 
-	// 加入失败列表
-	s.FailedAccountIDs[accountID] = struct{}{}
+	if failoverErr.Reason == service.AnthropicPrechargeRejectedReason {
+		s.excludeForRequest(accountID)
+	} else {
+		s.FailedAccountIDs[accountID] = struct{}{}
+	}
 
 	// 检查是否耗尽
 	if s.SwitchCount >= s.MaxSwitches {
@@ -386,11 +398,10 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 		s.LastFailoverErr.StatusCode == http.StatusServiceUnavailable &&
 		s.SwitchCount <= s.MaxSwitches {
 
-		// 排除列表全由利润门否决贡献时，清空后会被原样恢复：退避重试拿不到
-		// 任何新候选，而利润否决不推进 SwitchCount，退避条件将永远成立。
-		// 这里直接判定耗尽，避免每 2s 空转一轮的活锁。
-		if s.allExclusionsAreProfitVetoed() {
-			logger.FromContext(ctx).Warn("gateway.failover_selection_exhausted_by_profit_veto",
+		// 退避拿不到任何新候选时直接终止。利润否决不推进 SwitchCount，
+		// 在这里继续重试会造成活锁。
+		if s.allExclusionsAreNonRetryable() {
+			logger.FromContext(ctx).Warn("gateway.failover_selection_exhausted_non_retryable",
 				zap.Int("profit_veto_count", s.profitVetoCount),
 				zap.Int("excluded_accounts", len(s.FailedAccountIDs)),
 			)
@@ -410,9 +421,8 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 			zap.Int("max_switches", s.MaxSwitches),
 		)
 		s.FailedAccountIDs = make(map[int64]struct{})
-		// 利润门否决的账号不参与退避重试的解除：判定依据（冻结的下游倍率）在
-		// 同一请求内不变，放它们回池只会被再次否决。
-		for id := range s.profitVetoedAccountIDs {
+		// 只恢复可重试的账号。
+		for id := range s.nonRetryableAccountIDs {
 			s.FailedAccountIDs[id] = struct{}{}
 		}
 		return FailoverContinue
@@ -449,6 +459,26 @@ func failoverClientGone(c *gin.Context) bool {
 		c.Status(statusClientClosedRequest)
 	}
 	return true
+}
+
+// startRequestFailover 在账号循环开始前为本次请求启用换号规则（见 service.RequestFailover）。
+// ping 只对流式请求生效：上游迟迟没有输出时用它保持客户端连接。
+func startRequestFailover(c *gin.Context, gateway requestFailoverStarter, maxSwitches int, stream bool, ping SSEPingFormat) {
+	options := service.RequestFailoverOptions{MaxSwitches: maxSwitches}
+	if stream {
+		options.Ping = string(ping)
+	}
+	gateway.StartRequestFailover(c, options)
+}
+
+type requestFailoverStarter interface {
+	StartRequestFailover(c *gin.Context, options service.RequestFailoverOptions)
+}
+
+// writtenOutputSize 返回已写给客户端的字节数，不含等待期间的心跳。
+// 只发过心跳的请求仍可以换号。
+func writtenOutputSize(c *gin.Context) int {
+	return service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
 }
 
 // sleepWithContext 等待指定时长，返回 false 表示 context 已取消。

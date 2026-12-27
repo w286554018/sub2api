@@ -227,25 +227,45 @@ it('announces 429 conditions independently of the original dismissed feature', a
  reload.unmount();future.unmount()
 })
 
-it('saves the sample threshold for independent 429 tests', async () => {
+it('requires an explicit daily paid test budget when independent 429 tests are enabled', () => {
+ const config = defaultOAuthDegradationConfig()
+ expect(config.independent_429?.enabled).toBe(false)
+ expect(config.independent_429?.daily_test_budget).toBeUndefined()
+ const independent = { enabled: true, min_samples: 20 }
+ for (const budget of [undefined, 0, 1, 2.5, 1001]) {
+  expect(oauthDegradationError({ ...config, independent_429: { ...independent, daily_test_budget: budget } })).toBe(true)
+ }
+ for (const budget of [2, 1000]) {
+  expect(oauthDegradationError({ ...config, independent_429: { ...independent, daily_test_budget: budget } })).toBe(false)
+ }
+})
+
+it('saves and reloads the sample threshold and daily budget for independent 429 tests', async () => {
  const w = mount(AutoConfigView); await flushPromises()
  expect(w.get<HTMLInputElement>('[data-testid="independent-429-enabled"]').element.checked).toBe(false)
- expect(w.find('[data-testid="independent-429-budget"]').exists()).toBe(false)
+ const budget = w.get<HTMLInputElement>('[data-testid="independent-429-budget"]')
+ expect(budget.element.disabled).toBe(true)
+ expect(budget.element.value).toBe('')
  const samples = w.get<HTMLInputElement>('[data-testid="independent-429-samples"]').element
  expect(samples.willValidate).toBe(false)
  await w.get('[data-testid="degradation-probe-enabled"]').setValue(false)
  await w.get('[data-testid="degradation-enabled"]').setValue(true)
  await w.get('[data-testid="independent-429-enabled"]').setValue(true)
+ expect(budget.element.required).toBe(true)
+ await w.get('form').trigger('submit'); await flushPromises()
+ expect(saveAutoConfig).not.toHaveBeenCalled()
+ await budget.setValue('12')
  await w.get('[data-testid="independent-429-samples"]').setValue('19')
  await w.get('form').trigger('submit'); await flushPromises()
  expect(saveAutoConfig).not.toHaveBeenCalled()
  await w.get('[data-testid="independent-429-samples"]').setValue('25')
  await w.get('form').trigger('submit'); await flushPromises()
- expect(saveAutoConfig).toHaveBeenCalledWith(expect.objectContaining({ degradation_action: expect.objectContaining({ independent_429: { enabled: true, min_samples: 25 } }) }))
+ expect(saveAutoConfig).toHaveBeenCalledWith(expect.objectContaining({ degradation_action: expect.objectContaining({ independent_429: { enabled: true, min_samples: 25, daily_test_budget: 12 } }) }))
  const saved = vi.mocked(saveAutoConfig).mock.calls[0][0]
  w.unmount(); vi.mocked(getAutoConfig).mockResolvedValueOnce(saved)
  const reloaded = mount(AutoConfigView); await flushPromises()
  expect(reloaded.get<HTMLInputElement>('[data-testid="independent-429-enabled"]').element.checked).toBe(true)
+ expect(reloaded.get<HTMLInputElement>('[data-testid="independent-429-budget"]').element.value).toBe('12')
  reloaded.unmount()
 })
 

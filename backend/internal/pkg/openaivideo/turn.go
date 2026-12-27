@@ -3,6 +3,7 @@ package openaivideo
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,14 +26,26 @@ type (
 type FrameModeratorFunc func(ctx context.Context, frames []string) error
 
 type stagedFile struct {
-	id   string
-	data []byte
+	noAudio  bool
+	id       string
+	filename string
+	data     []byte
 }
 
 // WithFile attaches a caller-verified staged video file to ctx without placing
 // raw media bytes in JSON payloads, headers, or logs.
 func WithFile(ctx context.Context, id string, data []byte) context.Context {
-	return context.WithValue(ctx, fileKey{}, stagedFile{id: id, data: data})
+	return WithFileWithName(ctx, id, "", data)
+}
+
+// WithFileWithName behaves like WithFile and records the sanitized upload
+// filename for upstream API-key relay uploads.
+func WithFileWithName(ctx context.Context, id, filename string, data []byte) context.Context {
+	return context.WithValue(ctx, fileKey{}, stagedFile{
+		id:       id,
+		filename: sanitizeFilename(filename),
+		data:     data,
+	})
 }
 
 // WithClientModel records the client-requested model name before channel or
@@ -89,6 +102,15 @@ func FileID(ctx context.Context) string {
 	return fileFromContext(ctx).id
 }
 
+// FileName returns the sanitized staged video filename attached to ctx,
+// defaulting to "video.mp4" when none was recorded.
+func FileName(ctx context.Context) string {
+	if name := strings.TrimSpace(fileFromContext(ctx).filename); name != "" {
+		return name
+	}
+	return defaultFilename
+}
+
 var (
 	videoReadMarkerBytes           = []byte("video_read")
 	inputVideoReferenceMarkerBytes = []byte("input_video_reference")
@@ -122,7 +144,7 @@ func Reference(body []byte) (string, bool, error) {
 	toolsVal := root.Get("tools")
 	tools := toolsVal.Array()
 	for _, t := range tools {
-		if t.IsObject() && t.Get("type").String() == "video_read" {
+		if t.IsObject() && t.Get("type").String() == "video_read" && t.Get("execution").String() != "client" {
 			matched = true
 		}
 	}
@@ -145,6 +167,10 @@ func Reference(body []byte) (string, bool, error) {
 			}
 			switch part.Get("type").String() {
 			case "input_video_reference":
+				if part.Get("execution").String() == "client" && part.Get("file_id").String() == "" {
+					invalid = true
+					continue
+				}
 				matched = true
 				if id != "" || part.Get("execution").String() != "server" || part.Get("file_id").String() == "" {
 					invalid = true
@@ -181,7 +207,51 @@ func Reference(body []byte) (string, bool, error) {
 	return id, true, nil
 }
 
+// RewriteReferenceFileID replaces the input_video_reference file_id inside a
+// validated server-side video_read request body with upstreamFileID while
+// preserving all other request fields.
+func RewriteReferenceFileID(body []byte, expectedFileID, upstreamFileID string) ([]byte, error) {
+	upstreamFileID = strings.TrimSpace(upstreamFileID)
+	if upstreamFileID == "" {
+		return nil, TurnError{reason: "missing upstream video file_id"}
+	}
+	id, matched, refErr := Reference(body)
+	if !matched || refErr != nil || (expectedFileID != "" && id != expectedFileID) {
+		return nil, TurnError{reason: "invalid hosted video request"}
+	}
+	doc := ojson.NewDoc(body)
+	replaced := false
+	for i, m := range doc.Get("input").Array() {
+		for j, p := range m.Get("content").Array() {
+			if p.Get("type").String() != "input_video_reference" {
+				continue
+			}
+			var partMap map[string]any
+			dec := json.NewDecoder(strings.NewReader(p.Raw))
+			dec.UseNumber()
+			if err := dec.Decode(&partMap); err != nil || partMap == nil {
+				return nil, fmt.Errorf("decode input_video_reference part: %w", err)
+			}
+			partMap["file_id"] = upstreamFileID
+			if err := doc.Set(fmt.Sprintf("input.%d.content.%d", i, j), partMap); err != nil {
+				return nil, fmt.Errorf("rewrite input_video_reference file_id: %w", err)
+			}
+			replaced = true
+		}
+	}
+	if !replaced {
+		return nil, TurnError{reason: "invalid hosted video request"}
+	}
+	out := doc.Bytes()
+	rewrittenID, ok, err := Reference(out)
+	if !ok || err != nil || rewrittenID != upstreamFileID {
+		return nil, TurnError{reason: "rewritten video request failed validation"}
+	}
+	return out, nil
+}
+
 // Viewer uploads a staged video and extracts sampled frames for a single request.
+// WithAudio requires View to append one inline WAV URL after the image URLs.
 type Viewer interface {
 	Upload(ctx context.Context, data []byte, model string) (string, error)
 	View(ctx context.Context, ref string, start, end, fps float64) ([]string, error)
@@ -200,7 +270,7 @@ const (
 type Turn struct {
 	viewer Viewer
 	ref    string
-	frames []string
+	media  []string // image and optional audio URLs, in exact replay order
 }
 
 // Uploaded reports whether the video has been uploaded upstream.
@@ -219,19 +289,28 @@ func (t *Turn) Prepare(ctx context.Context, finalPayload []byte) error {
 		doc.Get("tools.0.type").String() != "function" || doc.Get("tools.0.name").String() != "video_read" {
 		return TurnError{reason: "video requires a model and the video_read function in the final payload"}
 	}
-	remaining := t.frames
+	remaining := t.media
 	for _, item := range doc.Get("input").Array() {
 		for _, part := range item.Get("content").Array() {
-			if part.Get("type").String() != "input_image" {
+			kind := part.Get("type").String()
+			if kind != "input_image" && kind != "input_audio" {
 				continue
 			}
-			if item.Get("role").String() != "user" || len(remaining) == 0 || part.Get("image_url").String() != remaining[0] {
+			if kind == "input_audio" {
+				if item.Get("role").String() != "user" || len(remaining) == 0 || !strings.HasPrefix(remaining[0], audioURLPrefix) ||
+					part.Get("audio_url").String() != remaining[0] || part.Get("file_id").Exists() {
+					return TurnError{reason: "video audio changed in the final payload"}
+				}
+			} else if item.Get("role").String() != "user" || len(remaining) == 0 || part.Get("image_url").String() != remaining[0] || strings.HasPrefix(remaining[0], audioURLPrefix) {
 				return TurnError{reason: "video frames changed in the final payload"}
 			}
 			remaining = remaining[1:]
 		}
 	}
 	if len(remaining) != 0 {
+		if strings.HasPrefix(remaining[0], audioURLPrefix) {
+			return TurnError{reason: "video audio missing from the final payload"}
+		}
 		return TurnError{reason: "video frames missing from the final payload"}
 	}
 	if t.ref == "" {
@@ -251,8 +330,15 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 	if id, matched, errRef := Reference(body); !matched || errRef != nil || len(file.data) == 0 || id != file.id {
 		return nil, TurnError{reason: "invalid hosted video request"}
 	}
+	withAudio := audioEnabled(ctx)
+	tool := readerToolDefinition
+	if withAudio {
+		tool = strings.Replace(tool, "frames only.", "frames and the original audio. Use at most 30 seconds per call.", 1)
+	} else if audioMissing(ctx) {
+		tool = strings.Replace(tool, "frames only.", "frames only. This video has no audio track.", 1)
+	}
 	workingLease := WorkingLeaseFromContext(ctx)
-	docEstimate := int64(len(body)) + int64(len(readerToolDefinition)) + 512
+	docEstimate := int64(len(body)) + int64(len(tool)) + 512
 	if workingLease != nil {
 		if err := workingLease.SetDocBytes(docEstimate); err != nil {
 			return nil, VideoFailure(ctx, err)
@@ -279,7 +365,7 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 			}
 		}
 	}
-	if err := doc.SetRaw("tools", readerToolDefinition); err != nil {
+	if err := doc.SetRaw("tools", tool); err != nil {
 		return nil, err
 	}
 	if err := doc.Set("parallel_tool_calls", false); err != nil {
@@ -295,6 +381,11 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 	defer func() {
 		if errRun != nil {
 			errRun = VideoFailure(ctx, errRun)
+			// No later inference or viewer callback can reopen failover once
+			// the source has been uploaded to a particular credential.
+			if status, ok := errors.AsType[UpstreamStatusError](errRun); ok && status.BeforeUpload() && turn.Uploaded() {
+				errRun = NewPostUploadStatusError(status.StatusCode())
+			}
 		}
 	}()
 
@@ -302,7 +393,7 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 	// cached_tokens and reasoning_tokens, across all inference rounds.
 	totals := map[string]int64{}
 	var reads []map[string]any
-	var frameBytes int
+	var frameBytes, audioBytes int
 	for round := 0; round < MaxInferenceTurns; round++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -417,19 +508,52 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		if remainingBudget <= 0 {
 			return nil, NewFrameBudgetExceededError()
 		}
-		images, errView := v.View(WithFrameByteBudget(ctx, remainingBudget), turn.ref, start, end, fps)
-		if round > 0 && len(turn.frames) > 0 && errors.Is(errView, ErrNoVideoFrames) {
-			images = nil
+		viewCtx := WithFrameByteBudget(ctx, remainingBudget)
+		if withAudio {
+			if err := checkAudioWindow(start, end); err != nil {
+				return nil, err
+			}
+			if audioBytes >= DefaultMaxTurnAudioBytes {
+				return nil, errAudioBudget
+			}
+			viewCtx = context.WithValue(viewCtx, audioBudgetKey{}, DefaultMaxTurnAudioBytes-audioBytes)
+		}
+		media, errView := v.View(viewCtx, turn.ref, start, end, fps)
+		if round > 0 && len(turn.media) > 0 && errors.Is(errView, ErrNoVideoFrames) {
+			media = nil
 			errView = nil
 		}
-		if errView != nil || len(images) > 12 || (len(images) == 0 && (round == 0 || len(turn.frames) == 0)) {
+		if errView != nil {
 			return nil, VideoFailure(ctx, errView)
 		}
-		parts := make([]map[string]string, 0, len(images))
-		var batchFrameBytes int64
+		images := media
+		var clip string
+		var duration float64
+		if withAudio && (len(media) > 0 || round == 0) {
+			if len(media) == 0 || !strings.HasPrefix(media[len(media)-1], audioURLPrefix) {
+				return nil, ErrAudioUnavailable
+			}
+			last := len(media) - 1
+			clip, images = media[last], media[:last:last]
+			// Validate custom viewers at the same boundary as the remote MCP reader.
+			var err error
+			duration, err = checkedWAVDuration(clip[len(audioURLPrefix):], audioBudget(viewCtx), end-start)
+			if err != nil {
+				return nil, err
+			}
+			audioBytes += len(clip)
+		}
+		if len(images) > maxFrames || (len(images) == 0 && (round == 0 || len(turn.media) == 0 || clip != "")) {
+			return nil, NewPostUploadStatusError(http.StatusBadGateway)
+		}
+		parts := make([]map[string]string, 0, len(media))
+		batchMediaBytes := int64(len(clip))
 		for _, img := range images {
+			if !strings.HasPrefix(img, "data:image/") {
+				return nil, NewPostUploadStatusError(http.StatusBadGateway)
+			}
 			frameBytes += len(img)
-			batchFrameBytes += int64(len(img))
+			batchMediaBytes += int64(len(img))
 			if frameBytes > DefaultMaxTurnFrameBytes {
 				return nil, NewFrameBudgetExceededError()
 			}
@@ -437,7 +561,7 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		}
 		if len(images) > 0 {
 			if workingLease != nil {
-				if err := workingLease.EnsureFramesRetained(int64(frameBytes)); err != nil {
+				if err := workingLease.EnsureFramesRetained(int64(frameBytes + audioBytes)); err != nil {
 					return nil, err
 				}
 			}
@@ -448,6 +572,10 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 			}
 		}
 		callOutputMsg := fmt.Sprintf("%d frames follow in order for [%g, %g) seconds at %g fps. %d further reads available.", len(images), start, end, fps, MaxInferenceTurns-2-round)
+		if clip != "" {
+			parts = append(parts, map[string]string{"type": "input_audio", "audio_url": clip})
+			callOutputMsg += fmt.Sprintf(" Original audio follows the frames for [%g, %g) seconds.", start, start+duration)
+		}
 		if len(images) == 0 {
 			callOutputMsg = fmt.Sprintf("0 frames returned for [%g, %g) seconds at %g fps (end of video reached). %d further reads available.", start, end, fps, MaxInferenceTurns-2-round)
 		}
@@ -461,7 +589,7 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		}
 		replayGrowth := replayItemsBytes + int64(len(callID)+len(callOutputMsg)+96)
 		if len(parts) > 0 {
-			replayGrowth += batchFrameBytes + int64(len(parts)*48+64)
+			replayGrowth += batchMediaBytes + int64(len(parts)*48+64)
 		}
 		if workingLease != nil {
 			if err := workingLease.AddDocBytes(replayGrowth); err != nil {
@@ -470,8 +598,8 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		}
 		docEstimate += replayGrowth
 
-		turn.frames = append(turn.frames, images...)
-		reads = append(reads, map[string]any{
+		turn.media = append(turn.media, media...)
+		read := map[string]any{
 			"type":          "video_read_call",
 			"id":            "vrc_" + callID,
 			"call_id":       callID,
@@ -481,7 +609,14 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 			"end_seconds":   end,
 			"modalities":    []string{"frames"},
 			"frames":        map[string]any{"fps": fps},
-		})
+		}
+		if clip != "" {
+			read["modalities"] = []string{"frames", "audio"}
+			read["audio"] = map[string]float64{"start_seconds": start, "end_seconds": start + duration}
+		} else if withAudio && len(images) == 0 {
+			read["modalities"] = []string{}
+		}
+		reads = append(reads, read)
 		// Replay the completed turn in order under store=false: strip upstream
 		// item IDs and keep reasoning items only when encrypted_content is present.
 		for _, item := range outputItems {

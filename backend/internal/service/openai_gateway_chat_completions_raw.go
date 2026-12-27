@@ -108,13 +108,17 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		// anchored to the client's stable conversation prefix.
 		grokCacheIdentity = resolveGrokCacheIdentity(c, body, "", upstreamModel)
 	}
-	if openai.RequiresResponsesForToolCalls(upstreamModel) && (len(gjson.GetBytes(body, "tools").Array()) > 0 || len(gjson.GetBytes(body, "functions").Array()) > 0) {
-		err := fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))
-		return nil, rejectGatewayRequest(c, writeChatCompletionsError, err.Error(), err)
-	}
-	if openai.IsGPT6SolOrLunaModelSpelling(upstreamModel) && (len(gjson.GetBytes(body, "tools").Array()) > 0 || len(gjson.GetBytes(body, "functions").Array()) > 0) && gjson.GetBytes(body, "reasoning_effort").String() != "none" {
-		err := fmt.Errorf("%s requires Responses for tool calls with reasoning; this account only supports Chat Completions. Use reasoning_effort=none or a Responses-capable account", upstreamModel)
-		return nil, rejectGatewayRequest(c, writeChatCompletionsError, err.Error(), err)
+	// An explicit native dual-endpoint account delegates Chat tool support to its upstream.
+	// Keep the legacy preflight for chat-only accounts and automatic fallback.
+	if !account.followsOpenAIInboundProtocol() && (len(gjson.GetBytes(body, "tools").Array()) > 0 || len(gjson.GetBytes(body, "functions").Array()) > 0) {
+		if openai.RequiresResponsesForToolCalls(upstreamModel) {
+			err := fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))
+			return nil, rejectGatewayRequest(c, writeChatCompletionsError, err.Error(), err)
+		}
+		if openai.IsGPT6SolOrLunaModelSpelling(upstreamModel) && gjson.GetBytes(body, "reasoning_effort").String() != "none" {
+			err := fmt.Errorf("%s requires Responses for tool calls with reasoning; this account only supports Chat Completions. Use reasoning_effort=none or a Responses-capable account", upstreamModel)
+			return nil, rejectGatewayRequest(c, writeChatCompletionsError, err.Error(), err)
+		}
 	}
 	// 3. Rewrite model in body (no protocol conversion)
 	upstreamBody := body
@@ -352,7 +356,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	requestID := resp.Header.Get("x-request-id")
-	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
+	writeStreamHeaders := newOpenAIStreamHeaderWriter(c, resp.Header, s.openAITextHeaderFilter(account))
 
 	var usage OpenAIUsage
 	var firstTokenMs *int
@@ -496,6 +500,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 					imageTracker.ObserveSSEData([]byte(payload))
 				}
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
+				if u := extractCCStreamUsage(payload); u != nil {
+					usage = *u
+				}
 				if firstTokenMs == nil {
 					var chunk apicompat.ChatCompletionsChunk
 					if json.Unmarshal([]byte(payload), &chunk) == nil && openAIChatChunkStartsTTFT(chunk) {
@@ -524,20 +532,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		}
 		scanErr = scanner.Err()
 	} else {
-		pump := newAnthropicNativeLinePump(scanner.scanner, streamInterval, s.cfg)
+		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
 		defer pump.stop()
 		for {
 			line, rerr := pump.next()
-			if scanner.inspect && rerr == nil {
-				scanner.inspect = false
-				if id := deepSeekChatSSESyntheticPrefixID(line, upstreamModel); id != "" {
-					next, nextErr := pump.next()
-					if !deepSeekChatSSERealStart(next, upstreamModel, id) && handleLine(line) {
-						break
-					}
-					line, rerr = next, nextErr
-				}
-			}
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) {
 					scanErr = rerr
@@ -742,6 +740,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveOpenAI(respBody, strings.TrimSpace(gjson.GetBytes(respBody, "type").String()))
+	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
 	if c.Request != nil {
 		regionalMeterObserveUsage(c.Request.Context(), respBody, "json")
 	}
@@ -770,8 +769,8 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 	respBody = s.replaceModelInResponseBody(respBody, upstreamModel, originalModel)
 
-	if s.responseHeaderFilter != nil {
-		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	if filter := s.openAITextHeaderFilter(account); filter != nil {
+		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, filter)
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		c.Writer.Header().Set("Content-Type", ct)

@@ -729,7 +729,6 @@ export function getModelsByPlatform(platform: string): string[] {
       'deepseek-v4-flash:0731',
       'deepseek-v4-pro:0813'
     ]
-    case 'doubao': return doubaoModels
     case 'minimax': return minimaxModels
     case 'baidu': return baiduModels
     case 'spark': return sparkModels

@@ -1,5 +1,5 @@
 export interface OAuthDegradationConfig {
- independent_429?: { enabled: boolean; min_samples: number }
+ independent_429?: { enabled: boolean; min_samples: number; daily_test_budget?: number }
  probe_enabled?: boolean | null
  candy_retest_enabled?: boolean | null
  upstream_429_enabled?: boolean | null
@@ -19,6 +19,8 @@ export function defaultOAuthDegradationConfig(): OAuthDegradationConfig {
 }
 export function oauthDegradationError(c: OAuthDegradationConfig): boolean {
  const active = c.independent_429
+ const budget = active?.daily_test_budget
+ if (active?.enabled && (budget == null || !Number.isInteger(budget) || budget < 2 || budget > 1000)) return true
  if (active?.enabled && (!Number.isInteger(active.min_samples) || active.min_samples < 20 || active.min_samples > 200)) return true
  const limitConcurrency = c.limit_concurrency !== false, limitModels = c.limit_models !== false
  if (c.enabled && ((c.probe_enabled !== false && c.threshold_percent == null) || missingDegradationConfirmation(c) || !limitConcurrency && !limitModels && !c.limit_groups)) return true

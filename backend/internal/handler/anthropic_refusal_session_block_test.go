@@ -33,8 +33,8 @@ func (cache *refusalHandlerCache) FindCyberSessionBlocked(_ context.Context, key
 	return "", nil
 }
 
-func (cache *refusalHandlerCache) SetCyberSessionBlocked(_ context.Context, _ string, keys []string, _ time.Duration) error {
-	cache.blocked = keys[0]
+func (cache *refusalHandlerCache) SetCyberSessionBlocked(_ context.Context, block service.CyberSessionBlock, _ time.Duration) error {
+	cache.blocked = block.Keys[0]
 	return nil
 }
 
@@ -65,8 +65,8 @@ func TestAnthropicRefusalMessagesRechecksAfterSlotAndBeforeForward(t *testing.T)
 			concurrency := service.NewConcurrencyService(slots)
 			gateway := service.NewGatewayService(
 				nil, &fakeGroupRepo{group: group}, nil, nil, nil, nil, nil, cache, cfg,
-				snapshot, concurrency, nil, nil, nil, nil, upstream,
-				nil, nil, nil, nil, nil, settings, nil, nil, nil, nil, nil, nil,
+				snapshot, concurrency, nil, service.NewRateLimitService(&anthropic413AccountRepo{}, nil, cfg, nil, nil), nil, nil, upstream,
+				nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, settings, nil, nil, nil, nil, nil, nil,
 			)
 			billing := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 			t.Cleanup(billing.Stop)
@@ -85,7 +85,8 @@ func TestAnthropicRefusalMessagesRechecksAfterSlotAndBeforeForward(t *testing.T)
 				request.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: key.UserID})
 				if scenario != "blocked_by_upstream" {
 					slots.before = func() {
-						require.Len(t, cache.lookups, 1)
+						require.Len(t, cache.lookups, 2, "both refusal and general safeguard admission must run before the slot wait")
+						require.NotEqual(t, cache.lookups[0], cache.lookups[1])
 						cache.blocked = cache.lookups[0]
 						if scenario == "blocked_after_ping" {
 							request.SSEvent("ping", gin.H{"type": "ping"})
@@ -103,7 +104,9 @@ func TestAnthropicRefusalMessagesRechecksAfterSlotAndBeforeForward(t *testing.T)
 				require.Contains(t, recorder.Body.String(), "session_blocked_after_refusal")
 			}
 			require.NotEmpty(t, cache.blocked)
-			require.Equal(t, []string{cache.blocked, cache.blocked, cache.blocked}, cache.lookups)
+			require.Len(t, cache.lookups, 4)
+			require.NotEqual(t, cache.blocked, cache.lookups[1], "the general safeguard lookup uses a separate namespace")
+			require.Equal(t, []string{cache.blocked, cache.lookups[1], cache.blocked, cache.blocked}, cache.lookups)
 			require.Zero(t, slots.active)
 			require.Equal(t, 1, slots.releases)
 			if scenario != "blocked_by_upstream" {

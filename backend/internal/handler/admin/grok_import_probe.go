@@ -214,6 +214,7 @@ func ProvideAccountHandler(
 	grokQuotaService *service.GrokQuotaService,
 	runtimeSnapshot *service.OpenAIAccountRuntimeSnapshotService,
 	performance *service.AccountPerformanceService,
+	antiDistillation *service.AccountAntiDistillationService,
 ) *AccountHandler {
 	handler := NewAccountHandler(
 		adminService,
@@ -236,5 +237,6 @@ func ProvideAccountHandler(
 	handler.SetOpenAIAccountRuntimeSnapshotService(runtimeSnapshot)
 	handler.cfg = cfg
 	handler.performance = performance
+	handler.antiDistillation = antiDistillation
 	return handler
 }

@@ -150,6 +150,8 @@ func testOpenAIVideoLifecycle(t *testing.T, createPath, upstreamPath string) {
 		nil, nil, nil, bindings, cfg, nil, concurrency, service.NewBillingService(cfg, nil), nil, billingCache, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
 	h := NewOpenAIGatewayHandler(gateway, concurrency, billingCache,
 		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
+	history := &videoTaskRepoStub{}
+	h.videoTasks = history
 	router := gin.New()
 	var actualUpstreamEndpoint string
 	router.Use(func(c *gin.Context) {

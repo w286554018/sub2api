@@ -41,6 +41,7 @@ vi.mock('@/api/admin/usage', () => ({
   },
 }))
 
+vi.mock('@/api/observerUsage', () => ({ observerUsageAPI: { filterOptions: async () => [] } }))
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     usage: {

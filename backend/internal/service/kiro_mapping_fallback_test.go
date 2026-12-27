@@ -195,7 +195,9 @@ func TestGatewayServiceCalculateTokenCost_KiroAutoUsesConservativeFallback(t *te
 	}, 1.1)
 	require.NoError(t, err)
 
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "auto", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "auto", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.InDelta(t, expected.ActualCost, cost.ActualCost, 1e-12)
 	require.InDelta(t, expected.TotalCost, cost.TotalCost, 1e-12)
@@ -226,7 +228,9 @@ func TestGatewayServiceCalculateTokenCost_KiroQwenUsesSonnetCreditRatio(t *testi
 		},
 	}
 
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.InDelta(t, float64(tokens.InputTokens)*3e-6*ratio, cost.InputCost, 1e-12)
 	require.InDelta(t, float64(tokens.OutputTokens)*15e-6*ratio, cost.OutputCost, 1e-12)
@@ -256,7 +260,9 @@ func TestGatewayServiceCalculateTokenCost_KiroQwenGroupPricingWins(t *testing.T)
 		Usage: ClaudeUsage{InputTokens: 10, OutputTokens: 4},
 	}
 
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{Group: group}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{Group: group}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.InDelta(t, 10*inputPrice, cost.InputCost, 1e-12)
 	require.InDelta(t, 4*outputPrice, cost.OutputCost, 1e-12)
@@ -285,7 +291,9 @@ func TestGatewayServiceCalculateTokenCost_KiroQwenChannelPricingWins(t *testing.
 		Usage: ClaudeUsage{InputTokens: 10, OutputTokens: 4},
 	}
 
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{Group: group}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{Group: group}, "qwen3-coder-next", 1.1, time.Time{}, &recordUsageOpts{IsKiroAccount: true})
+
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.InDelta(t, 10*inputPrice, cost.InputCost, 1e-12)
 	require.InDelta(t, 4*outputPrice, cost.OutputCost, 1e-12)
@@ -301,7 +309,8 @@ func TestGatewayServiceCalculateTokenCost_NonKiroGLM5KeepsOfficialFallback(t *te
 		Model: "glm-5",
 		Usage: ClaudeUsage{InputTokens: tokens.InputTokens, OutputTokens: tokens.OutputTokens},
 	}
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "glm-5", 1.1, time.Time{})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "glm-5", 1.1, time.Time{})
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.InDelta(t, 1000*1e-6, cost.InputCost, 1e-12)
 	require.InDelta(t, 100*3.2e-6, cost.OutputCost, 1e-12)
@@ -315,7 +324,9 @@ func TestGatewayServiceCalculateTokenCost_NonKiroQwenDoesNotUseCreditRatio(t *te
 		Usage: ClaudeUsage{InputTokens: 250000, OutputTokens: 1000},
 	}
 
-	cost := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "qwen3-coder-next", 1.1, time.Time{})
+	cost, err := svc.calculateTokenCost(context.Background(), result, &APIKey{}, "qwen3-coder-next", 1.1, time.Time{})
+
+	require.NoError(t, err)
 	require.NotNil(t, cost)
 	require.Zero(t, cost.ActualCost)
 }

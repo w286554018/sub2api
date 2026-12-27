@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -29,26 +30,30 @@ type drainingImageStore struct {
 }
 
 func (s *drainingImageStore) Save(_ context.Context, task *service.ImageTaskRecord, _ time.Duration) error {
-	if task.Status == service.ImageTaskStatusProcessing {
-		s.created()
-	} else {
-		s.mu.Lock()
-		fail := s.failures > 0
-		if fail {
+	s.created()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.task = *task
+	return nil
+}
+
+func (s *drainingImageStore) CompareAndSwap(_ context.Context, before, after *service.ImageTaskRecord, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !reflect.DeepEqual(s.task, *before) {
+		return false, nil
+	}
+	if after.Status != service.ImageTaskStatusProcessing {
+		if s.failures > 0 {
 			s.failures--
-		}
-		s.mu.Unlock()
-		if fail {
 			s.failed <- struct{}{}
-			return errors.New("fixture terminal storage unavailable")
+			return false, errors.New("fixture terminal storage unavailable")
 		}
 		close(s.storing)
 		<-s.finish
 	}
-	s.mu.Lock()
-	s.task = *task
-	s.mu.Unlock()
-	return nil
+	s.task = *after
+	return true, nil
 }
 
 func (s *drainingImageStore) Get(context.Context, string) (*service.ImageTaskRecord, error) {
@@ -68,7 +73,7 @@ func TestAsyncImageSubmissionRetainsLifecycleThroughMaintenanceAndPersistence(t 
 	finish := func() { finishOnce.Do(func() { close(store.finish) }) }
 	defer finish()
 	tasks := service.NewImageTaskServiceWithUploader(store, nil, time.Hour, time.Minute)
-	h := handler.NewAsyncImageHandler(tasks, nil)
+	h := handler.NewAsyncImageHandler(tasks, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
@@ -110,7 +115,7 @@ func TestAsyncImageSubmissionRetainsLifecycleThroughMaintenanceAndPersistence(t 
 
 func newRetryingImageServer(l *Lifecycle, store *drainingImageStore) *http.Server {
 	tasks := service.NewImageTaskServiceWithUploader(store, nil, time.Hour, time.Minute)
-	h := handler.NewAsyncImageHandler(tasks, nil)
+	h := handler.NewAsyncImageHandler(tasks, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{

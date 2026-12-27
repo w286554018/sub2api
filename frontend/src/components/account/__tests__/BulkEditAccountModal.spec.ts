@@ -1,5 +1,6 @@
 import { getAutoConfig } from '@/api/admin/autoConfig'
 import { defaultExcelBPSDefaults } from '@/utils/excelBPSDefaults'
+vi.mock('@/api/admin/customUpstream', () => ({ customUpstreamAPI: { apis: async () => ({ revision: '', items: [{ id: 'kling', name: 'Kling video' }] }) } }))
 vi.mock('@/api/admin/autoConfig', () => ({ getAutoConfig: vi.fn() }))
 beforeEach(() => { vi.mocked(getAutoConfig).mockResolvedValue({ excel_bps: defaultExcelBPSDefaults() } as Awaited<ReturnType<typeof getAutoConfig>>) })
 import { describe, expect, it, vi, beforeEach } from 'vitest'
@@ -1159,6 +1160,41 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
+  it('按入站协议转发与 Azure 响应头批量设置互不覆盖', async () => {
+    const targets = { selectedPlatforms: ['openai'], selectedTypes: ['apikey'] }
+    const route = mountModal(targets)
+    await route.get('#bulk-edit-openai-responses-mode-enabled').setValue(true)
+    await route.get('[data-testid="bulk-edit-openai-responses-mode-select"]').setValue('follow_inbound')
+    await route.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: { openai_responses_mode: 'follow_inbound' }
+    })
+    route.unmount()
+    const headers = mountModal(targets)
+    await headers.get('[data-testid="bulk-apply-azure-headers"]').setValue(true)
+    await headers.get('[data-testid="openai-azure-response-headers"]').trigger('click')
+    await headers.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: { openai_azure_response_headers: true }
+    })
+  })
+
+  it('批量设置上游接口规则，规则留空则清除', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['apikey'] })
+    await wrapper.get('[data-testid="bulk-edit-upstream-routes-enabled"]').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], { extra: { upstream_routes: [] } })
+    await wrapper.get('[data-testid="upstream-routes-template"]').setValue('allNative')
+    await wrapper.get('[data-testid="upstream-routes-replace"]').trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], { extra: { upstream_routes: [{ to: 'same' }] } })
+    expect(mountModal({ selectedPlatforms: ['openai', 'grok'], selectedTypes: ['apikey'] }).find('[data-testid="bulk-edit-upstream-routes-enabled"]').exists()).toBe(false)
+  })
+
   it('Responses 路由独立启用，auto 提交 null，强制模式提交明确值', async () => {
     const autoWrapper = mountModal({
       selectedPlatforms: ['openai'],
@@ -1206,6 +1242,19 @@ describe('BulkEditAccountModal', () => {
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       credentials: { openai_capabilities: ['embeddings'] },
       extra: { openai_responses_mode: null }
+    })
+  })
+
+  it('offers custom interfaces', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
+    await flushPromises()
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-custom:kling"]').setValue(true)
+    for (const name of ['embeddings', 'chat_completions']) await wrapper.get(`[data-testid="bulk-edit-openai-endpoint-capability-${name}"]`).setValue(false)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: { openai_capabilities: ['custom:kling'] }, extra: { openai_responses_mode: null }
     })
   })
 
@@ -2054,17 +2103,44 @@ describe('BulkEditAccountModal', () => {
     filteredWrapper.unmount()
   })
 
+  it('video_read only changes audio on explicit bulk opt-in for verified direct OAuth selections', async () => {
+    const selected = { selectedPlatforms: ['openai'], selectedTypes: ['oauth'] }
+    const wrapper = mountModal(selected)
+    const selector = '[data-testid="bulk-codex-video-read-audio"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.setProps({ directVideoEligible: true })
+    const apply = wrapper.get('#bulk-edit-codex-video-read-audio-enabled')
+    expect(wrapper.get(selector).attributes('disabled')).toBeDefined()
+    await apply.setValue(true)
+    await wrapper.get(selector).setValue('auto')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: { codex_video_read_audio: 'auto' }
+    })
+
+    await wrapper.get(selector).setValue('frames')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: { codex_video_read_audio: false }
+    })
+    wrapper.unmount()
+  })
+
   it('OpenAI OAuth 批量编辑应支持设置 codex_video_read_bridge 三态并仅对纯 OAuth 可见', async () => {
     const setupTokenWrapper = mountModal({
       selectedPlatforms: ['openai'],
       selectedTypes: ['setup-token']
     })
     expect(setupTokenWrapper.find('#bulk-edit-codex-video-read-bridge-enabled').exists()).toBe(false)
+    expect(setupTokenWrapper.find('[data-testid="bulk-codex-video-read-audio"]').exists()).toBe(false)
     setupTokenWrapper.unmount()
 
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
-      selectedTypes: ['oauth']
+      selectedTypes: ['oauth'],
+      directVideoEligible: true
     })
     expect(wrapper.find('#bulk-edit-codex-video-read-bridge-enabled').exists()).toBe(true)
 
@@ -2102,6 +2178,47 @@ describe('BulkEditAccountModal', () => {
       }
     })
     wrapper.unmount()
+
+    // OpenAI API Key 默认禁用，保留旧布尔值，自动探测单独写入 auto。
+    const apiKeyWrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    expect(apiKeyWrapper.find('#bulk-edit-codex-video-read-bridge-enabled').exists()).toBe(true)
+    const apiKeySelect = apiKeyWrapper.get('[data-testid="bulk-codex-video-read-bridge-select"]')
+    expect((apiKeySelect.element as HTMLSelectElement).value).toBe('disabled')
+    expect(apiKeySelect.findAll('option').map(o => o.attributes('value'))).toEqual(['disabled', 'auto', 'enabled'])
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await apiKeyWrapper.get('#bulk-edit-codex-video-read-bridge-enabled').setValue(true)
+    await apiKeySelect.setValue('auto')
+    await apiKeyWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { codex_video_read_bridge: 'auto', codex_video_read_bridge_enabled: null }
+    })
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await apiKeySelect.setValue('enabled')
+    await apiKeyWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        codex_video_read_bridge: true,
+        codex_video_read_bridge_enabled: null
+      }
+    })
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await apiKeySelect.setValue('disabled')
+    await apiKeyWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        codex_video_read_bridge: null,
+        codex_video_read_bridge_enabled: null
+      }
+    })
+    apiKeyWrapper.unmount()
   })
 })
 

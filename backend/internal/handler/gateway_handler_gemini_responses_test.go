@@ -97,7 +97,7 @@ func TestGatewayHandlerResponses_RoutesGeminiGroupNativelyWithPreviousResponseID
 	gatewayService := service.NewGatewayService(
 		nil, groupRepo, nil, nil, nil, nil, nil, nil, nil,
 		snapshot,
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	geminiCompat := service.NewGeminiMessagesCompatService(nil, groupRepo, nil, snapshot, nil, nil, upstream, nil, cfg)
 	billingCacheService := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)

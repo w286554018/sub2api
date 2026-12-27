@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/iprisk"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -18,23 +19,25 @@ import (
 type IngressRejectReason string
 
 const (
-	IngressRejectQueryAPIKeyDeprecated    IngressRejectReason = "query_api_key_deprecated"
-	IngressRejectAPIKeyRequired           IngressRejectReason = "api_key_required"
-	IngressRejectInvalidAPIKey            IngressRejectReason = "invalid_api_key"
-	IngressRejectAPIKeyDisabled           IngressRejectReason = "api_key_disabled"
-	IngressRejectIPRestricted             IngressRejectReason = "ip_restricted"
-	IngressRejectUserInactive             IngressRejectReason = "user_inactive"
-	IngressRejectGroupDeleted             IngressRejectReason = "group_deleted"
-	IngressRejectGroupDisabled            IngressRejectReason = "group_disabled"
-	IngressRejectGroupNotAllowed          IngressRejectReason = "group_not_allowed"
-	IngressRejectGroupUnassigned          IngressRejectReason = "group_unassigned"
-	IngressRejectInvalidAuthRateLimited   IngressRejectReason = "invalid_auth_rate_limited"
-	IngressRejectAPIKeyAuthOverloaded     IngressRejectReason = "api_key_auth_overloaded"
-	IngressRejectModelNotAllowed          IngressRejectReason = "model_not_allowed"
-	IngressRejectStreamRequired           IngressRejectReason = "stream_required"
-	IngressRejectLongContextDisabled      IngressRejectReason = "long_context_disabled"
-	IngressRejectSubagentsBlocked         IngressRejectReason = "subagents_blocked"
-	IngressRejectCodexClientRequired      IngressRejectReason = "codex_client_required"
+	IngressRejectQueryAPIKeyDeprecated  IngressRejectReason = "query_api_key_deprecated"
+	IngressRejectAPIKeyRequired         IngressRejectReason = "api_key_required"
+	IngressRejectInvalidAPIKey          IngressRejectReason = "invalid_api_key"
+	IngressRejectAPIKeyDisabled         IngressRejectReason = "api_key_disabled"
+	IngressRejectIPRestricted           IngressRejectReason = "ip_restricted"
+	IngressRejectUserInactive           IngressRejectReason = "user_inactive"
+	IngressRejectGroupDeleted           IngressRejectReason = "group_deleted"
+	IngressRejectGroupDisabled          IngressRejectReason = "group_disabled"
+	IngressRejectGroupNotAllowed        IngressRejectReason = "group_not_allowed"
+	IngressRejectGroupUnassigned        IngressRejectReason = "group_unassigned"
+	IngressRejectInvalidAuthRateLimited IngressRejectReason = "invalid_auth_rate_limited"
+	IngressRejectAPIKeyAuthOverloaded   IngressRejectReason = "api_key_auth_overloaded"
+	IngressRejectModelNotAllowed        IngressRejectReason = "model_not_allowed"
+	IngressRejectStreamRequired         IngressRejectReason = "stream_required"
+	IngressRejectAPIFormatNotOffered    IngressRejectReason = "api_format_not_offered"
+	IngressRejectLongContextDisabled    IngressRejectReason = "long_context_disabled"
+	IngressRejectSubagentsBlocked       IngressRejectReason = "subagents_blocked"
+	IngressRejectCodexClientRequired    IngressRejectReason = "codex_client_required"
+	// IngressRejectConflictingRequestFields：请求体同名字段重复声明（GHSA-p3r4-jcm3-2hph）。
 	IngressRejectConflictingRequestFields IngressRejectReason = "conflicting_request_fields"
 )
 
@@ -150,6 +153,8 @@ func normalizeIngressRejectIP(raw string) string {
 func ingressRejectRoute(path string) (string, string) {
 	path = strings.ToLower(strings.TrimSpace(path))
 	switch {
+	case service.IsCustomAPIPath(path):
+		return "custom", "openai"
 	case strings.HasPrefix(path, "/antigravity/v1beta"):
 		return "antigravity", "google"
 	case strings.HasPrefix(path, "/v1beta"):

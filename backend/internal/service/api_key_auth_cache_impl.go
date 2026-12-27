@@ -16,7 +16,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 37 // Includes group UltraFast billing and existing fork permissions.
+const apiKeyAuthSnapshotVersion = 42 // Includes both group API formats and fork-specific permissions.
 
 // Local-only generation wrapper. Old entries remain bounded by existing TTL
 // and capacity, but cannot authorize after a subscription recovery checkpoint.
@@ -476,7 +476,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			AllowLive:                       groupForSnapshot.AllowLive,
 			ForceOpenAIFast:                 groupForSnapshot.ForceOpenAIFast,
 			ForceOpenAIUltrafast:            groupForSnapshot.ForceOpenAIUltrafast,
-			FreeOpenAIFast:                  groupForSnapshot.FreeOpenAIFast, FreeOpenAIUltrafast: groupForSnapshot.FreeOpenAIUltrafast,
+			FreeOpenAIFast:                  groupForSnapshot.FreeOpenAIFast,
 			DefaultMappedModel:              groupForSnapshot.DefaultMappedModel,
 			MessagesDispatchModelConfig:     groupForSnapshot.MessagesDispatchModelConfig,
 			ModelAllowlist:                  groupForSnapshot.ModelAllowlist,
@@ -501,6 +501,11 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ProfitMinMargin:                 groupForSnapshot.ProfitMinMargin,
 			ProfitSafetyBuffer:              groupForSnapshot.ProfitSafetyBuffer,
 			RequirePrivacySet:               groupForSnapshot.RequirePrivacySet,
+			APIFormats:                      groupForSnapshot.APIFormats,
+			ImagePrice8K:                    groupForSnapshot.ImagePrice8K,
+			ForceOpenAIUltrafastOAuthOnly:   groupForSnapshot.ForceOpenAIUltrafastOAuthOnly,
+			ForceOpenAIFastOAuthOnly:        groupForSnapshot.ForceOpenAIFastOAuthOnly,
+			FreeOpenAIUltrafast:             groupForSnapshot.FreeOpenAIUltrafast,
 		}
 	}
 	return snapshot
@@ -570,11 +575,13 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			AllowImageGeneration:            snapshot.Group.AllowImageGeneration,
 			AllowBatchImageGeneration:       snapshot.Group.AllowBatchImageGeneration,
 			ImageCountBilling:               snapshot.Group.ImageCountBilling,
+			APIFormats:                      snapshot.Group.APIFormats,
 			ImageRateIndependent:            snapshot.Group.ImageRateIndependent,
 			ImageRateMultiplier:             snapshot.Group.ImageRateMultiplier,
 			ImagePrice1K:                    snapshot.Group.ImagePrice1K,
 			ImagePrice2K:                    snapshot.Group.ImagePrice2K,
 			ImagePrice4K:                    snapshot.Group.ImagePrice4K,
+			ImagePrice8K:                    snapshot.Group.ImagePrice8K,
 			VideoRateIndependent:            snapshot.Group.VideoRateIndependent,
 			VideoRateMultiplier:             snapshot.Group.VideoRateMultiplier,
 			VideoPrice480P:                  snapshot.Group.VideoPrice480P,

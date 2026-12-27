@@ -73,12 +73,12 @@ func gatewayDiagnosticFixture(base, platform string) (*gatewayDiagnosticAccounts
 
 func gatewayDiagnosticRouter(repo service.AccountRepository, cfg *config.Config, recovery *service.RateLimitService) (*gin.Engine, *gatewayTestTransport) {
 	upstream := &gatewayTestTransport{HTTPUpstream: repository.NewHTTPUpstream(cfg), seen: make(chan gatewayTestEgress, 16)}
-	svc := service.NewAccountTestService(repo, nil, nil, nil, nil, upstream, cfg, nil)
+	svc := service.NewAccountTestService(repo, nil, nil, nil, nil, nil, upstream, cfg, nil)
 	if recovery == nil {
 		// Retain the nonnil recovery sentinel: an accidental callback must fail.
 		recovery = &service.RateLimitService{}
 	}
-	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, recovery, nil, svc, nil, nil, nil, nil, nil)
+	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, recovery, nil, svc, nil, nil, nil, nil, nil)
 	router := gin.New()
 	router.POST("/api/v1/admin/accounts/:id/test", h.Test)
 	return router, upstream

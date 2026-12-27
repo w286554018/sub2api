@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -101,15 +103,19 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	nativeV2 bool,
 	requestPlatform string,
 ) (videoRead bool, release func(), handled bool) {
-	if h == nil || h.gatewayService == nil || !openaivideo.MayContainVideoReference(body) {
+	if !openaivideo.HasBridgeFileReference(body) {
 		return false, nil, false
 	}
 	fileID, matched, refErr := openaivideo.Reference(body)
-	if !matched {
-		return false, nil, false
+	// A reserved reference can never fall through to a native Files provider,
+	// including after opt-out, key rotation or a gateway restart.
+	if !matched || (refErr == nil && !openaivideo.IsBridgeFileID(fileID)) {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Invalid staged video reference")
+		return true, nil, true
 	}
-	if !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
-		return false, nil, false
+	if !h.IsVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
+		h.errorResponse(c, http.StatusNotFound, "invalid_request_error", "Video file not found")
+		return true, nil, true
 	}
 	if legacyCompact || nativeV2 {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read is not supported on compaction requests")
@@ -125,7 +131,7 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	}
 	owner, ownerOK := videoCallerOwner(subject, apiKey)
 	store := h.gatewayService.VideoStore()
-	videoBytes, releaseFileLease, found := store.Acquire(owner, ownerOK, fileID)
+	ctx, releaseFileLease, found := store.AcquireForTurn(c.Request.Context(), owner, ownerOK, fileID)
 	if !found {
 		h.errorResponse(c, http.StatusNotFound, "invalid_request_error", "Video file not found")
 		return true, nil, true
@@ -134,7 +140,7 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 		if releaseFileLease != nil {
 			releaseFileLease()
 		}
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth model")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth or video_read-enabled API key model")
 		return true, nil, true
 	}
 	releaseAll := sync.OnceFunc(func() {
@@ -142,7 +148,6 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 			releaseFileLease()
 		}
 	})
-	ctx := openaivideo.WithFile(c.Request.Context(), fileID, videoBytes)
 	ctx = openaivideo.WithClientModel(ctx, clientRequestedModel(c, reqModel))
 	if h.securityAuditCoordinator != nil || h.contentModerationService != nil {
 		ctx = openaivideo.WithFrameModerator(ctx, h.buildVideoFrameModerator(c, reqLog, apiKey, subject, reqModel))
@@ -203,4 +208,41 @@ func (h *OpenAIGatewayHandler) buildVideoFrameModerator(
 		}
 		return nil
 	}
+}
+
+const videoBackendHeader = "X-Sub2API-Video-Backend"
+
+// Reserve staged IDs even after a restart. Authorization always comes from
+// the API key and owner hash, never from the ID prefix.
+func (h *OpenAIGatewayHandler) handleStagedVideoFileRoute(c *gin.Context, endpoint string) bool {
+	if !strings.HasPrefix(endpoint, "files_") {
+		return false
+	}
+	if strings.HasPrefix(c.Param("file_id"), "file-cvx-") {
+		if strings.HasPrefix(endpoint, "files_delete/") {
+			h.DeleteVideoFile(c)
+		} else {
+			h.errorResponse(c, http.StatusNotFound, "not_found_error", "Video file not found")
+		}
+		return true
+	}
+	if endpoint != "files_create" || !middleware2.IsExplicitVideoUpload(c) {
+		return false
+	}
+	// Explicit staging streams directly to the bounded store. A disabled
+	// bridge must never redirect a caller's MP4 to another provider.
+	h.UploadVideoFile(c)
+	return true
+}
+
+func (h *OpenAIGatewayHandler) maybeStageVideoUpload(c *gin.Context, key *service.APIKey, body []byte) bool {
+	if c.GetHeader(videoBackendHeader) != "" || !openaivideo.IsMP4Upload(c.GetHeader("Content-Type"), body) ||
+		!h.IsVideoReadBridgeEnabledForAPIKey(c.Request.Context(), key) ||
+		!h.gatewayService.IsDedicatedCodexVideoGroup(c.Request.Context(), key) {
+		return false
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Request.ContentLength = int64(len(body))
+	h.UploadVideoFile(c)
+	return true
 }

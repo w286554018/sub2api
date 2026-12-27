@@ -38,6 +38,13 @@
           :disabled="isEditingSelf"
         />
       </div>
+      <div class="flex items-center justify-between gap-4">
+        <div>
+          <label for="supplier-identity" class="input-label">{{ t('supplierPortal.identity') }}</label>
+          <p class="input-hint">{{ t('supplierPortal.identityHint') }}</p>
+        </div>
+        <Toggle id="supplier-identity" v-model="form.supplier" :disabled="submitting || loadingIdentity" />
+      </div>
       <ObserverGroupSelector v-if="form.role === 'observer'" v-model="form.observer_group_ids" />
       <fieldset v-if="promotingObserver" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-600" data-test="observer-setup">
         <legend class="px-1 text-sm font-medium">{{ t('admin.users.observerSetup.title') }}</legend>
@@ -108,11 +115,13 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useClipboard } from '@/composables/useClipboard'
 import { adminAPI } from '@/api/admin'
+import { getSupplier } from '@/api/admin/suppliers'
 import type { AdminUser, ObserverSetupOptions, UpdateUserRequest, UserAttributeValuesMap } from '@/types'
 import ObserverGroupSelector from './ObserverGroupSelector.vue'
 import ModerationUserPanel from '@/components/admin/moderation/ModerationUserPanel.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
+import Toggle from '@/components/common/Toggle.vue'
 import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
@@ -133,6 +142,7 @@ const form = reactive({
   username: '',
   notes: '',
   role: 'user' as AdminUser['role'],
+  supplier: false,
   observer_group_ids: [] as number[],
   concurrency: 1,
   rpm_limit: 0,
@@ -155,6 +165,24 @@ watch(() => props.user, (u) => {
   if (u) {
     Object.assign(form, { email: u.email, password: '', username: u.username || '', notes: u.notes || '', role: u.role || 'user', observer_group_ids: [...(u.observer_group_ids || [])], concurrency: u.concurrency, rpm_limit: u.rpm_limit ?? 0, customAttributes: {} })
     passwordCopied.value = false
+  }
+}, { immediate: true })
+const loadingIdentity = ref(false)
+const originalIdentity = ref(false)
+watch(() => [props.show, props.user] as const, async ([show, user], _, onCleanup) => {
+  if (!show || !user) return
+  let current = true
+  onCleanup(() => { current = false })
+  originalIdentity.value = form.supplier = !!user.supplier_id
+  loadingIdentity.value = !!user.supplier_id
+  if (!user.supplier_id) return
+  try {
+    const profile = await getSupplier(user.supplier_id)
+    if (current) originalIdentity.value = form.supplier = profile.status === 'active'
+  } catch {
+    if (current) appStore.showError(t('supplierPortal.error'))
+  } finally {
+    if (current) loadingIdentity.value = false
   }
 }, { immediate: true })
 watch(() => props.show, () => { resetObserverSetup(); observerPromotionSaved.value = false })
@@ -195,6 +223,7 @@ const handleUpdateUser = async () => {
       data.role = form.role
       data.observer_group_ids = form.observer_group_ids
     }
+    if (form.supplier !== originalIdentity.value) data.supplier = form.supplier
     if (promotingObserver.value && Object.values(observerSetup).some(Boolean)) data.observer_setup = { ...observerSetup }
     if (form.password.trim()) data.password = form.password.trim()
     // 提升为管理员属敏感操作：后端返回 STEP_UP_REQUIRED 时弹 TOTP 验证并重试

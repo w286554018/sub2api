@@ -158,8 +158,9 @@ export default {
   },
  degradation: {
   "independentScope": "Only requests forwarded to Sol or Astra count toward the 429 threshold and qualify for retests, excluding gpt-6-sol: its model-specific HTTP 429 rate limits are not evidence of degradation. Use up to 200 business samples per account and model in the last hour. Confirmed reviews apply the selected account actions. Enabling model restrictions updates the account mapping using the retained model whitelist.",
+  "independentBudget": "Daily paid test budget (2–1,000 requests)",
   "independentSamples": "Minimum business request samples (20–200)",
-  "independentHint": "Business HTTP 429 pressure can trigger tests on the original account and model. Only five consecutive upstream HTTP 429 responses in the same review trigger the configured degradation actions. Timeouts, empty or truncated answers, and the text 429 do not count toward the streak.",
+  "independentHint": "Tests incur charges. Set a daily budget before enabling them. Business HTTP 429 pressure can trigger tests on the original account and model. Only five consecutive upstream HTTP 429 responses in the same review trigger the configured degradation actions. Timeouts, empty or truncated answers, and the text 429 do not count toward the streak.",
   "independentEnable": "Run independent tests at the 429 threshold",
   "title": "Degradation actions",
   "hint": "The probe branch retains its confirmation policy. HTTP 429 pressure only starts the independent tests below; it never proves a wrong answer or directly changes account concurrency.",

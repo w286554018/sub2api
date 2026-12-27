@@ -209,9 +209,9 @@ func TestForwardResponsesDeepSeekExplicitImageSchema(t *testing.T) {
 					other = "image_url"
 				}
 				require.False(t, image.Get(other).Exists(), "only the configured image payload may be sent")
-				normalized, err := normalizeDeepSeekResponsesRequestBodyChecked(account, body)
+				normalized, err := normalizeDeepSeekResponsesRequestBody(account, body)
 				require.NoError(t, err)
-				again, err := normalizeDeepSeekResponsesRequestBodyChecked(account, normalized)
+				again, err := normalizeDeepSeekResponsesRequestBody(account, normalized)
 				require.NoError(t, err)
 				require.Equal(t, string(normalized), string(again))
 			})

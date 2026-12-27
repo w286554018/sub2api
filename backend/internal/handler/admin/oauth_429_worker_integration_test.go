@@ -80,7 +80,7 @@ func TestOAuth429HandlerPostgresWorkerLoopback(t *testing.T) {
 	off := false
 	cfg.DegradationAction.Enabled = true
 	cfg.DegradationAction.ProbeEnabled = &off
-	cfg.DegradationAction.Independent429 = service.OAuth429TestConfig{Enabled: true, MinSamples: 20}
+	cfg.DegradationAction.Independent429 = service.OAuth429TestConfig{Enabled: true, DailyTestBudget: 20, MinSamples: 20}
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPut, "/config", strings.NewReader(string(raw)))
@@ -92,7 +92,7 @@ func TestOAuth429HandlerPostgresWorkerLoopback(t *testing.T) {
 	router.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/config", nil))
 	require.Equal(t, 200, read.Code)
 	require.Contains(t, read.Body.String(), `"min_samples":20`)
-	require.NotContains(t, read.Body.String(), "daily_test_budget")
+	require.Contains(t, read.Body.String(), `"daily_test_budget":20`)
 	a := &service.Account{Name: "fixture-only", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, Status: service.StatusActive, Schedulable: true, Concurrency: 50, Credentials: map[string]any{"access_token": "loopback-fixture", "model_mapping": map[string]any{"gpt-6-astra": "gpt-6-astra", "gpt-6-luna": "gpt-6-luna"}}, Extra: map[string]any{}}
 	require.NoError(t, accounts.Create(ctx, a))
 	_, err = db.ExecContext(ctx, `UPDATE accounts SET rate_limit_reset_at=clock_timestamp()+INTERVAL '1 hour' WHERE id=$1`, a.ID)
@@ -106,7 +106,7 @@ func TestOAuth429HandlerPostgresWorkerLoopback(t *testing.T) {
 	target, err := url.Parse(provider.URL)
 	require.NoError(t, err)
 	tests := service.NewAccountTestService(accounts, nil, nil, nil, nil, nil, oauth429HandlerLoopback{target: target}, runtime, nil)
-	runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, runtime, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(repository.NewConcurrencyCache(rdb, 15, 60)))
+	runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, nil, nil, runtime, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(repository.NewConcurrencyCache(rdb, 15, 60)))
 	defer runner.Stop()
 	runner.StartOAuth429Worker()
 	for i := 0; i < 20; i++ {

@@ -7,6 +7,7 @@
       <p v-if="!result.items.length">{{ t('profitOps.providersEmpty') }}</p>
       <div v-for="p in result.items" :key="p.provider_id" class="space-y-2" :data-testid="`provider-link-${p.provider_id}`">
         <div class="flex flex-wrap items-center gap-2"><span>{{ p.provider_name }} #{{ p.provider_id }} → {{ channelName(p) }}</span><button type="button" class="btn btn-secondary btn-sm" :aria-expanded="editing === p.provider_id" :disabled="busy" @click="begin(p)">{{ t('profitOps.linkChannel') }}</button></div>
+        <p v-if="p.auth_mode === 'key_probe'" class="text-xs text-gray-500">{{ t('matureProviders.balanceFromKeyProbe') }}</p>
         <label class="flex flex-wrap items-center gap-2 text-sm">{{ t('channelConfig.costMode') }}
           <Select :model-value="p.cost_mode || 'wallet'" :options="costModes" :disabled="busy" @update:model-value="setCostMode(p, $event)" />
         </label>

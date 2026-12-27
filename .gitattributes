@@ -33,3 +33,8 @@ Dockerfile text eol=lf
 # picking either side (task state lives in task.json, not index.md). See
 # .trellis/spec/cli/backend/directory-structure.md for details.
 .trellis/workspace/*/journal-*.md merge=union
+
+backend/internal/pkg/modeltrace/data/shared_detector.bin binary
+
+# SSE captures require a final empty event delimiter.
+backend/internal/service/testdata/**/*.sse whitespace=-blank-at-eof

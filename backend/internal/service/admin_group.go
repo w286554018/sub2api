@@ -124,7 +124,8 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 		} else if acc.Platform != platform {
 			continue
 		}
-		for model := range acc.GetModelMapping() {
+		mapping := acc.GetModelMapping()
+		for model := range mapping {
 			model = strings.TrimSpace(model)
 			if model == "" {
 				continue
@@ -134,6 +135,23 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 			}
 			seen[model] = struct{}{}
 			candidates = append(candidates, model)
+		}
+		// System One accounts (TypeSafe / Ollama Cloud) may declare public models via
+		// extra.allowed_models when model_mapping is empty; expose those configured
+		// models too. Mapping targets are not public names, so this only applies to
+		// empty mappings.
+		if len(mapping) == 0 && acc.IsSystemOneCapable() {
+			for _, model := range acc.GetConfiguredAllowedModels() {
+				model = strings.TrimSpace(model)
+				if model == "" {
+					continue
+				}
+				if _, ok := seen[model]; ok {
+					continue
+				}
+				seen[model] = struct{}{}
+				candidates = append(candidates, model)
+			}
 		}
 	}
 	return candidates, nil
@@ -602,6 +620,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	imagePrice1K := normalizePrice(input.ImagePrice1K)
 	imagePrice2K := normalizePrice(input.ImagePrice2K)
 	imagePrice4K := normalizePrice(input.ImagePrice4K)
+	imagePrice8K := normalizePrice(input.ImagePrice8K)
 	videoPrice480P := normalizePrice(input.VideoPrice480P)
 	videoPrice720P := normalizePrice(input.VideoPrice720P)
 	videoPrice1080P := normalizePrice(input.VideoPrice1080P)
@@ -720,6 +739,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	}
 	imageCountBilling := input.ImageCountBilling && allowImageGeneration &&
 		(platform == PlatformComposite || platform == PlatformOpenAI)
+	apiFormats, err := NormalizeAPIFormats(input.APIFormats)
+	if err != nil {
+		return nil, err
+	}
 
 	// 如果指定了复制账号的源分组，先获取账号 ID 列表
 	var accountIDsToCopy []int64
@@ -776,6 +799,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		AllowImageGeneration:            allowImageGeneration,
 		AllowBatchImageGeneration:       allowBatchImageGeneration,
 		ImageCountBilling:               imageCountBilling,
+		APIFormats:                      apiFormats,
 		ImageRateIndependent:            input.ImageRateIndependent,
 		ImageRateMultiplier:             imageRateMultiplier,
 		BatchImageDiscountMultiplier:    batchImageDiscountMultiplier,
@@ -792,6 +816,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ImagePrice1K:                    imagePrice1K,
 		ImagePrice2K:                    imagePrice2K,
 		ImagePrice4K:                    imagePrice4K,
+		ImagePrice8K:                    imagePrice8K,
 		VideoPrice480P:                  videoPrice480P,
 		VideoPrice720P:                  videoPrice720P,
 		VideoPrice1080P:                 videoPrice1080P,
@@ -1065,6 +1090,11 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if !group.AllowImageGeneration || (group.Platform != PlatformComposite && group.Platform != PlatformOpenAI) {
 		group.ImageCountBilling = false
 	}
+	if input.APIFormats != nil {
+		if group.APIFormats, err = NormalizeAPIFormats(*input.APIFormats); err != nil {
+			return nil, err
+		}
+	}
 	if input.ImageRateIndependent != nil {
 		group.ImageRateIndependent = *input.ImageRateIndependent
 	}
@@ -1143,6 +1173,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.ImagePrice4K != nil {
 		group.ImagePrice4K = normalizePrice(input.ImagePrice4K)
+	}
+	if input.ImagePrice8K != nil {
+		group.ImagePrice8K = normalizePrice(input.ImagePrice8K)
 	}
 	if input.VideoPrice480P != nil {
 		group.VideoPrice480P = normalizePrice(input.VideoPrice480P)
@@ -1571,8 +1604,8 @@ func (s *adminServiceImpl) BatchSetGroupRateMultipliers(ctx context.Context, gro
 		return nil
 	}
 	for _, e := range entries {
-		if e.RateMultiplier <= 0 {
-			return fmt.Errorf("rate_multiplier must be > 0 (user_id=%d)", e.UserID)
+		if e.RateMultiplier < 0 {
+			return infraerrors.BadRequest("INVALID_RATE_MULTIPLIER", fmt.Sprintf("rate_multiplier must be >= 0 (user_id=%d)", e.UserID))
 		}
 	}
 	return s.userGroupRateRepo.SyncGroupRateMultipliers(ctx, groupID, entries)
@@ -1697,7 +1730,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeySettings(ctx context.Context, actorA
 	}
 
 	groupID := input.GroupID
-	if strings.HasPrefix(apiKey.Key, "app:") && groupID != nil {
+	if (strings.HasPrefix(apiKey.Key, "app:") || strings.HasPrefix(apiKey.Key, "sk-app.")) && groupID != nil {
 		return nil, ErrInsufficientPerms
 	}
 	fields := APIKeyUpdateFields{
@@ -1707,6 +1740,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeySettings(ctx context.Context, actorA
 		ReasoningEffort:   input.ReasoningEffort != nil,
 		AllowLongContext:  input.AllowLongContext != nil,
 		ContextTokenLimit: input.ContextTokenLimit != nil,
+		DailyQuotaUsage:   input.ResetDailyQuota,
 		RateLimitUsage:    input.ResetRateLimitUsage,
 	}
 	if fields.IsEmpty() {
@@ -1733,10 +1767,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeySettings(ctx context.Context, actorA
 	if input.AllowLongContext != nil {
 		apiKey.AllowLongContext = *input.AllowLongContext
 	}
-	if input.ResetRateLimitUsage {
-		apiKey.Usage5h, apiKey.Usage1d, apiKey.Usage7d = 0, 0, 0
-		apiKey.Window5hStart, apiKey.Window1dStart, apiKey.Window7dStart = nil, nil, nil
-	}
+	fields.applyUsageResets(apiKey)
 
 	result := &AdminUpdateAPIKeyGroupIDResult{}
 
@@ -1816,7 +1847,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeySettings(ctx context.Context, actorA
 			result.GrantedGroupName = group.Name
 
 			// 失效认证缓存（在事务提交后执行）
-			s.invalidateAdminAPIKeySettingsCaches(ctx, apiKey, input.ResetRateLimitUsage)
+			s.invalidateAdminAPIKeySettingsCaches(ctx, apiKey, fields.RateLimitUsage || fields.DailyQuotaUsage)
 
 			result.APIKey = apiKey
 			return result, nil
@@ -1829,37 +1860,19 @@ func (s *adminServiceImpl) AdminUpdateAPIKeySettings(ctx context.Context, actorA
 	}
 
 	// 失效认证缓存
-	s.invalidateAdminAPIKeySettingsCaches(ctx, apiKey, input.ResetRateLimitUsage)
+	s.invalidateAdminAPIKeySettingsCaches(ctx, apiKey, fields.RateLimitUsage || fields.DailyQuotaUsage)
 
 	result.APIKey = apiKey
 	return result, nil
 }
 
-// AdminResetAPIKeyRateLimitUsage resets all API key rate-limit usage windows.
+// AdminResetAPIKeyRateLimitUsage resets only the 5h and 7d windows.
 func (s *adminServiceImpl) AdminResetAPIKeyRateLimitUsage(ctx context.Context, actorAdminID, keyID int64) (*APIKey, error) {
-	apiKey, err := s.apiKeyRepo.GetByID(ctx, keyID)
+	result, err := s.AdminUpdateAPIKeySettings(ctx, actorAdminID, keyID, AdminUpdateAPIKeySettingsInput{ResetRateLimitUsage: true})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.AuthorizeUserMutation(ctx, actorAdminID, apiKey.UserID); err != nil {
-		return nil, err
-	}
-	apiKey.Usage5h = 0
-	apiKey.Usage1d = 0
-	apiKey.Usage7d = 0
-	apiKey.Window5hStart = nil
-	apiKey.Window1dStart = nil
-	apiKey.Window7dStart = nil
-	if err := s.apiKeyRepo.Update(ctx, apiKey, APIKeyUpdateFields{RateLimitUsage: true}); err != nil {
-		return nil, fmt.Errorf("reset api key rate limit usage: %w", err)
-	}
-	if s.authCacheInvalidator != nil {
-		s.authCacheInvalidator.InvalidateAuthCacheByKey(ctx, apiKey.Key)
-	}
-	if s.billingCacheService != nil {
-		_ = s.billingCacheService.InvalidateAPIKeyRateLimit(ctx, apiKey.ID)
-	}
-	return apiKey, nil
+	return result.APIKey, nil
 }
 
 // ReplaceUserGroup 替换用户的专属分组

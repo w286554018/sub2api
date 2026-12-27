@@ -58,6 +58,9 @@ export default {
     featureSearch: {
       title: '功能搜索',
       placeholder: '搜索功能名称或关键词…',
+      settingsPlaceholder: '搜索功能、设置项名称或说明…',
+      indexUnavailable: '设置项索引加载失败，仍可搜索菜单和设置区块。',
+      fieldHidden: '当前配置下该设置项未显示，请先检查相关开关或模式。',
       resultCount: '{count} 个可用功能',
       noResults: '未找到匹配功能，请尝试其他名称或关键词',
       hint: '↑ ↓ 选择 · Enter 打开 · Esc 关闭'
@@ -212,6 +215,13 @@ export default {
   // Navigation
   nav: {
     customerWorkspace: '工作台',
+    customerSummary: {
+      balance: '余额',
+      today: '今日已用',
+      outstanding: '（待付款：{amount}）',
+      topUp: '充值',
+      usageButton: '用量',
+    },
     customerTools: '接入与工具',
     customerAccount: '充值与账单',
     customerSupport: '账户与支持',

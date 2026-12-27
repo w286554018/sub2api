@@ -241,15 +241,18 @@ type OpenAIUsage struct {
 	cacheReadMediaObserved      bool
 	InputTokens                 int `json:"input_tokens"`
 	ImageInputTokens            int `json:"image_input_tokens,omitempty"`
+	AudioInputTokens            int `json:"audio_input_tokens,omitempty"`
+	AudioCacheReadTokens        int `json:"audio_cache_read_tokens,omitempty"`
+	AudioOutputTokens           int `json:"audio_output_tokens,omitempty"`
 	ImageCacheReadTokens        int `json:"image_cache_read_tokens,omitempty"`
 	OutputTokens                int `json:"output_tokens"`
-	CacheCreationInputTokens    int `json:"cache_creation_input_tokens,omitempty"`
-	CacheCreation5mTokens       int `json:"cache_creation_5m_tokens,omitempty"`
-	CacheCreation1hTokens       int `json:"cache_creation_1h_tokens,omitempty"`
 	CacheCreation30mInputTokens int `json:"cache_creation_30m_input_tokens,omitempty"`
 	CacheCreation12hInputTokens int `json:"cache_creation_12h_input_tokens,omitempty"`
+	CacheCreationInputTokens    int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens        int `json:"cache_read_input_tokens,omitempty"`
 	ImageOutputTokens           int `json:"image_output_tokens,omitempty"`
+	CacheCreation5mTokens       int `json:"cache_creation_5m_tokens,omitempty"`
+	CacheCreation1hTokens       int `json:"cache_creation_1h_tokens,omitempty"`
 	KiroCredits                 float64
 
 	// Per-turn service-tier metadata for multi-turn loops (e.g. server-side video_read)
@@ -260,6 +263,9 @@ type OpenAIUsage struct {
 	BillingServiceTier    string `json:"-"`
 	HasBillingServiceTier bool   `json:"-"`
 
+	audioInputTokensPresent         bool
+	audioCacheReadTokensPresent     bool
+	audioOutputTokensPresent        bool
 	cacheCreationInputTokensPresent bool
 }
 
@@ -269,6 +275,7 @@ type OpenAIForwardResult struct {
 	// Populated only by server-side asynchronous task settlement.
 	AgentPricing         *AgentBillingSnapshot `json:"-"`
 	AgentPricingCaptured bool                  `json:"-"`
+	PricingTask          *PricingTask          `json:"-"`
 	SLAExcluded          bool                  // A metered rejection must not become a successful SLA request.
 	AuthConnectionID     string
 	// RegionalMetered prevents the legacy asynchronous path from double charging.
@@ -278,17 +285,17 @@ type OpenAIForwardResult struct {
 	// UpstreamHeaders 是直接上游的响应头，用于按账户配置解析上游请求标识。
 	UpstreamHeaders http.Header
 	Usage           OpenAIUsage
+	// Price internal turns (e.g. video_read or Anthropic compaction) individually. Usage is the aggregate.
+	TurnUsages []OpenAIUsage
+	// A per-request card keeps its original message context tier for compaction.
+	anthropicCompactionTop *UsageTokens
 	// UsageUnavailable prevents a protocol without upstream usage from being
 	// recorded or billed as if it reported an authoritative zero-token result.
 	UsageUnavailable bool
 	// ObservedUsageOnError permits settlement of authoritative usage on a strict
 	// smart session error, without interpreting absent output as non-execution.
 	ObservedUsageOnError bool
-	// TurnUsages preserves per-turn usage slices for server-side multi-turn loops
-	// (such as video_read) so context-tier pricing evaluates each turn individually
-	// while Usage retains the client-facing aggregate totals.
-	TurnUsages []OpenAIUsage
-	Model      string // 原始模型（用于响应和日志显示）
+	Model                string // 原始模型（用于响应和日志显示）
 	// BillingModel is the model used for cost calculation.
 	// When non-empty, CalculateCost uses this instead of Model.
 	// This is set by the Anthropic Messages conversion path where
@@ -371,6 +378,8 @@ type OpenAIForwardResult struct {
 	SearchCount int
 	// AudioUsage carries Voice billing units when present.
 	AudioUsage *AudioUsage
+	// CustomMeter is what a custom interface measured.
+	CustomMeter *CustomAPIMeter `json:"-"`
 
 	wsReplayInput                []json.RawMessage
 	wsReplayInputExists          bool
@@ -558,6 +567,7 @@ var ErrNoAvailableCompactAccounts = errors.New("no available accounts support /r
 type OpenAIGatewayService struct {
 	agentMessageRecovery    openAIAgentRecoveryState
 	groupAntiDistillation   *GroupAntiDistillationService
+	accountAntiDistillation *AccountAntiDistillationService
 	smartProtocolHistory    openAISmartProtocolHistory
 	requestTimezoneEgress   openAIRequestTimezoneEgress
 	requestTimezoneProber   ProxyExitInfoProber
@@ -615,6 +625,7 @@ type OpenAIGatewayService struct {
 	resolver               *ModelPricingResolver
 	channelService         *ChannelService
 	balanceNotifyService   *BalanceNotifyService
+	effortFallbackCache    effortFallbackCache
 	settingService         *SettingService
 	userPlatformQuotaRepo  UserPlatformQuotaRepository
 	liveAttestation        liveattestation.Provider
@@ -637,13 +648,15 @@ type OpenAIGatewayService struct {
 	openaiWSSessionPreemptions     openAIWSSessionPreemptRegistry
 	openaiAccountStats             *openAIAccountRuntimeStats
 	openaiModelTransient           *openAIAccountModelTransientState
-	mediaCapabilities              openAIMediaCapabilityCache
 	openaiVideoStore               *openaivideo.Store
 	openaiVideoOptInCache          openAIVideoGroupOptInCache
+	mediaCapabilities              openAIMediaCapabilityCache
+	openaiVideoToolSupportCache    openAIVideoToolSupportCache
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 
 	openaiWSFallbackUntil               sync.Map // key: int64(accountID), value: time.Time
+	openaiWSIngressHandshakeCooldown    sync.Map // key: int64(accountID), value: time.Time
 	openaiAccountRuntimeBlockUntil      sync.Map // key: int64(accountID), value: time.Time
 	openaiAccountRuntimeBlockLocks      sync.Map // key: int64(accountID), value: *sync.Mutex
 	openaiAccountRuntimeBlockGeneration sync.Map // key: int64(accountID), value: uint64
@@ -655,6 +668,7 @@ type OpenAIGatewayService struct {
 	openAITurnAdmissionCache            openAITurnAdmissionLocalCache
 	openaiWSRetryMetrics                openAIWSRetryMetrics
 	responseHeaderFilter                *responseheaders.CompiledHeaderFilter
+	azureResponseHeaderFilter           *responseheaders.CompiledHeaderFilter
 	codexSnapshotThrottle               *accountWriteThrottle
 	codexSnapshotMu                     sync.Mutex
 	codexSnapshotClosed                 bool
@@ -772,6 +786,9 @@ func NewOpenAIGatewayService(
 		liveAttestation:       liveattestation.NewProvider(),
 		liveAttestationCipher: newLiveAttestationCipher(cfg),
 		responseHeaderFilter:  compileResponseHeaderFilter(cfg),
+
+		azureResponseHeaderFilter: compileOpenAIAzureResponseHeaderFilter(cfg),
+
 		codexSnapshotThrottle: newAccountWriteThrottle(openAICodexSnapshotPersistMinInterval),
 		openaiModelTransient:  newOpenAIAccountModelTransientState(openAIModelTransientDefaultMax),
 
@@ -962,8 +979,10 @@ func (s *OpenAIGatewayService) CloseOpenAIWSPool() {
 	if s != nil && s.openaiWSPool != nil {
 		s.openaiWSPool.Close()
 	}
-	if store := s.VideoStore(); store != nil {
-		store.Stop()
+	if s != nil {
+		if store := s.VideoStore(); store != nil {
+			store.Stop()
+		}
 	}
 }
 

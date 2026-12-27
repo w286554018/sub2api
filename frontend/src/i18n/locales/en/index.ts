@@ -29,7 +29,7 @@ import supportTickets from './supportTickets'
 import batchImage from './batchImage'
 import misc from './misc'
 import admin from './admin'
-
+import supplier from './supplier'
 export default {
   ...consoleMessages,
   traffic,
@@ -61,4 +61,5 @@ export default {
   billing,
   requestTiming,
   admin,
+  ...supplier,
 }

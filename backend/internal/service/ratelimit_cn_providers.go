@@ -399,13 +399,12 @@ func (s *RateLimitService) applyCNProviderReactive429(
 		s.handleCNProviderInsufficientBalance(ctx, account, extractUpstreamErrorMessage(responseBody))
 		return true
 	}
-	// 护栏和重置点选择共用同一时刻，避免两次判断之间窗口刚好到期。
-	now := time.Now()
 	// 2) 智谱 Coding Plan 额度耗尽（1308/1310）文案自带重置时刻：直接冷却到该时刻，
 	// 解析失败或写库失败时回退到下面的快照冷却。
 	if s.cooldownZhipuQuotaToStatedReset(ctx, account, responseBody) {
 		return true
 	}
+	now := time.Now()
 	// 3) 频率型 429（"速率限制"/"请求频率"）：与滚动窗口额度无关，交给默认 429
 	// 兜底使用秒级冷却（管理端可配，默认 5s）。否则一次并发突发会把账号冷却到
 	// 5h 窗口结束（实测 1.5~4.8 小时），把「限频」误伤成「额度耗尽」。

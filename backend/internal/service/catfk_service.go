@@ -2,25 +2,61 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/lib/pq"
+	"golang.org/x/sync/singleflight"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 type CatfkService struct {
-	settings *SettingService
-	redeem   *RedeemService
-	client   *http.Client
+	settings          *SettingService
+	redeem            *RedeemService
+	proxyRepo         ProxyRepository
+	client            *http.Client
+	catalog           atomic.Pointer[catfkCatalog]
+	refresh           singleflight.Group
+	ldCatalog         atomic.Pointer[liandongCachedCatalog]
+	ldRefresh         singleflight.Group
+	ldClientFactory   liandongHTTPClientFactory
+	ldPricingMu       sync.Mutex
+	ldLastPricingSync time.Time
+	ldLastPricingSig  string
 }
 
 func NewCatfkService(settings *SettingService, redeem *RedeemService) *CatfkService {
 	return &CatfkService{settings: settings, redeem: redeem, client: newCatfkClient()}
 }
 
+func ProvideCatfkService(settings *SettingService, redeem *RedeemService, proxyRepo ProxyRepository) *CatfkService {
+	svc := NewCatfkService(settings, redeem)
+	svc.SetProxyRepository(proxyRepo)
+	return svc
+}
+
+type catfkCatalog struct {
+	shopURL string
+	items   []CatfkProduct
+	expires time.Time
+}
+
+func (s *CatfkService) cachedProducts(shopURL string) ([]CatfkProduct, bool) {
+	entry := s.catalog.Load()
+	if entry == nil || entry.shopURL != shopURL || !time.Now().Before(entry.expires) {
+		return nil, false
+	}
+	return entry.items, true
+}
+
 type CatfkOrder struct {
+	NativeQR string  `json:"native_qr,omitempty"`
 	Status   string  `json:"status"`
 	Amount   float64 `json:"amount"`
 	quantity int
@@ -33,37 +69,111 @@ func (service *CatfkService) Products(ctx context.Context) ([]CatfkProduct, erro
 	if err != nil {
 		return nil, err
 	}
-	return shop.products(ctx)
+	if items, ok := service.cachedProducts(shop.url); ok {
+		return items, nil
+	}
+	result := service.refresh.DoChan(shop.url, func() (any, error) {
+		if items, ok := service.cachedProducts(shop.url); ok {
+			return items, nil
+		}
+		// A visitor navigating away must not cancel the shared catalog refresh.
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		items, err := shop.products(loadCtx)
+		if err == nil {
+			service.catalog.Store(&catfkCatalog{shopURL: shop.url, items: items, expires: time.Now().Add(time.Minute)})
+		}
+		return items, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		items, ok := r.Val.([]CatfkProduct)
+		if !ok {
+			return nil, errCatfkUpstream
+		}
+		return items, nil
+	}
 }
 
-func (service *CatfkService) Create(ctx context.Context, userID int64, key string, quantity int) (*CatfkPayment, error) {
-	shop, err := service.shop(ctx)
-	if err != nil {
-		return nil, err
-	}
+var (
+	errCatfkCoupon       = infraerrors.BadRequest("CATFK_INVALID_COUPON", "Coupon unavailable for this purchase")
+	errCatfkPriceChanged = infraerrors.Conflict("CATFK_PRICE_CHANGED", "Price changed, apply the coupon again")
+)
+
+type CatfkPurchase struct {
+	Key           string      `json:"goods_key" binding:"required,max=128"`
+	Quantity      int         `json:"quantity" binding:"required,min=1"`
+	Coupon        string      `json:"coupon_code" binding:"max=128"`
+	ExpectedTotal json.Number `json:"expected_total"`
+}
+
+func (shop *catfkShop) purchaseParams(ctx context.Context, input CatfkPurchase) (map[string]any, error) {
 	items, err := shop.products(ctx)
 	if err != nil {
 		return nil, err
 	}
-	valid := false
 	for _, item := range items {
-		if item.Key == key && quantity >= item.Minimum && quantity <= item.Stock {
-			valid = true
-			break
+		if item.Key != input.Key || input.Quantity < item.Minimum || input.Quantity > item.Stock {
+			continue
 		}
+		if input.Coupon != "" && !item.CouponEnabled {
+			return nil, errCatfkCoupon
+		}
+		channel, err := shop.alipay(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"goods_key": input.Key, "quantity": input.Quantity, "coupon_code": input.Coupon, "channel_id": channel}, nil
 	}
-	if !valid {
-		return nil, infraerrors.BadRequest("CATFK_INVALID_PRODUCT", "Product or quantity unavailable")
+	return nil, infraerrors.BadRequest("CATFK_INVALID_PRODUCT", "Product or quantity unavailable")
+}
+
+func (service *CatfkService) Quote(ctx context.Context, input CatfkPurchase) (*CatfkQuote, error) {
+	if input.Coupon == "" {
+		return nil, errCatfkCoupon
+	}
+	shop, err := service.shop(ctx)
+	if err != nil {
+		return nil, err
+	}
+	params, err := shop.purchaseParams(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return shop.quote(ctx, params)
+}
+
+func (service *CatfkService) Create(ctx context.Context, userID int64, input CatfkPurchase) (*CatfkPayment, error) {
+	shop, err := service.shop(ctx)
+	if err != nil {
+		return nil, err
+	}
+	params, err := shop.purchaseParams(ctx, input)
+	if err != nil {
+		return nil, err
 	}
 	user, err := service.redeem.userRepo.GetByID(ctx, userID)
 	if err != nil || user == nil || strings.TrimSpace(user.Email) == "" {
 		return nil, infraerrors.BadRequest("CATFK_EMAIL_REQUIRED", "Account email required")
 	}
-	channel, err := shop.alipay(ctx)
-	if err != nil {
-		return nil, err
+	if input.Coupon != "" {
+		quote, err := shop.quote(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		if !catfkCheckoutAmount.MatchString(input.ExpectedTotal.String()) || normalizeCatfkAmount(input.ExpectedTotal.String()) != normalizeCatfkAmount(quote.Total.String()) {
+			return nil, errCatfkPriceChanged
+		}
+	} else if input.ExpectedTotal != "" {
+		return nil, errCatfkCoupon
 	}
-	params := map[string]any{"goods_key": key, "quantity": quantity, "coupon_code": "", "channel_id": channel, "contact": user.Email, "query_password": "", "select_cards_ids": []int{}, "extend": map[string]any{}}
+	params["contact"], params["query_password"] = user.Email, ""
+	params["select_cards_ids"], params["extend"] = []int{}, map[string]any{}
 	var payment CatfkPayment
 	if err := shop.post(ctx, "Pay/order", params, &payment); err != nil {
 		return nil, err
@@ -74,7 +184,7 @@ func (service *CatfkService) Create(ctx context.Context, userID int64, key strin
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	result, err := service.redeem.entClient.ExecContext(saveCtx, `INSERT INTO catfk_orders (trade_no,user_id,shop_url,goods_key,quantity,visitor_id)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (trade_no) DO NOTHING`, payment.TradeNo, userID, shop.url, key, quantity, shop.visitor)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (trade_no) DO NOTHING`, payment.TradeNo, userID, shop.url, input.Key, input.Quantity, shop.visitor)
 	if err != nil {
 		return nil, errCatfkUpstream
 	}
@@ -84,11 +194,46 @@ func (service *CatfkService) Create(ctx context.Context, userID int64, key strin
 	}
 	if inserted == 0 {
 		existing, err := service.load(saveCtx, userID, shop.url, payment.TradeNo)
-		if err != nil || existing.Status != "pending" || existing.goodsKey != key || existing.quantity != quantity {
+		if err != nil || existing.Status != "pending" || existing.goodsKey != input.Key || existing.quantity != input.Quantity {
 			return nil, errCatfkUpstream
 		}
 	}
+	// Keep the order for reconciliation, but never present a changed payment amount.
+	if input.Coupon != "" && normalizeCatfkAmount(payment.Total.String()) != normalizeCatfkAmount(input.ExpectedTotal.String()) {
+		return nil, errCatfkPriceChanged
+	}
+	if _, err := service.redeem.entClient.ExecContext(saveCtx, `UPDATE catfk_orders SET receipt_paid_amount=COALESCE($1,receipt_paid_amount) WHERE trade_no=$2 AND user_id=$3 AND status='pending'`, catfkReceiptAmount(payment.Total), payment.TradeNo, userID); err != nil {
+		return nil, errCatfkUpstream
+	}
 	return &payment, nil
+}
+
+// Checkout recovers payment details for the existing, owned order. Never create
+// another upstream order or accept an arbitrary client-supplied cashier URL.
+func (service *CatfkService) Checkout(ctx context.Context, userID int64, trade string) (*CatfkPayment, error) {
+	if !catfkTradePattern.MatchString(trade) {
+		return nil, infraerrors.BadRequest("CATFK_INVALID_TRADE", "Invalid order number")
+	}
+	shop, err := service.shop(ctx)
+	if err != nil {
+		return nil, err
+	}
+	order, err := service.load(ctx, userID, shop.url, trade)
+	if order != nil && strings.HasPrefix(order.visitor, "ld:") {
+		return nil, infraerrors.NotFound("CATFK_ORDER_NOT_FOUND", "Order not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if order.Status != "pending" {
+		return nil, infraerrors.Conflict("CATFK_NOT_PENDING", "Order is no longer pending")
+	}
+	payment := &CatfkPayment{TradeNo: trade, PayURL: "https://catfk.com/payApi/AlipayPc/pay.html?trade_no=" + trade}
+	payment.QRCode = service.alipayCheckoutQR(ctx, payment)
+	if payment.Total == "" {
+		return nil, errCatfkUpstream
+	}
+	return payment, nil
 }
 
 func (service *CatfkService) load(ctx context.Context, userID int64, shopURL, trade string) (*CatfkOrder, error) {
@@ -119,6 +264,9 @@ func (service *CatfkService) Check(ctx context.Context, userID int64, trade stri
 		return nil, err
 	}
 	order, err := service.load(ctx, userID, shop.url, trade)
+	if order != nil && strings.HasPrefix(order.visitor, "ld:") {
+		return nil, infraerrors.NotFound("CATFK_ORDER_NOT_FOUND", "Order not found")
+	}
 	if err != nil || order.Status == "redeemed" {
 		return order, err
 	}
@@ -170,7 +318,7 @@ func (service *CatfkService) reconcile(ctx context.Context) error {
 	client := service.redeem.entClient
 	now := time.Now().UTC()
 	rows, err := client.QueryContext(ctx, `SELECT trade_no, user_id FROM catfk_orders
-		WHERE shop_url=$1 AND status IN ('pending', 'paid')
+		WHERE shop_url=$1 AND visitor_id NOT LIKE 'ld:%' AND status IN ('pending', 'paid')
 		AND (created_at >= $2 OR (status='paid' AND created_at >= $3))
 		ORDER BY last_checked_at ASC NULLS FIRST, created_at ASC LIMIT 20`, shopURL, now.Add(-time.Hour), now.Add(-24*time.Hour))
 	if err != nil {
@@ -226,6 +374,7 @@ func (service *CatfkService) credit(ctx context.Context, userID int64, shopURL, 
 		return nil
 	}
 	codes := make([]*RedeemCode, 0, len(cards))
+	codeIDs := make([]int64, 0, len(cards))
 	var amount float64
 	for _, card := range cards {
 		code, err := service.redeem.redeemRepo.GetByCode(txCtx, strings.TrimSpace(card))
@@ -237,8 +386,9 @@ func (service *CatfkService) credit(ctx context.Context, userID int64, shopURL, 
 		}
 		amount += code.Value
 		codes = append(codes, code)
+		codeIDs = append(codeIDs, code.ID)
 	}
-	if _, err := tx.Client().ExecContext(txCtx, `UPDATE catfk_orders SET amount=$1 WHERE trade_no=$2`, amount, trade); err != nil {
+	if _, err := tx.Client().ExecContext(txCtx, `UPDATE catfk_orders SET amount=$1,receipt_redeem_ids=$3 WHERE trade_no=$2`, amount, trade, pq.Array(codeIDs)); err != nil {
 		return errCatfkUpstream
 	}
 	if err := tx.Commit(); err != nil {
@@ -248,4 +398,12 @@ func (service *CatfkService) credit(ctx context.Context, userID int64, shopURL, 
 		service.redeem.afterRedeem(ctx, userID, code)
 	}
 	return nil
+}
+
+// A missing or malformed quote is unknown, never a fabricated zero payment.
+func catfkReceiptAmount(total json.Number) any {
+	if !catfkCheckoutAmount.MatchString(total.String()) {
+		return nil
+	}
+	return total.String()
 }

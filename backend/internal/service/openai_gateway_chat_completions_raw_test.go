@@ -15,7 +15,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
@@ -1273,7 +1272,7 @@ func TestChatFirstTokenStartsAtFirstChoice(t *testing.T) {
 					svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
 					account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 					if raw {
-						result, err := svc.streamRawChatCompletions(ctx, resp, account, "model", "model", "model", nil, nil, start, 0)
+						result, err := svc.streamRawChatCompletions(ctx, resp, account, "model", "model", "model", nil, nil, start, 0, openAIChatImageBillingContext{})
 						require.NoError(t, err)
 						require.NotNil(t, result.FirstTokenMs)
 						require.Equal(t, 100, *result.FirstTokenMs)
@@ -1321,17 +1320,6 @@ func TestBufferRawChatCompletions_RejectsOversizedResponse(t *testing.T) {
 	require.ErrorIs(t, err, ErrUpstreamResponseBodyTooLarge)
 	require.Nil(t, result)
 	require.Equal(t, http.StatusBadGateway, rec.Code)
-}
-
-func rawChatCompletionsTestConfig() *config.Config {
-	return &config.Config{
-		Security: config.SecurityConfig{
-			URLAllowlist: config.URLAllowlistConfig{
-				Enabled:           false,
-				AllowInsecureHTTP: true,
-			},
-		},
-	}
 }
 
 func rawChatCompletionsTestAccount() *Account {

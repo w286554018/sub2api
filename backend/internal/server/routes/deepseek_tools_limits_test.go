@@ -350,6 +350,12 @@ func TestDeepseekMultiGroupAuthBeforeMultipartRead(t *testing.T) {
 
 type mediaFileAccounts struct{ deepseekRouteAccounts }
 
+// The native MP4 path now checks the group's persistent account mix
+// before choosing which provider should own the file.
+func (r mediaFileAccounts) ListModelAvailabilityCandidates(context.Context, *int64, []string, bool) ([]service.Account, error) {
+	return r.accounts, nil
+}
+
 func (r mediaFileAccounts) GetOpenAITurnAdmission(ctx context.Context, id int64) (*service.Account, *service.Account, error) {
 	account, err := r.GetByID(ctx, id)
 	return account, nil, err
@@ -398,10 +404,10 @@ func TestOpenAIMediaFilesLifecycle(t *testing.T) {
 	t.Cleanup(billing.Stop)
 	keys := service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg)
 	svc := service.NewOpenAIGatewayService(accounts, nil, nil, nil, nil, nil, nil, cache, cfg, nil, nil, nil, nil, billing, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
-	h := handler.NewOpenAIGatewayHandler(svc, counts, billing, keys, nil, nil, nil, nil, cfg)
+	h := handler.NewOpenAIGatewayHandler(svc, counts, billing, keys, nil, nil, nil, nil, nil, cfg)
 	r := gin.New()
 	key := &service.APIKey{ID: 1, UserID: 7, GroupID: &group.ID, Group: group, User: &service.User{ID: 7, Concurrency: 1}, AllowLongContext: true}
-	RegisterGatewayRoutes(r, &handler.Handlers{Gateway: &handler.GatewayHandler{}, OpenAIGateway: h, AsyncImage: handler.NewAsyncImageHandler(nil, nil)}, func(c *gin.Context) {
+	RegisterGatewayRoutes(r, &handler.Handlers{Gateway: &handler.GatewayHandler{}, OpenAIGateway: h, AsyncImage: handler.NewAsyncImageHandler(nil, nil, nil)}, func(c *gin.Context) {
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, group))
 		c.Set(string(middleware.ContextKeyAPIKey), key)
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 7, Concurrency: 1})

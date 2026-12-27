@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,8 @@ func (s *userUsageRepoCapture) GetStatsWithFilters(ctx context.Context, filters 
 
 func (s *userUsageRepoCapture) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usagestats.TrendDataPoint, error) {
 	s.trendFilters = usagestats.UsageLogFilters{
+		StartTime:   &startTime,
+		EndTime:     &endTime,
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		AccountID:   accountID,
@@ -263,6 +266,18 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 	require.NotContains(t, body, `"account":`)
 }
 
+func TestUserUsageListNamesPriceRules(t *testing.T) {
+	label, token, perRequest := "Night discount", string(service.BillingModeToken), string(service.BillingModePerRequest)
+	for mode, shown := range map[*string]bool{&token: true, &perRequest: false, nil: false} {
+		repo := &userUsageRepoCapture{listRows: []service.UsageLog{{UserID: 42, Model: "gpt-5", BillingTier: &label, BillingMode: mode}}}
+		rec := httptest.NewRecorder()
+		newUserUsageRequestTypeTestRouter(repo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, shown, strings.Contains(rec.Body.String(), `"price_rules":"Night discount"`))
+		require.NotContains(t, rec.Body.String(), "billing_tier")
+	}
+}
+
 func TestUserUsageListIncludesUpstreamResponseModelOnlyWhenEnabled(t *testing.T) {
 	responseModel := "gpt-5.4-actual"
 	upstreamModel := "gpt-5.5"
@@ -402,4 +417,28 @@ func TestUserUsageSnapshotRejectsInvalidIncludeFlags(t *testing.T) {
 
 		require.Equal(t, http.StatusBadRequest, rec.Code, query)
 	}
+}
+
+func TestUserUsageExactWindow(t *testing.T) {
+	repo := &userUsageRepoCapture{}
+	router := newUserUsageRequestTypeTestRouter(repo)
+	const start = "2026-03-07T16:30:12.345Z"
+	const end = "2026-03-08T16:30:12.345Z"
+	for _, path := range []string{"/usage", "/usage/stats", "/usage/dashboard/models", "/usage/dashboard/snapshot-v2"} {
+		w := usageGET(router, path+"?start_date="+start+"&end_date="+end+"&timezone=America/New_York")
+		require.Equal(t, http.StatusOK, w.Code, path)
+		if path == "/usage/dashboard/models" || path == "/usage/dashboard/snapshot-v2" {
+			require.Contains(t, w.Body.String(), start)
+			require.Contains(t, w.Body.String(), end)
+		}
+	}
+	for _, f := range []usagestats.UsageLogFilters{repo.listFilters, repo.statsFilters, repo.trendFilters} {
+		require.Equal(t, int64(42), f.UserID)
+		require.Equal(t, start, f.StartTime.UTC().Format(time.RFC3339Nano))
+		require.Equal(t, 24*time.Hour, f.EndTime.Sub(*f.StartTime))
+	}
+	require.Equal(t, 400, usageGET(router, "/usage?start_date=2026-03-07T16:30:12").Code)
+	require.Equal(t, 400, usageGET(router, "/usage?start_date="+end+"&end_date="+start).Code)
+	require.Equal(t, 200, usageGET(router, "/usage?start_date=2026-03-08&end_date=2026-03-08&timezone=America/New_York").Code)
+	require.Equal(t, 23*time.Hour, repo.listFilters.EndTime.Sub(*repo.listFilters.StartTime))
 }

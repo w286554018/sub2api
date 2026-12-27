@@ -1056,7 +1056,7 @@ func TestForwardAlphaSearchAPIKeyBadRequestRequestScopedPassesThrough(t *testing
 	}
 }
 
-func TestForwardAlphaSearchAPIKeyBadRequestUnrecognizedFailsOverWithoutAccountState(t *testing.T) {
+func TestForwardAlphaSearchAPIKeyBadRequestUnrecognizedFailsOverWithoutAccountStateWithBadRequestFixture(t *testing.T) {
 	upstreamBody := `{"error":{"code":"unsupported_endpoint","message":"alpha search is not available"}}`
 	svc, repo, account, c, _, body := newAlphaSearchAPIKeyBadRequestFixture(t, upstreamBody)
 

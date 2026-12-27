@@ -12,11 +12,11 @@ import Select from '@/components/common/Select.vue'
 import type { MethodFeeRates } from '@/types/payment'
 import { paymentFeeRange } from './fees'
 
-const props = defineProps<{ modelValue: string; methods: Record<string, MethodFeeRates> }>()
+const props = defineProps<{ modelValue: string; methods: Record<string, MethodFeeRates>; feeWaived?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const { t } = useI18n()
 const methodOptions = computed(() => Object.entries(props.methods).map(([value, rates]) => ({
-  value, label: `${t(`payment.methods.${value}`, value)} · ${rateLabel(rates)}`
+  value, label: `${t(`payment.methods.${value}`, value)} · ${props.feeWaived ? t('payment.fee') + ' 0%' : rateLabel(rates)}`
 })))
 function rateLabel(rates: MethodFeeRates): string {
   const { min, max } = paymentFeeRange(rates)

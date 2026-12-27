@@ -1536,7 +1536,7 @@ func ChatCompletionsResponseToResponses(resp *ChatCompletionsResponse, model str
 
 	if len(resp.Choices) > 0 {
 		choice := resp.Choices[0]
-		out.Output = chatMessageToResponsesOutput(choice.Message, choice.FinishReason, customTools, functionTools, toolSearch, namespaceTools)
+		out.Output = chatMessageToResponsesOutput(choice.Message, customTools, functionTools, toolSearch, namespaceTools)
 		if reason := chatResponsesIncompleteReason(choice.FinishReason); reason != "" {
 			out.Status = "incomplete"
 			out.IncompleteDetails = &ResponsesIncompleteDetails{Reason: reason}
@@ -1573,7 +1573,7 @@ func chatResponsesIncompleteReason(finishReason string) string {
 	return ""
 }
 
-func chatMessageToResponsesOutput(message ChatMessage, finishReason string, customTools, functionTools map[string]bool, toolSearch bool, namespaceTools map[string]NamespacedToolName) []ResponsesOutput {
+func chatMessageToResponsesOutput(message ChatMessage, customTools, functionTools map[string]bool, toolSearch bool, namespaceTools map[string]NamespacedToolName) []ResponsesOutput {
 	var outputs []ResponsesOutput
 	reasoning := message.reasoningText()
 	if reasoning != "" {
@@ -1743,15 +1743,19 @@ func ChatUsageToResponsesUsage(usage *ChatUsage) *ResponsesUsage {
 	if details := usage.CompletionTokensDetails; details != nil {
 		out.OutputTokensDetails = &ResponsesOutputTokensDetails{
 			ReasoningTokens:          details.ReasoningTokens,
+			ImageTokens:              details.ImageTokens,
 			AudioTokens:              details.AudioTokens,
 			AcceptedPredictionTokens: details.AcceptedPredictionTokens,
 			RejectedPredictionTokens: details.RejectedPredictionTokens,
 		}
 	}
 	if usage.PromptTokensDetails != nil && (usage.PromptTokensDetails.CachedTokens > 0 ||
-		usage.PromptTokensDetails.CacheCreationTokens > 0 || usage.PromptTokensDetails.CacheWriteTokens > 0) {
+		usage.PromptTokensDetails.CacheCreationTokens > 0 || usage.PromptTokensDetails.CacheWriteTokens > 0 || usage.PromptTokensDetails.ImageTokens > 0 || usage.PromptTokensDetails.AudioTokens > 0 || usage.PromptTokensDetails.CachedTokensDetails != nil) {
 		out.InputTokensDetails = &ResponsesInputTokensDetails{
 			CachedTokens:        usage.PromptTokensDetails.CachedTokens,
+			AudioTokens:         usage.PromptTokensDetails.AudioTokens,
+			ImageTokens:         usage.PromptTokensDetails.ImageTokens,
+			CachedTokensDetails: usage.PromptTokensDetails.CachedTokensDetails,
 			CacheCreationTokens: usage.PromptTokensDetails.CacheCreationTokens,
 			CacheWriteTokens:    usage.PromptTokensDetails.CacheWriteTokens,
 		}

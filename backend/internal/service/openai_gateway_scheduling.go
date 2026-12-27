@@ -172,6 +172,12 @@ func (s *OpenAIGatewayService) GenerateSessionHash(c *gin.Context, body []byte) 
 	if c == nil {
 		return ""
 	}
+	if c.Request != nil {
+		if scoped := groupFailoverAffinitySessionHash(c.Request.Context()); scoped != "" {
+			c.Set("openai_auth_connection_session_hash", scoped)
+			return scoped
+		}
+	}
 
 	isGrok := isGrokRequestContext(c)
 	sessionID := explicitOpenAIHeaderSessionID(c)
@@ -493,6 +499,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if account == nil {
 		return "account_nil"
 	}
+	if !AccountEligibleForRequest(ctx, account) {
+		return "stream_only"
+	}
 	if !accountAllowedByAPIKeyGroup(ctx, account) {
 		return "group_membership_changed"
 	}
@@ -575,8 +584,8 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 		if reason := openAIVideoReadAccountBridgeVetoReason(ctx, nil, nil, account); reason != "" {
 			return reason
 		}
-		if isOpenAIVideoReadModelUnsupportedForAccount(ctx, nil, nil, account, requestedModel) {
-			return "video_read_spark_unsupported"
+		if reason := openAIVideoReadModelVetoReason(ctx, nil, nil, nil, account, requestedModel); reason != "" {
+			return reason
 		}
 	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
@@ -1049,6 +1058,9 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.C
 // selectAccountForModelWithExclusionsStickyHit 返回候选账号和粘性命中状态。
 // 由调用方根据最终的账号快照建立新绑定。
 func (s *OpenAIGatewayService) selectAccountForModelWithExclusionsStickyHit(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability, preferLowUpstreamRate bool) (*Account, bool, error) {
+	if requiredCapability == OpenAIEndpointCapabilityCodexVideoRead {
+		ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
+	}
 	ctx = s.withOAuth429Routing(ctx, requestedModel, requireCompact)
 	ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
 	platform = NormalizeOpenAICompatiblePlatform(platform)
@@ -1099,6 +1111,9 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusionsStickyHit(ctx 
 // tryStickySessionHit attempts to get account from sticky session.
 // Returns account if hit and usable; clears session and returns nil if account is unavailable.
 func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID *int64, platform string, sessionHash, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability) *Account {
+	if requiredCapability == OpenAIEndpointCapabilityCodexVideoRead {
+		ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
+	}
 	if sessionHash == "" {
 		return nil
 	}
@@ -1248,6 +1263,7 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 	if preferLowUpstreamRate {
 		rateOrder = newOpenAILegacyUpstreamRateOrder(eligible, time.Now(), s.openAIOAuthSchedulingRateMultiplier(ctx))
 	}
+	costOrder := upstreamCostOrder(s.openaiAccountStats, ctx, eligible, groupID, requestedModel, priorityObservationFromContext(ctx, requestedModel).endpoint, time.Now())
 	bpsPreferred := strings.TrimSpace(requestedModel) != ""
 	sort.SliceStable(eligible, func(i, j int) bool {
 		a, b := eligible[i], eligible[j]
@@ -1273,6 +1289,26 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 		}
 		return s.isBetterAccount(a, b)
 	})
+	// Preserve protocol and compact-capability tiers while comparing prices.
+	for _, bps := range []bool{false, true} {
+		for _, tier := range []int{0, 1, 2} {
+			slots := make([]int, 0, len(eligible))
+			subset := make([]*Account, 0, len(eligible))
+			for i, a := range eligible {
+				if a.IsExcelBPSEnabledForModel(requestedModel) == bps && (!requireCompact || compactTiers[a.ID] == tier) {
+					slots = append(slots, i)
+					subset = append(subset, a)
+				}
+			}
+			reorderUpstreamCost(subset, costOrder, func(a *Account) int64 { return a.ID })
+			for i, idx := range slots {
+				eligible[idx] = subset[i]
+			}
+			if !requireCompact {
+				break
+			}
+		}
+	}
 	return eligible[0], compactBlocked, filterStats
 }
 
@@ -1320,6 +1356,9 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability OpenAIEndpointCapability, useUpstreamTokenCost bool, stickyBindingAllowed ...func(*Account) bool) (*AccountSelectionResult, error) {
+	if requiredCapability == OpenAIEndpointCapabilityCodexVideoRead {
+		ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
+	}
 	ctx = s.withOAuth429Routing(ctx, requestedModel, requireCompact)
 	ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
 	platform = NormalizeOpenAICompatiblePlatform(platform)
@@ -1604,6 +1643,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		rateOrder = newOpenAILegacyUpstreamRateOrder(candidates, time.Now(), s.openAIOAuthSchedulingRateMultiplier(ctx))
 	}
 
+	costOrder := upstreamCostOrder(s.openaiAccountStats, ctx, candidates, groupID, requestedModel, priorityObservationFromContext(ctx, requestedModel).endpoint, time.Now())
 	accountLoads := make([]AccountWithConcurrency, 0, len(candidates))
 	for _, acc := range candidates {
 		accountLoads = append(accountLoads, AccountWithConcurrency{
@@ -1670,6 +1710,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			})
 		}
 
+		reorderUpstreamCost(available, costOrder, func(a accountWithLoad) int64 { return a.account.ID })
 		selectionOrder := available
 		if requireCompact {
 			selectionOrder = make([]accountWithLoad, 0, len(available))
@@ -1822,9 +1863,11 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 		groupID = &primary
 	}
 	if openAICompositePoolActive(ctx) {
-		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+		accounts, err := s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+		return withoutAvoidedSites(ctx, accounts), err
 	}
-	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+	accounts, err := s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+	return withoutAvoidedSites(ctx, accounts), err
 }
 
 // listSchedulableAccountsForCompositePool 逐候选 platform 读取既有单平台桶并把
@@ -1988,6 +2031,9 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDB(ctx context.Co
 }
 
 func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ctx context.Context, account *Account, groupID *int64, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability, ticketCompactOverride ...bool) *Account {
+	if requiredCapability == OpenAIEndpointCapabilityCodexVideoRead {
+		ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
+	}
 	if account == nil || !accountAllowedByAPIKeyGroup(ctx, account) {
 		return nil
 	}

@@ -65,8 +65,11 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
+const reviewSettings = vi.hoisted(() => ({ teams_enabled: true }))
+
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
+    cachedPublicSettings: reviewSettings,
     showError,
     showSuccess
   })
@@ -195,7 +198,9 @@ const mountUsersView = (stubs: Record<string, unknown> = {}) => mount(UsersView,
   }
 })
 
-const mountBulkDeleteView = (realLiveTable = false) => mountUsersView({
+const mountBulkDeleteView = (realLiveTable = false, realBalanceModal = false) => mountUsersView({
+  ...(realBalanceModal ? { UserBalanceModal: false, BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' } } : {}),
+  TeamDepositReviewModal: { props: ['user'], template: '<div data-test="review-dialog">{{ user.id }}</div>' },
   ...(realLiveTable ? { DataTable: false, UserConcurrencyCell: false, NewFeatureBadge: false } : {}),
   Pagination: PaginationStub,
   ConfirmDialog: {
@@ -221,6 +226,8 @@ const getToggleStatusButton = (wrapper: ReturnType<typeof mountBulkDeleteView>, 
 describe('admin UsersView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    authState.isAdmin = true
+    reviewSettings.teams_enabled = true
     vi.useRealTimers()
     localStorage.clear()
 
@@ -254,6 +261,47 @@ describe('admin UsersView', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it.each([[true, true], [true, false], [false, true]])('limits wallet review to an admin with teams enabled (admin=%s, teams=%s)', async (admin, enabled) => {
+    authState.isAdmin = admin
+    reviewSettings.teams_enabled = enabled
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    const trigger = wrapper.find('[data-test="actions-42"] .action-menu-trigger')
+    if (admin) expect(trigger.exists()).toBe(true)
+    if (trigger.exists()) await trigger.trigger('click')
+    const review = wrapper.findAll('.action-menu-content button').find(b => b.text().includes('teams.billing.holdReview.title'))
+    expect(!!review).toBe(admin && enabled)
+    if (review) {
+      await review.trigger('click')
+      expect(wrapper.get('[data-test="review-dialog"]').text()).toBe('42')
+      expect(wrapper.find('.action-menu-content').exists()).toBe(false)
+    }
+  })
+
+  it('dismisses the deposit review notice for the signed-in admin without opening the wallet', async () => {
+    const notices = useNewFeatureNoticeStore()
+    notices.dismiss(authState.user.id, NEW_FEATURE_NOTICES.userLiveLoad)
+    const openMenu = async () => {
+      const wrapper = mountBulkDeleteView(true)
+      await flushPromises()
+      await wrapper.get('.action-menu-trigger').trigger('click')
+      return wrapper
+    }
+    const wrapper = await openMenu()
+    const badge = '.action-menu-content [data-testid="new-feature-badge"]'
+    await wrapper.get(badge).trigger('click')
+    expect(wrapper.find(badge).exists()).toBe(false)
+    expect(wrapper.find('[data-test="review-dialog"]').exists()).toBe(false)
+    expect(wrapper.get('.action-menu-content').text()).toContain('teams.billing.holdReview.title')
+    expect(notices.isDismissed(authState.user.id, NEW_FEATURE_NOTICES.teamDepositReview)).toBe(true)
+    expect(notices.isDismissed(42, NEW_FEATURE_NOTICES.teamDepositReview)).toBe(false)
+    wrapper.unmount()
+    setActivePinia(createPinia())
+    const reloaded = await openMenu()
+    expect(reloaded.find(badge).exists()).toBe(false)
+    expect(reloaded.get('.action-menu-content').text()).toContain('teams.billing.holdReview.title')
   })
 
   it.each([true, false])('uses the real DataTable and shared notice on desktop=%s', async (desktop) => {

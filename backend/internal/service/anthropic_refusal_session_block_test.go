@@ -159,10 +159,10 @@ type refusalContextCache struct {
 	deadline time.Time
 }
 
-func (cache *refusalContextCache) SetCyberSessionBlocked(ctx context.Context, scope string, keys []string, ttl time.Duration) error {
+func (cache *refusalContextCache) SetCyberSessionBlocked(ctx context.Context, block CyberSessionBlock, ttl time.Duration) error {
 	cache.writeErr = ctx.Err()
 	cache.deadline, _ = ctx.Deadline()
-	return cache.comboCacheAndStore.SetCyberSessionBlocked(ctx, scope, keys, ttl)
+	return cache.comboCacheAndStore.SetCyberSessionBlocked(ctx, block, ttl)
 }
 
 func TestAnthropicRefusalWriteSurvivesClientCancellation(t *testing.T) {

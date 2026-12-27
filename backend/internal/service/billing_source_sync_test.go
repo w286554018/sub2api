@@ -31,7 +31,8 @@ func TestSourceSyncCacheStorageQuoteMatchesAccountAdjustedBilling(t *testing.T) 
 				PricingAt: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC),
 			}
 			want := (1000*0.00000125 + 24000*0.0000045) * 2 * factor
-			quote := svc.QuoteUsageCost(ctx, input)
+			quote, err := svc.QuoteUsageCost(ctx, input)
+			require.NoError(t, err)
 			require.InDelta(t, want, quote, 1e-12)
 			require.NoError(t, svc.RecordUsage(ctx, input))
 			require.NotNil(t, usageRepo.lastLog)

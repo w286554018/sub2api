@@ -20,15 +20,16 @@ type modelPolicyAPIKeyRepoStub struct {
 
 func TestAdminAPIKeyAllowedAccounts(t *testing.T) {
 	ctx := context.Background()
-	key := &APIKey{ID: 1, Key: "sk-allowed-fixture", AllowedAccountIDs: []int64{5}, Usage5h: 8}
+	key := &APIKey{ID: 1, UserID: 42, Key: "sk-allowed-fixture", AllowedAccountIDs: []int64{5}, Usage5h: 8}
 	repo := &modelPolicyAPIKeyRepoStub{apiKeyRepoStubForGroupUpdate: apiKeyRepoStubForGroupUpdate{key: key}}
 	cache := &authCacheInvalidatorStub{}
 	svc := &adminServiceImpl{
 		apiKeyRepo: repo, authCacheInvalidator: cache,
+		userRepo:    &userRepoStub{usersByID: map[int64]*User{2: {ID: 2, Role: RoleAdmin, Status: StatusActive}, 42: {ID: 42, Role: RoleUser, Status: StatusActive}}},
 		accountRepo: stubOpenAIAccountRepo{accounts: []Account{{ID: 3}, {ID: 4}}},
 	}
 	ids := []int64{3, 99}
-	_, err := svc.AdminUpdateAPIKeySettings(ctx, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids, ResetRateLimitUsage: true})
+	_, err := svc.AdminUpdateAPIKeySettings(ctx, 2, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids, ResetRateLimitUsage: true})
 	require.Error(t, err)
 	require.True(t, repo.fields.IsEmpty())
 	require.Empty(t, cache.keys)
@@ -36,7 +37,7 @@ func TestAdminAPIKeyAllowedAccounts(t *testing.T) {
 
 	// A previously selected but now deleted ID can stay; only additions are checked.
 	ids = []int64{5, 3, 4}
-	result, err := svc.AdminUpdateAPIKeySettings(ctx, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids})
+	result, err := svc.AdminUpdateAPIKeySettings(ctx, 2, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids})
 	require.NoError(t, err)
 	require.Equal(t, APIKeyUpdateFields{AllowedAccountIDs: true}, repo.fields)
 	require.Equal(t, []string{key.Key}, cache.keys)
@@ -44,7 +45,7 @@ func TestAdminAPIKeyAllowedAccounts(t *testing.T) {
 	require.Equal(t, []int64{5, 3, 4}, result.APIKey.AllowedAccountIDs)
 
 	ids = []int64{}
-	result, err = svc.AdminUpdateAPIKeySettings(ctx, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids})
+	result, err = svc.AdminUpdateAPIKeySettings(ctx, 2, 1, AdminUpdateAPIKeySettingsInput{AllowedAccountIDs: &ids})
 	require.NoError(t, err)
 	require.Empty(t, result.APIKey.AllowedAccountIDs)
 	require.Len(t, cache.keys, 2)
@@ -62,10 +63,10 @@ func TestAdminAPIKeyModelPolicyAndUsageResetShareWriteMask(t *testing.T) {
 	require.Equal(t, APIKeyUpdateFields{ReasoningEffort: true, RateLimitUsage: true}, repo.fields)
 	require.Equal(t, "high", result.APIKey.ReasoningEffort)
 	require.Zero(t, result.APIKey.Usage5h)
-	require.Zero(t, result.APIKey.Usage1d)
+	require.Equal(t, 9.0, result.APIKey.Usage1d)
 	require.Zero(t, result.APIKey.Usage7d)
 	require.Nil(t, result.APIKey.Window5hStart)
-	require.Nil(t, result.APIKey.Window1dStart)
+	require.NotNil(t, result.APIKey.Window1dStart)
 	require.Nil(t, result.APIKey.Window7dStart)
 }
 
@@ -140,20 +141,31 @@ func TestAdminAPIKeyModelPolicyFailureDoesNotInvalidateCache(t *testing.T) {
 }
 
 func TestAdminAPIKeySettingsPreservePrivilegedOwnerGuard(t *testing.T) {
-    for _, tc := range []struct { name string; actorRole string; actorStatus string; allowed bool }{
-        {"plain admin", RoleAdmin, StatusActive, false},
-        {"super admin", RoleSuperAdmin, StatusActive, true},
-        {"disabled super admin", RoleSuperAdmin, StatusDisabled, false},
-    } {
-        t.Run(tc.name, func(t *testing.T) {
-            repo := &modelPolicyAPIKeyRepoStub{apiKeyRepoStubForGroupUpdate: apiKeyRepoStubForGroupUpdate{key: &APIKey{ID: 1, UserID: 42}}}
-            svc := &adminServiceImpl{apiKeyRepo: repo, userRepo: &userRepoStub{usersByID: map[int64]*User{
-                2: {ID: 2, Role: tc.actorRole, Status: tc.actorStatus},
-                42: {ID: 42, Role: RoleSuperAdmin, Status: StatusActive},
-            }}}
-            effort := "high"
-            _, err := svc.AdminUpdateAPIKeySettings(context.Background(), 2, 1, AdminUpdateAPIKeySettingsInput{ReasoningEffort: &effort})
-            if tc.allowed { require.NoError(t, err); require.True(t, repo.fields.ReasoningEffort) } else { require.ErrorIs(t, err, ErrInsufficientPerms); require.True(t, repo.fields.IsEmpty()) }
-        })
-    }
+	for _, tc := range []struct {
+		name        string
+		actorRole   string
+		actorStatus string
+		allowed     bool
+	}{
+		{"plain admin", RoleAdmin, StatusActive, false},
+		{"super admin", RoleSuperAdmin, StatusActive, true},
+		{"disabled super admin", RoleSuperAdmin, StatusDisabled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &modelPolicyAPIKeyRepoStub{apiKeyRepoStubForGroupUpdate: apiKeyRepoStubForGroupUpdate{key: &APIKey{ID: 1, UserID: 42}}}
+			svc := &adminServiceImpl{apiKeyRepo: repo, userRepo: &userRepoStub{usersByID: map[int64]*User{
+				2:  {ID: 2, Role: tc.actorRole, Status: tc.actorStatus},
+				42: {ID: 42, Role: RoleSuperAdmin, Status: StatusActive},
+			}}}
+			effort := "high"
+			_, err := svc.AdminUpdateAPIKeySettings(context.Background(), 2, 1, AdminUpdateAPIKeySettingsInput{ReasoningEffort: &effort})
+			if tc.allowed {
+				require.NoError(t, err)
+				require.True(t, repo.fields.ReasoningEffort)
+			} else {
+				require.ErrorIs(t, err, ErrInsufficientPerms)
+				require.True(t, repo.fields.IsEmpty())
+			}
+		})
+	}
 }

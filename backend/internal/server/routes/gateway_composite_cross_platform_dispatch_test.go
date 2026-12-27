@@ -447,11 +447,11 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 	genericGateway := service.NewGatewayService(
 		repo, groupRepo, nil, nil, nil, nil, nil, nil, cfg, nil,
 		concurrencyService, billingService, nil, billingCache, nil,
-		upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		compositeResolver, nil, nil,
 	)
 	openAIGateway := service.NewOpenAIGatewayService(
-		repo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
+		repo, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
 		billingService, nil, billingCache, upstream, deferred,
 		nil, nil, nil, nil, nil, nil, nil,
 	)
@@ -459,7 +459,7 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 	handlers := &handler.Handlers{
 		Gateway: handler.NewGatewayHandler(
 			genericGateway, nil, nil, nil, nil,
-			concurrencyService, billingCache, nil, nil, nil, nil, nil, nil, nil, nil,
+			concurrencyService, billingCache, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 			cfg, nil,
 		),
 		OpenAIGateway: handler.NewOpenAIGatewayHandler(

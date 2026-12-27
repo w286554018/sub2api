@@ -12,7 +12,7 @@ import (
 
 func TestAccountOpsRefreshHandlerRejectsInvalidIDsBeforeCollection(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	r := gin.New()
 	r.POST("/accounts/:id/balance/refresh", h.RefreshAccountOpsBalance)
 	for _, id := range []string{"0", "-1", "invalid", "9223372036854775808"} {

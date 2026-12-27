@@ -187,7 +187,7 @@ func TestOpenAIGatewayHandlerImages_StreamSafetyAuditBillingAndSchedule(t *testi
 				gateway := service.NewOpenAIGatewayService(accounts, nil, nil, billing, users, nil, nil, bindings, cfg,
 					nil, nil, pricing, rateLimits, cache, upstream, nil, nil, nil, service.NewModelPricingResolver(nil, pricing), nil, nil, settings, nil)
 				h := NewOpenAIGatewayHandler(gateway, service.NewConcurrencyService(nil), cache,
-					service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
+					service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
 				audit := &contentModerationHandlerTestRepo{}
 				h.contentModerationService = service.NewContentModerationService(
 					&contentModerationHandlerSettingRepo{values: map[string]string{

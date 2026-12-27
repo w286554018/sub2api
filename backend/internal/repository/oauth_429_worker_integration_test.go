@@ -132,7 +132,7 @@ func oauth429Runner(t *testing.T, repo *accountRepository, answers []string, mod
 	upstream := &oauth429Loopback{target: target}
 	cfg := &config.Config{Runtime: config.RuntimeConfig{Role: config.RuntimeRoleGateway}}
 	tests := service.NewAccountTestService(repo, nil, nil, nil, nil, upstream, cfg, nil)
-	runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
+	runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, nil, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
 	t.Cleanup(runner.Stop)
 	return runner, calls, upstream
 }
@@ -174,7 +174,7 @@ func TestOAuth429WorkerIndependentPair(t *testing.T) {
 			require.Zero(t, calls.Load(), "history cannot stand in for an actual execution")
 			cfg := &config.Config{Runtime: config.RuntimeConfig{Role: config.RuntimeRoleGateway}}
 			secondTests := service.NewAccountTestService(repo, nil, nil, nil, nil, upstream, cfg, nil)
-			second := service.ProvideScheduledTestRunnerService(nil, nil, secondTests, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
+			second := service.ProvideScheduledTestRunnerService(nil, nil, secondTests, nil, nil, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
 			t.Cleanup(second.Stop)
 			second.StartOAuth429Worker()
 			runner.StartOAuth429Worker()
@@ -477,7 +477,7 @@ func TestOAuth429AliasAndLiveCancellation(t *testing.T) {
 		require.NoError(t, err)
 		cfg := &config.Config{Runtime: config.RuntimeConfig{Role: config.RuntimeRoleGateway}}
 		tests := service.NewAccountTestService(repo, nil, nil, nil, nil, &oauth429Loopback{target: target}, cfg, nil)
-		runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
+		runner := service.ProvideScheduledTestRunnerService(nil, nil, tests, nil, nil, nil, cfg, &service.QualityJudgeService{}, nil, nil, &service.ChannelMonitorV2Service{}, service.NewConcurrencyService(NewConcurrencyCache(testRedis(t), 15, 60)))
 		defer runner.Stop()
 		oauth429Prime(t, repo, a.ID, "gpt-6-astra")
 		runner.StartOAuth429Worker()

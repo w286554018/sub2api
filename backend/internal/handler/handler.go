@@ -48,6 +48,7 @@ type AdminHandlers struct {
 	PelicanGroupTest       *admin.PelicanGroupTestHandler
 	ControlledExperiment   *admin.ControlledExperimentHandler
 	Channel                *admin.ChannelHandler
+	CustomUpstream         *admin.CustomUpstreamHandler
 	ChannelMonitor         *admin.ChannelMonitorHandler
 	ChannelMonitorTemplate *admin.ChannelMonitorRequestTemplateHandler
 	ContentModeration      *admin.ContentModerationHandler
@@ -92,6 +93,8 @@ type Handlers struct {
 	BatchImage       *BatchImageHandler
 	Team             *TeamHandler
 	Subsite          *SubsiteHandler
+	Supplier         *SupplierHandler
+	PublicTransit    *PublicTransitHandler
 }
 
 // BuildInfo contains build-time information

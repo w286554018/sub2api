@@ -286,7 +286,7 @@
         <DataTable
           :columns="columns"
           :data="users"
-          :loading="loading"
+          :loading="loading && users.length === 0"
           row-key="id"
           selectable
           :selected-keys="selectedIds"
@@ -299,7 +299,7 @@
           @sort="handleSort"
           @update:selected-keys="handleSelectedKeysUpdate"
         >
-          <template #cell-email="{ value }">
+          <template #cell-email="{ value, row }">
             <div class="flex items-center gap-2">
               <div
                 class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
@@ -309,6 +309,7 @@
                 </span>
               </div>
               <span class="min-w-0 [overflow-wrap:anywhere] font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <span v-if="row.supplier_id" class="badge badge-purple shrink-0">{{ t('supplierPortal.supplier') }}</span>
             </div>
           </template>
 
@@ -725,7 +726,7 @@
     <Teleport to="body">
       <div
         v-if="activeMenuId !== null && menuPosition"
-        class="action-menu-content fixed z-[9999] w-48 overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 dark:bg-dark-800 dark:ring-white/10"
+        class="action-menu-content fixed z-[9999] max-h-[calc(100dvh-1rem)] w-48 overflow-y-auto rounded-xl bg-white shadow-lg ring-1 ring-black/5 dark:bg-dark-800 dark:ring-white/10"
         :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
       >
         <div class="py-1">
@@ -788,6 +789,17 @@
                 <Icon name="dollar" size="sm" class="text-gray-400" :stroke-width="2" />
                 {{ t('admin.users.balanceHistory') }}
               </button>
+              <div v-if="canReviewTeamDeposits" class="flex items-center gap-1 pr-3 hover:bg-gray-100 dark:hover:bg-dark-700">
+                <button
+                  type="button"
+                  @click="reviewUser = user; closeActionMenu()"
+                  class="flex min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left text-sm text-gray-700 dark:text-gray-300"
+                >
+                  <Icon name="users" size="sm" class="shrink-0 text-gray-400" :stroke-width="2" />
+                  {{ t('teams.billing.holdReview.title') }}
+                </button>
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.teamDepositReview" :user-id="creditAuth.user?.id" compact />
+              </div>
 
               <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
@@ -835,6 +847,7 @@
     <UserAutoCreditModal :show="!!autoCreditUser" :user="autoCreditUser" @close="autoCreditUser = null" @success="loadUsers" />
     <UserBalanceModal :show="showBalanceModal" :user="balanceUser" :operation="balanceOperation" @close="closeBalanceModal" @success="handleBalanceSuccess" />
     <UserBalanceHistoryModal :show="showBalanceHistoryModal" :user="balanceHistoryUser" @close="closeBalanceHistoryModal" @deposit="handleDepositFromHistory" @withdraw="handleWithdrawFromHistory" />
+    <TeamDepositReviewModal v-if="reviewUser" :key="reviewUser.id" :user="reviewUser" @close="reviewUser = null" />
     <GroupReplaceModal :show="showGroupReplaceModal" :user="groupReplaceUser" :old-group="groupReplaceOldGroup" :all-groups="allGroups" @close="closeGroupReplaceModal" @success="loadUsers" />
     <UserAttributesConfigModal :show="showAttributesModal" @close="handleAttributesModalClose" />
   </AppLayout>
@@ -883,6 +896,7 @@ import UserAutoCreditModal from '@/components/admin/user/UserAutoCreditModal.vue
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
+import TeamDepositReviewModal from '@/components/admin/user/TeamDepositReviewModal.vue'
 import GroupReplaceModal from '@/components/admin/user/GroupReplaceModal.vue'
 
 const appStore = useAppStore()
@@ -898,6 +912,7 @@ const roleBadgeClass = (role: AdminUser['role']): string => {
   return 'badge-gray'
 }
 const creditAuth = useAuthStore()
+const canReviewTeamDeposits = computed(() => creditAuth.isAdmin && appStore.cachedPublicSettings?.teams_enabled === true)
 const autoCreditUser = ref<AdminUser | null>(null)
 
 // Generate dynamic attribute columns from enabled definitions
@@ -1504,7 +1519,7 @@ const openActionMenu = (user: AdminUser, e: MouseEvent) => {
 
     const rect = target.getBoundingClientRect()
     const menuWidth = 200
-    const menuHeight = 240
+    const menuHeight = canReviewTeamDeposits.value ? 360 : 320
     const padding = 8
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight
@@ -1540,7 +1555,7 @@ const openActionMenu = (user: AdminUser, e: MouseEvent) => {
       }
     }
 
-    menuPosition.value = { top, left }
+    menuPosition.value = { top: Math.max(padding, top), left }
     activeMenuId.value = user.id
   }
 }
@@ -1597,6 +1612,7 @@ const balanceOperation = ref<'add' | 'subtract'>('add')
 // Balance History modal state
 const showBalanceHistoryModal = ref(false)
 const balanceHistoryUser = ref<AdminUser | null>(null)
+const reviewUser = ref<AdminUser | null>(null)
 
 // 计算剩余天数
 const getDaysRemaining = (expiresAt: string): number => {

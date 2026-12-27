@@ -97,6 +97,15 @@ func TestProbeOpenAIAPIKeyResponsesSupportCNProviders(t *testing.T) {
 // CN 分支同款按协议直接落标，不走网络探测（C31 后 ollama 有原生 /v1/responses，
 // 探测的 2xx/404 判定对它无意义）；显式 CC 重置为 auto 防残留强制模式。
 func TestProbeOpenAIAPIKeyResponsesSupportOllamaCloud(t *testing.T) {
+	checkOllamaProbeMarkers(t, string(openai_compat.ResponsesSupportModeAuto), false)
+}
+
+func TestProbeOpenAIAPIKeyResponsesSupportOllamaCloudWithForcedMarker(t *testing.T) {
+	checkOllamaProbeMarkers(t, string(openai_compat.ResponsesSupportModeForceResponses), true)
+}
+
+func checkOllamaProbeMarkers(t *testing.T, mode string, supported bool) {
+	t.Helper()
 	tests := []struct {
 		name        string
 		id          int64
@@ -116,9 +125,8 @@ func TestProbeOpenAIAPIKeyResponsesSupportOllamaCloud(t *testing.T) {
 				ID: tc.id, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey,
 				Credentials: map[string]any{"api_key": "sk-test", "api_protocol": tc.protocol},
 				Extra: map[string]any{
-					// 预置与目标相反的残留标记，验证落标会覆盖。
-					openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeAuto),
-					openai_compat.ExtraKeyResponsesSupported: false,
+					openai_compat.ExtraKeyResponsesMode:      mode,
+					openai_compat.ExtraKeyResponsesSupported: supported,
 				},
 			}
 			repo := &snapshotUpdateAccountRepo{
@@ -157,6 +165,15 @@ func (r *failingMarkerRepo) UpdateExtra(_ context.Context, _ int64, _ map[string
 // 注意：ollama_cloud / CN 的请求路由以 credentials.api_protocol 为权威（探针 Extra
 // 不得带偏协议决策），因此本修复锁的是可观测性，不是路由正确性。
 func TestProbeOpenAIAPIKeyResponsesSupportMarkerPersistFailureLogsWarning(t *testing.T) {
+	checkProbeMarkerPersistFailure(t, nil)
+}
+
+func TestProbeOpenAIAPIKeyResponsesSupportMarkerPersistFailureLogsWarningWithStoredMarker(t *testing.T) {
+	checkProbeMarkerPersistFailure(t, map[string]any{openai_compat.ExtraKeyResponsesMode: string(openai_compat.ResponsesSupportModeForceResponses), openai_compat.ExtraKeyResponsesSupported: true})
+}
+
+func checkProbeMarkerPersistFailure(t *testing.T, extra map[string]any) {
+	t.Helper()
 	for _, tc := range []struct {
 		name     string
 		protocol string
@@ -175,6 +192,7 @@ func TestProbeOpenAIAPIKeyResponsesSupportMarkerPersistFailureLogsWarning(t *tes
 				Platform:    PlatformOllamaCloud,
 				Type:        AccountTypeAPIKey,
 				Name:        "ollama-marker-fail",
+				Extra:       extra,
 				Credentials: map[string]any{"api_key": "sk-test", "api_protocol": tc.protocol},
 			}
 			repo := &failingMarkerRepo{
@@ -245,60 +263,6 @@ func TestProbeOpenAIAPIKeyResponsesSupportSkipsForcedModes(t *testing.T) {
 	}
 }
 
-// failingMarkerRepo 使协议 marker 落标（UpdateExtra）返回错误，用于断言失败会产生
-// 可观测信号。
-type failingMarkerRepo struct {
-	stubOpenAIAccountRepo
-	err error
-}
-
-func (r *failingMarkerRepo) UpdateExtra(_ context.Context, _ int64, _ map[string]any) error {
-	return r.err
-}
-
-// TestProbeOpenAIAPIKeyResponsesSupportMarkerPersistFailureLogsWarning 评审证伪回归：
-// 协议 marker 落标失败必须有可观测信号。此前 _ = UpdateExtra 把错误完全吞掉——
-// 协议更新「成功」而旧 force_responses / auto marker 静默残留，且没有任何日志。
-// 注意：ollama_cloud / CN 的请求路由以 credentials.api_protocol 为权威（探针 Extra
-// 不得带偏协议决策），因此本修复锁的是可观测性，不是路由正确性。
-func TestProbeOpenAIAPIKeyResponsesSupportMarkerPersistFailureLogsWarning(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		protocol string
-	}{
-		{name: "force_responses落标失败_告警", protocol: APIProtocolAdaptive},
-		{name: "重置auto落标失败_告警", protocol: APIProtocolChatCompletions},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previousLogger := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			defer slog.SetDefault(previousLogger)
-
-			account := Account{
-				ID:          231,
-				Platform:    PlatformOllamaCloud,
-				Type:        AccountTypeAPIKey,
-				Name:        "ollama-marker-fail",
-				Credentials: map[string]any{"api_key": "sk-test", "api_protocol": tc.protocol},
-			}
-			repo := &failingMarkerRepo{
-				stubOpenAIAccountRepo: stubOpenAIAccountRepo{accounts: []Account{account}},
-				err:                   errors.New("db write failed"),
-			}
-			svc := &AccountTestService{accountRepo: repo}
-
-			svc.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), account.ID)
-
-			output := logs.String()
-			require.Contains(t, output, "openai_responses_probe_marker_persist_failed",
-				"UpdateExtra 失败必须产生结构化告警")
-			require.Contains(t, output, "account_id=231")
-			require.Contains(t, output, "db write failed")
-		})
-	}
-}
-
 func TestDecideResponsesProbeSupport(t *testing.T) {
 	fnCall := []byte(`{"output":[{"type":"reasoning"},{"type":"function_call","name":"probe_ping"}]}`)
 	reasoningOnly := []byte(`{"output":[{"type":"reasoning"}]}`)
@@ -311,6 +275,9 @@ func TestDecideResponsesProbeSupport(t *testing.T) {
 	}{
 		// Endpoint clearly absent on third-party OpenAI-compatible upstreams.
 		{"404 endpoint absent", 404, fnCall, false},
+		{"404 no available channel is model routing failure", 404, []byte(`{"error":{"code":"no_available_channel"}}`), true},
+		{"404 deployment missing is model unavailable", 404, []byte(`{"error":{"code":"deployment_not_found"}}`), true},
+		{"404 previous response missing is resource failure", 404, []byte(`{"error":{"code":"previous_response_not_found"}}`), true},
 		{"405 method not allowed", 405, fnCall, false},
 		// 2xx: tool capability is judged by presence of a function_call output item.
 		{"200 with function_call", 200, fnCall, true},
@@ -327,6 +294,16 @@ func TestDecideResponsesProbeSupport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, decideResponsesProbeSupport(tc.status, tc.body))
 		})
+	}
+}
+
+func TestResponsesProbeRouting404DoesNotPersistCapability(t *testing.T) {
+	for _, body := range []string{
+		`{"error":{"code":"no_available_channel"}}`,
+		`{"error":{"code":"DeploymentNotFound"}}`,
+		`{"error":{"message":"astra is not supported by any configured account in this group"}}`,
+	} {
+		require.False(t, responsesProbeVerdictIsConclusive(http.StatusNotFound, []byte(body)), body)
 	}
 }
 
@@ -367,48 +344,4 @@ func TestSelectResponsesProbeModel(t *testing.T) {
 		"model_mapping": map[string]any{"a": "gpt-*"},
 	}}
 	require.Equal(t, openai.DefaultTestModel, selectResponsesProbeModel(acctAllWild))
-}
-
-func TestProbeOpenAIAPIKeyResponsesSupportOllamaCloud(t *testing.T) {
-	tests := []struct {
-		name        string
-		id          int64
-		protocol    string
-		wantMode    string
-		wantSupport bool
-	}{
-		{name: "adaptive marks force_responses", id: 221, protocol: APIProtocolAdaptive, wantMode: string(openai_compat.ResponsesSupportModeForceResponses), wantSupport: true},
-		{name: "responses protocol marks force_responses", id: 222, protocol: APIProtocolResponses, wantMode: string(openai_compat.ResponsesSupportModeForceResponses), wantSupport: true},
-		{name: "chat completions resets to auto", id: 223, protocol: APIProtocolChatCompletions, wantMode: string(openai_compat.ResponsesSupportModeAuto), wantSupport: false},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			updateCalls := make(chan map[string]any, 1)
-			account := Account{
-				ID: tc.id, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey,
-				Credentials: map[string]any{"api_key": "sk-test", "api_protocol": tc.protocol},
-				Extra: map[string]any{
-					// 预置与目标相反的残留标记，验证落标会覆盖。
-					openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeAuto),
-					openai_compat.ExtraKeyResponsesSupported: false,
-				},
-			}
-			repo := &snapshotUpdateAccountRepo{
-				stubOpenAIAccountRepo: stubOpenAIAccountRepo{accounts: []Account{account}},
-				updateExtraCalls:      updateCalls,
-			}
-			upstream := &httpUpstreamRecorder{}
-			svc := &AccountTestService{accountRepo: repo, httpUpstream: upstream}
-
-			svc.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), account.ID)
-
-			updates := <-updateCalls
-			require.Equal(t, tc.wantSupport, updates[openai_compat.ExtraKeyResponsesSupported])
-			require.Equal(t, tc.wantMode, updates[openai_compat.ExtraKeyResponsesMode])
-			// 不发任何网络探测请求。
-			require.Nil(t, upstream.lastReq)
-			require.Empty(t, upstream.requests)
-		})
-	}
 }

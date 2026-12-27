@@ -259,7 +259,7 @@ func TestAnthropicTruePassthroughHTTP(t *testing.T) {
 			ledger := &compatStreamUsageBillingRepo{}
 			gw := service.NewGatewayService(nil, &fakeGroupRepo{group: group}, usage, ledger, nil, nil, nil, nil, cfg,
 				snapshot, nil, service.NewBillingService(cfg, nil), &service.RateLimitService{}, nil, nil, upstream,
-				&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+				&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			balance := 100.0
 			if tc.name == "negative_balance" {
 				balance = -1

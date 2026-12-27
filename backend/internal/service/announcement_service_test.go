@@ -30,7 +30,7 @@ func (s *announcementRepoStub) Update(_ context.Context, a *Announcement) error 
 	return nil
 }
 
-func (*announcementRepoStub) Delete(context.Context, int64) error {
+func (*announcementRepoStub) Delete(context.Context, int64, *int64) error {
 	return nil
 }
 
@@ -38,7 +38,7 @@ func (*announcementRepoStub) List(context.Context, pagination.PaginationParams, 
 	return nil, nil, nil
 }
 
-func (*announcementRepoStub) ListActive(context.Context, time.Time) ([]Announcement, error) {
+func (*announcementRepoStub) ListActive(context.Context, time.Time, *int64) ([]Announcement, error) {
 	return nil, nil
 }
 
@@ -78,4 +78,29 @@ func TestAnnouncementServiceUpdateRejectsEqualStartEndTimes(t *testing.T) {
 		EndsAt:   &endsAt,
 	})
 	require.ErrorIs(t, err, ErrAnnouncementInvalidSchedule)
+}
+
+func TestAnnouncementHeaderOptInIsIndependentOfNotifyMode(t *testing.T) {
+	ctx := context.Background()
+	svc := NewAnnouncementService(&announcementRepoStub{}, nil, nil, nil)
+	a, err := svc.Create(ctx, &CreateAnnouncementInput{Title: "维护通知", Content: "今晚维护"})
+	require.NoError(t, err)
+	require.False(t, a.ShowInHeader)
+
+	enabled := true
+	a, err = svc.Update(ctx, 1, &UpdateAnnouncementInput{ShowInHeader: &enabled})
+	require.NoError(t, err)
+	require.True(t, a.ShowInHeader)
+	require.Equal(t, AnnouncementNotifyModeSilent, a.NotifyMode)
+
+	mode := AnnouncementNotifyModePopup
+	a, err = svc.Update(ctx, 1, &UpdateAnnouncementInput{NotifyMode: &mode})
+	require.NoError(t, err)
+	require.True(t, a.ShowInHeader)
+
+	enabled = false
+	a, err = svc.Update(ctx, 1, &UpdateAnnouncementInput{ShowInHeader: &enabled})
+	require.NoError(t, err)
+	require.False(t, a.ShowInHeader)
+	require.Equal(t, AnnouncementNotifyModePopup, a.NotifyMode)
 }

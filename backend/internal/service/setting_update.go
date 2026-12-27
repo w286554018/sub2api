@@ -60,13 +60,13 @@ func (s *SettingService) UpdateSettingsOmitting(ctx context.Context, settings *S
 
 // UpdateSettingsWithAuthSourceDefaults persists system settings and auth-source defaults in a single write.
 func (s *SettingService) UpdateSettingsWithAuthSourceDefaults(ctx context.Context, settings *SystemSettings, authDefaults *AuthSourceDefaultSettings) error {
-	return s.UpdateSettingsWithAuthSourceDefaultsOmitting(ctx, settings, authDefaults, nil)
+	return s.UpdateSettingsWithAuthSourceDefaultsOmitting(ctx, settings, authDefaults, nil, nil)
 }
 
 // UpdateSettingsWithAuthSourceDefaultsOmitting persists system settings and
 // auth-source defaults in a single write, leaving the keys in omitted at their
 // stored value.
-func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx context.Context, settings *SystemSettings, authDefaults *AuthSourceDefaultSettings, omitted OmittedSettingKeys) error {
+func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx context.Context, settings *SystemSettings, authDefaults *AuthSourceDefaultSettings, omitted OmittedSettingKeys, previous *SystemSettings) error {
 	updates, err := s.buildSystemSettingsUpdates(ctx, settings)
 	if err != nil {
 		return err
@@ -82,7 +82,18 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 	omitted.dropFrom(updates)
 
 	wakeHarvest := s.codexHarvestSettingsChanged(ctx, updates)
-	if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {
+	if _, changed := updates[SettingKeyEmailCodeProtection]; changed && previous != nil {
+		writer, ok := s.settingRepo.(interface {
+			CompareAndSetEmailCodeProtection(context.Context, string, map[string]string) error
+		})
+		if !ok {
+			return ErrServiceUnavailable
+		}
+		err = writer.CompareAndSetEmailCodeProtection(ctx, previous.emailCodeProtectionRaw, updates)
+	} else {
+		err = s.settingRepo.SetMultiple(ctx, updates)
+	}
+	if err != nil {
 		return err
 	}
 	s.refreshCachedSettingsAfterWrite(ctx, settings, omitted)
@@ -231,6 +242,16 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 
 	// 注册设置
 	updates[SettingKeyRegistrationEnabled] = strconv.FormatBool(settings.RegistrationEnabled)
+	if settings.EmailCodeProtection != (EmailCodeProtection{}) {
+		if err := settings.EmailCodeProtection.Validate(); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(settings.EmailCodeProtection)
+		if err != nil {
+			return nil, err
+		}
+		updates[SettingKeyEmailCodeProtection] = string(raw)
+	}
 	updates[SettingKeyLoginRateLimitEnabled] = strconv.FormatBool(settings.LoginRateLimitEnabled)
 	updates[SettingKeyRegistrationIPLimitEnabled] = strconv.FormatBool(settings.RegistrationIPLimitEnabled)
 	updates[SettingKeyEmailVerifyEnabled] = strconv.FormatBool(settings.EmailVerifyEnabled)
@@ -287,6 +308,7 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	if settings.TurnstileSecretKey != "" {
 		updates[SettingKeyTurnstileSecretKey] = settings.TurnstileSecretKey
 	}
+	updates[SettingKeyTurnstileLoginExemptThreshold] = strconv.FormatFloat(settings.TurnstileLoginExemptThreshold, 'f', -1, 64)
 
 	updates[SettingKeyTencentCaptchaEnabled] = strconv.FormatBool(settings.TencentCaptchaEnabled)
 	updates[SettingKeyTencentCaptchaAppID] = settings.TencentCaptchaAppID
@@ -447,6 +469,19 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyTablePageSizeOptions] = string(tablePageSizeOptionsJSON)
 	updates[SettingKeyCatfkEnabled] = strconv.FormatBool(settings.CatfkEnabled)
 	updates[SettingKeyCatfkShopURL] = settings.CatfkShopURL
+	updates[SettingKeyLiandongEnabled] = strconv.FormatBool(settings.LiandongEnabled)
+	updates[SettingKeyLiandongDisplayName] = strings.TrimSpace(settings.LiandongDisplayName)
+	updates[SettingKeyLiandongShopURL] = strings.TrimSpace(settings.LiandongShopURL)
+	updates[SettingKeyLiandongMerchantToken] = strings.TrimSpace(settings.LiandongMerchantToken)
+	updates[SettingKeyLiandongMerchantCookie] = strings.TrimSpace(settings.LiandongMerchantCookie)
+	if settings.LiandongProxyID > 0 {
+		updates[SettingKeyLiandongProxyID] = strconv.FormatInt(settings.LiandongProxyID, 10)
+	} else {
+		updates[SettingKeyLiandongProxyID] = "0"
+	}
+	updates[SettingKeyLiandongProxyURL] = strings.TrimSpace(settings.LiandongProxyURL)
+	updates[SettingKeyLiandongGoodsMap] = strings.TrimSpace(settings.LiandongGoodsMap)
+	updates[SettingKeyLiandongSyncPricing] = strconv.FormatBool(settings.LiandongSyncPricing)
 	updates[SettingKeyCustomMenuItems] = settings.CustomMenuItems
 	updates[SettingKeyCustomEndpoints] = settings.CustomEndpoints
 
@@ -530,10 +565,13 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyGrokDefaultBaseURLMode] = normalizeGrokDefaultBaseURLMode(settings.GrokDefaultBaseURLMode)
 	updates[SettingKeyGrokVideoSourceURLEnabled] = strconv.FormatBool(settings.GrokVideoSourceURLEnabled)
 	updates[SettingKeyOpenAI409OmitEncryptedHistoryEnabled] = strconv.FormatBool(settings.OpenAI409OmitEncryptedHistoryEnabled)
+	updates[SettingKeyOpenAISameUserContinuationEnabled] = strconv.FormatBool(settings.OpenAISameUserContinuationEnabled)
 	updates[SettingKeyOpenAI400OmitEncryptedHistoryEnabled] = strconv.FormatBool(settings.OpenAI400OmitEncryptedHistoryEnabled)
 
 	// Available channels feature switch
 	updates[SettingKeyAvailableChannelsEnabled] = strconv.FormatBool(settings.AvailableChannelsEnabled)
+	updates[SettingKeyPublicTransitEnabled] = strconv.FormatBool(settings.PublicTransitEnabled)
+	updates[SettingKeyPublicTransitPageEnabled] = strconv.FormatBool(settings.PublicTransitEnabled && settings.PublicTransitPageEnabled)
 
 	// Pelican showcase switch + gallery limits
 	updates[SettingKeyPelicanShowcaseEnabled] = strconv.FormatBool(settings.PelicanShowcaseEnabled)
@@ -547,11 +585,15 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	// Subscription feature switch
 	updates[SettingKeySubscriptionEnabled] = strconv.FormatBool(settings.SubscriptionEnabled)
 	updates[SettingKeyAPIKeyGroupQualityRoutingEnabled] = strconv.FormatBool(settings.APIKeyGroupQualityRoutingEnabled)
+	updates[SettingKeyAPIKeyGroupFailoverEnabled] = strconv.FormatBool(settings.APIKeyGroupFailoverEnabled)
 	updates[SettingKeyAPIKeyMultiGroupEnabled] = strconv.FormatBool(settings.APIKeyMultiGroupEnabled)
 
 	// Model plaza feature switches + description
 	updates[SettingKeyModelPlazaEnabled] = strconv.FormatBool(settings.ModelPlazaEnabled)
+	updates[SettingKeyModelPlazaMode] = normalizeModelPlazaMode(settings.ModelPlazaMode)
 	updates[SettingKeyModelPlazaRequireAuth] = strconv.FormatBool(settings.ModelPlazaRequireAuth)
+	updates[SettingKeyModelPlazaPerformanceEnabled] = strconv.FormatBool(settings.ModelPlazaPerformanceEnabled)
+	updates[SettingKeyModelPlazaScoresEnabled] = strconv.FormatBool(settings.ModelPlazaScoresEnabled)
 	updates[SettingKeyModelPlazaDescription] = settings.ModelPlazaDescription
 	if settings.ModelPlazaUSDToCNYRate == 0 {
 		settings.ModelPlazaUSDToCNYRate = defaultModelPlazaUSDToCNYRate
@@ -663,6 +705,8 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyOpenAICodexUserAgent] = strings.TrimSpace(settings.OpenAICodexUserAgent)
 	updates[SettingKeyOpenAICodexClientVersion] = NormalizeCodexClientVersion(settings.OpenAICodexClientVersion)
 	updates[SettingKeyOpenAICodexVersionAutoSyncEnabled] = strconv.FormatBool(settings.OpenAICodexVersionAutoSyncEnabled)
+	updates[SettingKeyReasoningEffortFallbackEnabled] = strconv.FormatBool(settings.ReasoningEffortFallbackEnabled)
+	updates[SettingKeyReasoningEffortFallbackDefault] = normalizeFallbackEffort(settings.ReasoningEffortFallbackDefault)
 	updates[SettingKeyOpenAIRequestTimezoneEnabled] = strconv.FormatBool(settings.OpenAIRequestTimezoneEnabled)
 	updates[SettingKeyOpenAIRequestTimezoneAuto] = strconv.FormatBool(settings.OpenAIRequestTimezoneAuto)
 	updates[SettingKeyOpenAICodexTicketEnabled] = strconv.FormatBool(settings.OpenAICodexTicketEnabled)
@@ -800,12 +844,18 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyUsageShowCacheRate] = strconv.FormatBool(settings.UsageShowCacheRate)
 	updates[SettingKeyUsageShowCacheRateToUsers] = strconv.FormatBool(settings.UsageShowCacheRateToUsers)
 	updates[SettingKeyUsageShowUpstreamResponseModelToUsers] = strconv.FormatBool(settings.UsageShowUpstreamResponseModelToUsers)
+	sidebarItems, err := json.Marshal(sidebarHiddenMenuItems(settings.SidebarHiddenMenuItems, false))
+	if err != nil {
+		return nil, fmt.Errorf("marshal sidebar hidden menu items: %w", err)
+	}
+	updates[SettingKeySidebarHiddenMenuItems] = string(sidebarItems)
 	hiddenMenuItems, err := json.Marshal(normalizeSmartOpsHiddenMenuItems(settings.SmartOpsHiddenMenuItems))
 	if err != nil {
 		return nil, fmt.Errorf("marshal smart ops hidden menu items: %w", err)
 	}
 	updates[SettingKeySmartOpsHiddenMenuItems] = string(hiddenMenuItems)
 	updates[SettingKeyRequestCaptureEnabled] = strconv.FormatBool(captureConfig.Enabled)
+	updates[SettingKeyPaofuOpsEnabled] = strconv.FormatBool(settings.PaofuOpsEnabled)
 	updates[SettingKeyRequestCaptureQuotaMiB] = strconv.FormatInt(captureConfig.QuotaMiB, 10)
 	updates[SettingKeyRequestCaptureRetentionDays] = strconv.Itoa(captureConfig.RetentionDays)
 	updates[SettingKeyExcelBPSImageMode] = imageRelay.Mode
@@ -1025,6 +1075,7 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 	// 版本号缓存只做失效，不在此重算：生效值还取决于自动同步写入的 synced 键，
 	// 这里没有它的最新值，重算会把同步结果覆盖成陈旧值。
 	s.InvalidateOpenAICodexClientVersionCache()
+	s.effortFallbackSettings.Store(&effortFallbackSettings{})
 	s.InvalidateOpenAIRequestTimezoneEnabledCache()
 	s.InvalidateOpenAIRequestTimezoneAutoCache()
 	s.InvalidateOpenAICodexTicketEnabledCache()

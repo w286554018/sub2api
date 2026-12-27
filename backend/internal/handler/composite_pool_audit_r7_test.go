@@ -69,13 +69,13 @@ func buildClaudeCodeFallbackCompositeHandler(
 	compositeResolver := service.NewCompositeRouteResolver(nil)
 	gwSvc := service.NewGatewayService(
 		nil, groupRepo, usageRepo, nil, nil, nil, nil, nil, cfg, snap, nil, bs, nil, nil, nil,
-		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
+		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
 	)
 	compositeResolver.SetModelOwnershipResolver(func(context.Context, int64, string) (service.CompositeModelOwnership, error) {
 		return ownership, nil
 	})
 	oaSvc := service.NewOpenAIGatewayService(
-		nil, usageRepo, nil, nil, nil, nil, nil, cfg, nil, nil, bs, nil, nil,
+		nil, nil, usageRepo, nil, nil, nil, nil, nil, cfg, nil, nil, bs, nil, nil,
 		openAIUpstream, service.NewDeferredService(nil, nil, 0), nil, nil, nil, nil, nil, nil, nil,
 	)
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)

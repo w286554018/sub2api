@@ -28,7 +28,7 @@ func TestGatewayPathAliasDoesNotRewriteRealAdminRoutes(t *testing.T) {
 		&handler.Handlers{
 			Gateway:       &handler.GatewayHandler{},
 			OpenAIGateway: &handler.OpenAIGatewayHandler{},
-			AsyncImage:    handler.NewAsyncImageHandler(nil, nil),
+			AsyncImage:    handler.NewAsyncImageHandler(nil, nil, nil),
 		},
 		probe.middleware(),
 		nil, nil, nil, nil, nil,

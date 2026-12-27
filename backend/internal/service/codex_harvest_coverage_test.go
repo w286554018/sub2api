@@ -83,7 +83,7 @@ func TestHarvestCoverageInterruptedObservation(t *testing.T) {
 }
 
 func TestHarvestCoverageWorkerUsesValidTicketsAndScope(t *testing.T) {
-	gateway, _, seed := unifiedAstraFixture(t)
+	gateway, _, seed := ownAstraTicketFixture(t)
 	a := ticketTestAccount(1)
 	a.Status, a.Schedulable = StatusActive, true
 	b := ticketTestAccount(2)

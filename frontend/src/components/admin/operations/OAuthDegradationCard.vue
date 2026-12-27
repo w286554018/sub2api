@@ -25,6 +25,7 @@
     <p class="text-xs leading-5 text-gray-500">{{ t('autoConfig.degradation.independentHint') }}</p>
     <div class="grid gap-3 sm:grid-cols-2">
      <label class="block text-sm">{{ t('autoConfig.degradation.independentSamples') }}<input v-model.number="independent.min_samples" data-testid="independent-429-samples" :disabled="!independent.enabled" type="number" min="20" max="200" step="1" :required="independent.enabled" class="input mt-2 w-full" /></label>
+     <label class="block text-sm">{{ t('autoConfig.degradation.independentBudget') }}<input :value="independent.daily_test_budget || ''" data-testid="independent-429-budget" :disabled="!independent.enabled" type="number" min="2" max="1000" step="1" :required="independent.enabled" class="input mt-2 w-full" @input="setDailyBudget" /></label>
     </div>
     <p class="text-xs leading-5 text-gray-500">{{ t('autoConfig.degradation.independentScope') }}</p>
    </div>
@@ -73,5 +74,9 @@ watch(() => props.modelValue, value => {
 }, { immediate: true })
 const independent = computed(() => config.value.independent_429!)
 const unavailableGroups = computed(() => (config.value.group_ids ?? []).filter(id => !props.groups.some(group => group.id === id)))
+function setDailyBudget(event: Event) {
+ const input = event.target as HTMLInputElement
+ independent.value.daily_test_budget = input.value === '' ? undefined : input.valueAsNumber
+}
 function setThreshold(event: Event) { const text = (event.target as HTMLInputElement).value; config.value.threshold_percent = text === '' ? null : Number(text) }
 </script>
