@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -82,6 +83,14 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		logRequestBodyParseFailure(reqLog, body, nil)
 		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
+	}
+	if h.openAIGatewayService != nil && openaivideo.MayContainVideoReference(body) {
+		if _, matched, _ := openaivideo.Reference(body); matched &&
+			(h.openAIGatewayService.IsCodexVideoReadBridgeEnabled(c.Request.Context(), nil, apiKey) ||
+				h.openAIGatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey)) {
+			h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth group")
+			return
+		}
 	}
 
 	// Extract model and stream using gjson (like OpenAI handler)
@@ -172,13 +181,18 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 
+	// 非流式：客户端断开后继续等上游跑完并计费，期间保持并发名额（见 prepareNonStreamDisconnectDrain）
+	slotCtx, nonStreamDrain, cleanupNonStreamDrain := h.prepareNonStreamDisconnectDrain(c, reqLog, reqStream)
+	defer cleanupNonStreamDrain()
+	requestCtx = c.Request.Context() // 后续转发沿用 requestCtx，需带上续跑策略
+
 	userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, apiKey.ID, apiKey.ConcurrencyLimit, reqStream, &streamStarted)
 	if err != nil {
 		reqLog.Warn("gateway.responses.user_slot_acquire_failed", zap.Error(err))
 		h.handleConcurrencyError(c, err, "user", streamStarted)
 		return
 	}
-	userReleaseFunc = wrapReleaseOnDone(c.Request.Context(), userReleaseFunc)
+	userReleaseFunc = wrapReleaseOnDone(slotCtx, userReleaseFunc)
 	if userReleaseFunc != nil {
 		defer userReleaseFunc()
 	}
@@ -468,7 +482,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				reqLog.Warn("gateway.responses.bind_sticky_session_after_profit_admission_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 			}
 		}
-		accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
+		accountReleaseFunc = wrapReleaseOnDone(slotCtx, accountReleaseFunc)
 
 		// 5. Forward request
 		writerSizeBeforeForward := c.Writer.Size()
@@ -578,6 +592,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		} else {
 			result, err = h.gatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
 		}
+		nonStreamDrain.noteForward(account, result, err)
 
 		if probeResponse != nil {
 			c.Writer = probeResponse.ResponseWriter
@@ -606,6 +621,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		// 提交 usage 记录。成功路径与"流中断但 Forward 已观测到 usage 的部分结果"
 		// 错误路径共用；failover 错误恒定 result=nil，不会重复计费。
 		submitForwardUsage := func(result *service.ForwardResult) {
+			logNonStreamDisconnectBilling(c, reqLog, nonStreamDrain, account, result)
 			h.apiKeyService.ObserveClaudeGroupAntiDistillationUsage(c.Request.Context(), apiKey, account, result, err, body)
 			userAgent := c.GetHeader("User-Agent")
 			clientIP := ip.GetClientIP(c)
@@ -621,6 +637,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
+			channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
 			record := func(ctx context.Context) error {
 				return h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
@@ -637,7 +654,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
-					ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel),
+					ChannelUsageFields: channelUsageFields,
 				})
 			}
 			if probeResponse != nil && err == nil {
