@@ -262,9 +262,6 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if result.UsageUnavailable && minimumPerImage <= 0 {
 		return errors.New("upstream usage unavailable; token usage was not recorded and request was not billed")
 	}
-	if s.rateLimitService != nil && input.Account != nil && input.Account.Platform == PlatformOpenAI {
-		s.rateLimitService.ResetOpenAI403Counter(ctx, input.Account.ID)
-	}
 
 	apiKey := input.APIKey
 	if apiKey != nil && apiKey.AgentPricing != nil {
@@ -346,6 +343,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	var cost *CostBreakdown
+	if apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite &&
+		strings.TrimSpace(result.UpstreamModel) != "" &&
+		(accountServesHostedModels(account) || s.billingService == nil || !s.billingService.HasIdentifiedPositiveTokenPricing(billingModel)) &&
+		!compositeAliasHasExplicitChannelPrice(s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey), billingModel) {
+		billingModels = usageBillingModelCandidates(strings.TrimSpace(result.UpstreamModel), billingModels...)
+	}
 	billingModels = s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, billingModels)
 	serviceTier := ""
 	if result.ServiceTier != nil {

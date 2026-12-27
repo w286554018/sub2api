@@ -101,6 +101,9 @@ func (s *GatewayService) ProbeAPIKeyGroup(ctx context.Context, group *Group, mod
 	eligible := make([]AccountWithConcurrency, 0, len(accounts))
 	for i := range accounts {
 		account := &accounts[i]
+		if !accountAllowedByAPIKeyGroup(ctx, account) {
+			continue
+		}
 		if video {
 			if !account.matchesSchedulingGroup(&group.ID) || !isOpenAICompatibleAccountEligibleForRequestBeforeProfit(
 				ctx, account, &group.ID, PlatformOpenAI, model, false, OpenAIEndpointCapabilityCodexVideoRead,

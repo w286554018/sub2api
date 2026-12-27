@@ -119,7 +119,7 @@ func (e *failoverE2E) gateway(t *testing.T, platform, settings string, accounts 
 	deferred := service.NewDeferredService(nil, nil, 0)
 
 	claude := service.NewGatewayService(repo, &fakeGroupRepo{group: group}, usage, nil, nil, nil, nil, nil, cfg, snapshot, nil,
-		billing, nil, nil, nil, nil, nil, nil, nil, nil, upstream, deferred, nil, nil, nil, nil, settingService, nil, nil, nil, nil, nil, nil)
+		billing, nil, nil, nil, upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil, nil, settingService, nil, nil, nil, nil, nil, nil)
 	openAI := service.NewOpenAIGatewayService(repo, nil, usage, nil, nil, nil, nil, nil, cfg, nil, nil, billing, nil, nil, upstream,
 		deferred, nil, nil, nil, nil, nil, settingService, nil)
 	t.Cleanup(openAI.StopOpenAICodexTicketHarvester)

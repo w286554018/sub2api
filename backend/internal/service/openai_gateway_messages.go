@@ -1345,16 +1345,17 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(eventType) || isBareErrorEvent
 		if isTerminalEvent {
 			terminalEventType = eventType
+			terminalUsage := event.Usage
 			if event.Response != nil {
 				if id := strings.TrimSpace(event.Response.ID); id != "" {
 					responseID = id
 				}
 				if event.Response.Usage != nil {
-					usage = copyOpenAIUsageFromResponsesUsage(event.Response.Usage, usage)
+					terminalUsage = event.Response.Usage
 				}
 			}
-			if event.Usage != nil {
-				usage = copyOpenAIUsageFromResponsesUsage(event.Usage, usage)
+			if terminalUsage != nil {
+				usage = copyOpenAIUsageFromResponsesUsage(terminalUsage, usage)
 			}
 			mergeOpenAIUsageKiroCreditsFromJSON(&usage, []byte(payload))
 			if eventType == "response.incomplete" {

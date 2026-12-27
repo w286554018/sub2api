@@ -994,7 +994,10 @@ func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, gro
 	default:
 		accounts, err = s.AccountRepo.ListSchedulableByPlatform(ctx, platform)
 	}
-	return accounts, err
+	if err != nil {
+		return nil, err
+	}
+	return filterAPIKeyGroupAccounts(ctx, accounts), nil
 }
 
 func (s *BatchImagePublicService) ensureGroupAllowsBatchImage(ctx context.Context, groupID *int64) error {
