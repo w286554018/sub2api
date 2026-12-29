@@ -6,6 +6,7 @@ import * as accountApi from '@/api/admin/accounts'
 import AccountsView from '../AccountsView.vue'
 import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
+import * as accountApi from '@/api/admin/accounts'
 
 const {
   listAccounts,
@@ -91,6 +92,8 @@ const DataTableStub = defineComponent({
     <div>
       <template v-if="!loading"><div v-for="row in data" :key="row.id" :data-account-name="row.name">
         <slot name="cell-name" :row="row" :value="row.name" />
+        <slot name="cell-status" :row="row" />
+        <slot name="cell-schedulable" :row="row" />
         <slot name="cell-groups" :row="row" />
         <slot name="cell-capacity" :row="row" />
         <slot name="cell-status" :row="row" />
@@ -518,6 +521,79 @@ describe('admin AccountsView lite account list', () => {
     await vi.advanceTimersByTimeAsync(6000)
     await flushPromises()
     expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('refreshes OpenAI OAuth usage on auto-refresh without force and isolates forced batch calls', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    vi.spyOn(window, 'matchMedia').mockImplementation(() => ({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }) as unknown as MediaQueryList)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+
+    const acc1 = {
+      ...listRow,
+      id: 42,
+      platform: 'openai',
+      type: 'oauth',
+      extra: { codex_usage_updated_at: '2026-12-24T00:00:00Z', codex_5h_used_percent: 10 }
+    }
+    const acc2 = {
+      ...listRow,
+      id: 43,
+      name: 'second row',
+      platform: 'openai',
+      type: 'oauth',
+      extra: { codex_usage_updated_at: '2026-12-24T00:00:00Z', codex_5h_used_percent: 20 }
+    }
+    listAccounts.mockResolvedValue({ items: [acc1, acc2], total: 2, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValue({
+      usage: {
+        '42': { five_hour: { utilization: 10 }, seven_day: { utilization: 15 } },
+        '43': { five_hour: { utilization: 20 }, seven_day: { utilization: 25 } }
+      },
+      errors: {}
+    })
+
+    const wrapper = mountView(true, true)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    expect(getBatchUsage).toHaveBeenCalledWith([42, 43], false)
+
+    // Auto-refresh sees codex_usage_updated_at change on acc1 -> must refetch with force=false, not force=true
+    const nextAcc1 = {
+      ...acc1,
+      updated_at: '2026-12-24T00:05:00Z',
+      extra: { codex_usage_updated_at: '2026-12-24T00:05:00Z', codex_5h_used_percent: 35 }
+    }
+    getBatchUsage.mockResolvedValue({
+      usage: { '42': { five_hour: { utilization: 35 }, seven_day: { utilization: 40 } } },
+      errors: {}
+    })
+    listWithEtag.mockResolvedValue({ notModified: false, etag: 'v2', data: { items: [nextAcc1, acc2], total: 2, pages: 1 } })
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    expect(getBatchUsage).toHaveBeenLastCalledWith([42], false)
+
+    // Mixing a normal and a forced request in the same tick must NOT promote the normal account to force=true
+    getBatchUsage.mockClear()
+    const cells = wrapper.findAllComponents({ name: 'AccountUsageCell' })
+    const queueFn = cells[0].props('requestBatchedUsage') as (account: any, options?: { force?: boolean }) => void
+    const changedAcc1 = { ...nextAcc1, last_used_at: '2026-12-24T00:06:00Z' }
+    queueFn(changedAcc1)
+    queueFn(acc2, { force: true })
+    // Queueing acc2 again without force in the same tick keeps it deduplicated in the forced batch
+    queueFn(acc2)
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    expect(getBatchUsage).toHaveBeenCalledWith([42], false)
+    expect(getBatchUsage).toHaveBeenCalledWith([43], true)
     wrapper.unmount()
   })
 

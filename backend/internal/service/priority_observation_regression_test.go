@@ -175,7 +175,7 @@ func TestPriorityObservationStickyPenaltyAndExpiry(t *testing.T) {
 	weightedReq.StickyAccountID = 1
 	weightedReq.SessionHash = "weighted-penalty"
 	scheduler := &defaultOpenAIAccountScheduler{service: svc, stats: svc.openaiAccountStats}
-	fallback, fallbackErr := scheduler.tryFallbackToWeightedSticky(ctx, weightedReq)
+	fallback, fallbackErr := scheduler.tryFallbackToWeightedSticky(ctx, &weightedReq)
 	require.NoError(t, fallbackErr)
 	require.Nil(t, fallback, "weighted fallback cannot reintroduce the active measured penalty")
 	for _, ownerReq := range []OpenAIAccountScheduleRequest{
@@ -217,7 +217,7 @@ func TestPriorityObservationStickyPenaltyAndExpiry(t *testing.T) {
 	svc.priorityScheduling.mu.Unlock()
 	selected, _ = selectTurn("penalty-recovered", "", map[int64]struct{}{2: {}})
 	require.Equal(t, int64(1), selected.Account.ID, "the recovered account remains available to a new session")
-	fallback, fallbackErr = scheduler.tryFallbackToWeightedSticky(ctx, weightedReq)
+	fallback, fallbackErr = scheduler.tryFallbackToWeightedSticky(ctx, &weightedReq)
 	require.NoError(t, fallbackErr)
 	require.NotNil(t, fallback, "a recovered shared mean restores the weighted sticky fallback")
 	require.Equal(t, int64(1), fallback.Account.ID)

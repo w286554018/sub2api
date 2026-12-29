@@ -151,7 +151,7 @@ func TestPriorityLatencyModesStickyFallbackAndWaitPlans(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, int64(2), selected.Account.ID)
 			req.StickyWeighted = true
-			fallback, err := s.tryFallbackToWeightedSticky(context.Background(), req)
+			fallback, err := s.tryFallbackToWeightedSticky(context.Background(), &req)
 			require.NoError(t, err)
 			require.Nil(t, fallback)
 		})

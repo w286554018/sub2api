@@ -1099,7 +1099,7 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 			if model == "" && c.Request != nil && (c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPut || c.Request.Method == http.MethodPatch) {
 				body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
 				if err != nil {
-					if middleware.RejectRequestBodyReadError(c, "routes.gateway", err) {
+					if middleware.RejectRequestBodyReadError(c, "middleware.composite_gemini_route", err) {
 						return
 					}
 					middleware.AbortWithRequestBodyReadFailure(c, "middleware.composite_gemini_route", err)

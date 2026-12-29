@@ -64,7 +64,7 @@ func TestSourceSyncOpenAIGrouplessExplicitPricing(t *testing.T) {
 	svc := &OpenAIGatewayService{billingService: billing,
 		resolver: NewModelPricingResolverWithGlobal(nil, billing, global)}
 	cost, err := svc.calculateOpenAIRecordUsageTokenCost(context.Background(), &APIKey{}, "private-model", 2,
-		time.Time{}, UsageTokens{InputTokens: 2, OutputTokens: 3}, "", "", nil, true)
+		time.Time{}, UsageTokens{InputTokens: 2, OutputTokens: 3}, 0, false, "", "", nil, true)
 	require.NoError(t, err)
 	require.InDelta(t, 0.08, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.16, cost.ActualCost, 1e-12)

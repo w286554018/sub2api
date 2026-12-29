@@ -326,9 +326,6 @@ func TestProtocolRulesWithProtocolSets(t *testing.T) {
 	}
 }
 
-// commandCodeCatalogTestSeq 保证每次 forward 的基址唯一：time.Now().UnixNano()
-// 在部分平台的分辨率不足，连续两次调用可能返回相同值，导致后一次 lookup 命中前一次
-// 写入的目录条目（缓存按地址隔离）。
 var commandCodeCatalogTestSeq atomic.Int64
 
 func clearTestModelProtocolCatalogEntry(key string) {
