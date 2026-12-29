@@ -350,6 +350,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			err = apicompat.PreserveChatToolFileIDs(&chatReq, responsesReq, false)
 		}
 		if err != nil {
+			if writeChatInputAudioValidationError(c, err) {
+				return nil, fmt.Errorf("%w: %w", errInvalidGatewayRequest, fmt.Errorf("convert chat completions to responses: %w", err))
+			}
 			return nil, rejectGatewayRequest(c, writeChatCompletionsError, err.Error(), fmt.Errorf("convert chat completions to responses: %w", err))
 		}
 		responsesReq.Model = upstreamModel
@@ -502,50 +505,78 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	}
 
 	// 6. Build upstream request
-	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
-	cancelUpstream := func() {}
-	if clientStream {
-		upstreamCtx, cancelUpstream = context.WithCancel(upstreamCtx)
-	}
-	defer cancelUpstream()
-	upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
-	releaseUpstreamCtx()
-	if err != nil {
-		return nil, fmt.Errorf("build upstream request: %w", err)
-	}
-
-	if promptCacheKey != "" {
-		if session := s.harvestPinnedSessionForModel(ctx, account, upstreamModel); session != "" {
-			upstreamReq.Header.Set("session_id", session)
-		} else {
-			apiKeyID := getAPIKeyIDFromContext(c)
-			sessionKey := promptCacheKey
-			if !compatPromptCacheTenantIsolated {
-				sessionKey = isolateOpenAIUpstreamSessionID(apiKeyID, codexAccountIdentitySource(c, account), promptCacheKey)
-			}
-			upstreamReq.Header.Set("session_id", generateSessionUUID(sessionKey))
-		}
-	}
-
 	// 7. Send request
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
-	telemetryAttempt := s.beginCodexTelemetry(c, account, responsesBody, upstreamReq.Header)
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-	telemetryAttempt.observeResult(resp, err)
-	if err != nil {
-		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
-	}
+	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, responsesBody)
+	var resp *http.Response
+	var respBody []byte
+	var upstreamMsg string
+	var completeErrorBody bool
 	defer func() {
-		cancelUpstream()
-		_ = resp.Body.Close()
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 	}()
+	for {
+		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
+		cancelUpstream := func() {}
+		if clientStream {
+			upstreamCtx, cancelUpstream = context.WithCancel(upstreamCtx)
+			defer cancelUpstream()
+		}
+		upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+		releaseUpstreamCtx()
+		if err != nil {
+			return nil, fmt.Errorf("build upstream request: %w", err)
+		}
+
+		if promptCacheKey != "" {
+			if session := s.harvestPinnedSessionForModel(ctx, account, upstreamModel); session != "" {
+				upstreamReq.Header.Set("session_id", session)
+			} else {
+				apiKeyID := getAPIKeyIDFromContext(c)
+				sessionKey := promptCacheKey
+				if !compatPromptCacheTenantIsolated {
+					sessionKey = isolateOpenAIUpstreamSessionID(apiKeyID, codexAccountIdentitySource(c, account), promptCacheKey)
+				}
+				upstreamReq.Header.Set("session_id", generateSessionUUID(sessionKey))
+			}
+		}
+
+		telemetryAttempt := s.beginCodexTelemetry(c, account, responsesBody, upstreamReq.Header)
+		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		telemetryAttempt.observeResult(resp, err)
+		if err != nil {
+			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
+		}
+		if resp.StatusCode < 400 {
+			break
+		}
+		respBody, upstreamMsg, completeErrorBody = s.readOpenAIUpstreamErrorWithCompleteness(resp)
+		if resp.StatusCode != http.StatusBadRequest || !completeErrorBody {
+			break
+		}
+		if isControlledExperiment(ctx) || openAIAgentRecoveryPreservesHistory(ctx) || openAIStreamClientOutputStarted(c, false) {
+			break
+		}
+		retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, responsesBody, respBody)
+		if retryErr != nil {
+			return nil, fmt.Errorf("normalize rejected Responses field retry body: %w", retryErr)
+		}
+		if !changed || !rejectedFieldRetryState.Allow(retryBody) {
+			break
+		}
+		cancelUpstream()
+		responsesBody = retryBody
+		logger.L().Info("openai chat_completions: retrying after Responses field rejection",
+			zap.Int64("account_id", account.ID), zap.String("reason", reason))
+	}
 
 	// 8. Handle error response with failover
 	if resp.StatusCode >= 400 {
-		respBody, upstreamMsg, completeErrorBody := s.readOpenAIUpstreamErrorWithCompleteness(resp)
 		if completeErrorBody {
 			if failure := s.observeMediaRejection(ctx, c, account, responsesBody, resp.StatusCode, resp.Header, respBody, true); failure != nil {
 				return nil, failure
@@ -1477,7 +1508,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			// Keepalive comments are not output: the request can still fail over
 			// to another account. Unlike native /v1/responses, a connection reset
 			// gets no same-account replay first.
-			if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
+			if !openAIStreamClientOutputStarted(c, clientOutputStarted) && imageCounter.Count() == 0 && !mediaStreamReplayBlocked(c.Request.Context(), &usage, false) {
 				return nil, s.newOpenAIStreamReadFailoverError(c, account, resp.Header, requestID, err, upstreamModel)
 			}
 			s.recordOpenAIStreamReadErrorAfterOutput(c, account, false, requestID, err)
@@ -1631,14 +1662,18 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if clientDisconnected {
 				continue
 			}
-			if !clientOutputStarted {
-				continue
-			}
 			if time.Since(lastDataAt) < keepaliveInterval {
 				continue
 			}
-			// Send SSE comment as keepalive
-			writeStreamHeaders()
+			if !APIKeyGroupFailoverFromContext(c.Request.Context()).BeginHeartbeat() {
+				continue
+			}
+			// Keep account headers private until this attempt emits content.
+			if clientOutputStarted {
+				writeStreamHeaders()
+			} else {
+				setSSEHeaders(c)
+			}
 			n, err := fmt.Fprint(c.Writer, ":\n\n")
 			recordOpenAIStreamKeepaliveBytes(c, n)
 			if err != nil {

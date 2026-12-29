@@ -1630,7 +1630,7 @@ func geminiRoutePriceModel(model string) string {
 // (-minimal/-low/-medium/-high/-xhigh/-max/-tiered) on the corresponding base
 // model's price card.
 func normalizeGeminiThinkingTierAlias(model string) string {
-	for _, baseModel := range []string{"gemini-4-neon", "gemini-4-neon-cyber-permissive"} {
+	for _, baseModel := range []string{"gemini-4-neon-cyber-permissive"} {
 		for _, tier := range []string{"-low", "-medium", "-high", "-xhigh", "-tiered"} {
 			if model == baseModel+tier {
 				return baseModel

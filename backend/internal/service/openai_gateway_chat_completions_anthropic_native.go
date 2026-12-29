@@ -73,7 +73,7 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	})
 	if err != nil {
 		if writeChatInputAudioValidationError(c, err) {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errInvalidGatewayRequest, fmt.Errorf("convert chat completions to responses: %w", err))
 		}
 		return nil, rejectGatewayRequest(c, writeChatCompletionsError, "Failed to convert request", fmt.Errorf("convert chat completions to responses: %w", err))
 	}

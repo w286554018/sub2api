@@ -179,7 +179,7 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 			case checkPaidResultAlreadyPaid, checkPaidResultPaidUnfulfilled:
 				return checkPaidResultAlreadyPaid, nil
 			case checkPaidResultQueryFailed:
-				if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow && payment.GetBasePaymentType(expectedNotificationProviderKeyForOrder(s.registry, o, "")) != payment.TypeEasyPay {
+				if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow {
 					return checkPaidResultQueryFailed, nil
 				}
 			}

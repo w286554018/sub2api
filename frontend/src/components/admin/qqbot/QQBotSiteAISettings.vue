@@ -25,6 +25,16 @@
       <p v-if="modelError" role="alert" class="text-sm text-red-600">{{ modelError }}</p>
     </div>
     <p v-if="model.ai_connection === 'site'" class="text-xs text-gray-500">{{ t('qqbot.simple.candidates') }}</p>
+    <fieldset class="space-y-2">
+      <div class="flex items-center gap-2">
+        <label><input v-model="model.web_search_enabled" type="checkbox" data-testid="web-search" /> {{ t('qqbot.webSearch') }}</label>
+        <NewFeatureBadge v-if="auth.user" :user-id="auth.user.id" :notice-id="NEW_FEATURE_NOTICES.qqbotWebSearch" />
+      </div>
+      <template v-if="model.web_search_enabled">
+        <label class="block">{{ t('qqbot.webSearchModel') }}<input v-model.trim="model.web_search_model" class="input" maxlength="200" data-testid="search-model" /></label>
+        <label class="block">{{ t('qqbot.webSearchLimit') }}<input v-model.number="model.web_search_daily_limit" type="number" class="input" min="0" required data-testid="search-limit" /></label>
+      </template>
+    </fieldset>
     <details>
       <summary class="cursor-pointer text-sm">{{ t('qqbot.workspace.advanced') }}</summary>
       <label class="mt-3 block">{{ t('qqbot.protocol') }}<Select v-model="model.chat_protocol" :aria-label="t('qqbot.protocol')" data-testid="chat-protocol" :options="protocolOptions" /></label>
@@ -37,6 +47,10 @@ import { useI18n } from 'vue-i18n'
 import { qqbotAPI, type QQBotConfig, type QQSetupOptions } from '@/api/qqbot'
 import Select from '@/components/common/Select.vue'
 import QQRequiredSelect from './QQRequiredSelect.vue'
+import { useAuthStore } from '@/stores/auth'
+import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
+const auth = useAuthStore()
 const model = defineModel<QQBotConfig>({ required: true })
 const quota = defineModel<number>('quota', { required: true })
 const regenerate = defineModel<boolean>('regenerate', { default: false })

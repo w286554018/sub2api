@@ -23,15 +23,15 @@ describe('admin plaza display policy', () => {
   await wrapper.setProps({ mode: 'v2' })
   expect(wrapper.find('[data-testid="plaza-official-currency"]').exists()).toBe(false)
   expect(wrapper.find('[data-rule-target]').exists()).toBe(false)
-  expect(wrapper.find('button').exists()).toBe(false)
+  expect(wrapper.find('button.btn-secondary').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('invalidRules')
-  await wrapper.get('[data-testid="plaza-customer-currency"]').setValue('CNY')
+  await chooseSelectOption(wrapper, '[data-testid="plaza-customer-currency"]', 'CNY')
   await wrapper.get('#plaza-wallet-value').setValue('2')
   expect(wrapper.emitted('update:modelValue')!.at(-1)![0]).toEqual({
     ...saved, customer_currency: 'CNY', wallet_unit_value: 2,
   })
   await wrapper.setProps({ mode: 'v1' })
-  expect(wrapper.get('[data-testid="plaza-official-currency"]').element).toHaveProperty('value', 'CNY')
+  expect(selectModelValue(wrapper, '[data-testid="plaza-official-currency"]')).toBe('CNY')
   expect(wrapper.findAll('[data-rule-target]').map(row => (row.element as HTMLInputElement).value)).toEqual(['', 'example'])
   wrapper.unmount()
  })

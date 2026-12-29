@@ -130,7 +130,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 		return nil, err
 	}
 
-	reasoningEffort := nativeMessagesUsageEffort(account, forwardedBody, upstreamModel)
+	reasoningEffort := ApplyThinkingEnabledFallback(nativeMessagesUsageEffort(account, forwardedBody, upstreamModel), body, billingModel)
 	if err := s.checkAPIKeyLongContextBeforeSend(ctx, c, forwardedBody, upstreamModel); err != nil {
 		return nil, err
 	}

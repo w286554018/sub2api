@@ -150,6 +150,11 @@ func newAntigravityCompatStreamSession(
 }
 
 func (s *antigravityCompatStreamSession) consume(line string) {
+	if payload, ok := extractOpenAISSEDataLine(line); ok {
+		if observed := s.counters.observeEnvelope([]byte(payload)); observed != nil {
+			s.cumulativeUsage = observed
+		}
+	}
 	if !s.hasMeaningfulData() {
 		s.observeEmptyCompletionLine(line)
 	}

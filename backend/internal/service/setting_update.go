@@ -699,6 +699,7 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	}
 	updates[SettingKeyFishImageMaxCropPixels] = strconv.Itoa(fishCrop)
 	updates[SettingKeyFishImageMaxUpscaleFactor] = strconv.FormatFloat(fishFactor, 'f', -1, 64)
+	updates[SettingKeyOpenAIPreserveReasoningID] = strconv.FormatBool(settings.OpenAIPreserveReasoningID)
 	updates[SettingKeyEnableFingerprintUnification] = strconv.FormatBool(settings.EnableFingerprintUnification)
 	updates[SettingKeyEnableMetadataPassthrough] = strconv.FormatBool(settings.EnableMetadataPassthrough)
 	updates[SettingKeyEnableCCHSigning] = strconv.FormatBool(settings.EnableCCHSigning)
@@ -1045,6 +1046,7 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		openAITTFTMode:                   normalizeOpenAITTFTMode(settings.OpenAITTFTMode),
 		kiroTokenizer:                    anthropictokenizer.ParseAlgorithm(settings.GatewayKiroTokenizer),
 		kiroCacheScopeClient:             settings.GatewayKiroCacheScopeClient,
+		openAIPreserveReasoningID:        settings.OpenAIPreserveReasoningID,
 		fingerprintUnification:           settings.EnableFingerprintUnification,
 		metadataPassthrough:              settings.EnableMetadataPassthrough,
 		cchSigning:                       settings.EnableCCHSigning,

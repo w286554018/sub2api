@@ -1232,7 +1232,11 @@ func (s *AccountUsageService) shouldProbeOpenAICodexSnapshot(accountID int64, no
 			}
 		}
 		s.cache.openAIForceProbeCache.Store(accountID, now)
-	} else if cached, ok := s.cache.openAIProbeCache.Load(accountID); ok {
+		// A manual refresh has a fixed retry boundary; jitter only background polls.
+		s.cache.openAIProbeCache.Store(accountID, now.Add(openAIProbeCacheTTL))
+		return true
+	}
+	if cached, ok := s.cache.openAIProbeCache.Load(accountID); ok {
 		if next, ok := cached.(time.Time); ok && now.Before(next) {
 			return false
 		}

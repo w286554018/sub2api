@@ -52,6 +52,7 @@ var usageLogInsertArgTypes = [...]string{
 	"numeric",     // total_cost
 	"numeric",     // actual_cost
 	"numeric",     // rate_multiplier
+	"numeric",     // discount_original_rate
 	"numeric",     // account_rate_multiplier
 	"smallint",    // billing_type
 	"smallint",    // request_type
@@ -262,6 +263,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -731,6 +733,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -835,6 +838,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				total_cost,
 				actual_cost,
 				rate_multiplier,
+				discount_original_rate,
 				account_rate_multiplier,
 				billing_type,
 				request_type,
@@ -908,6 +912,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				total_cost,
 				actual_cost,
 				rate_multiplier,
+				discount_original_rate,
 				account_rate_multiplier,
 				billing_type,
 				request_type,
@@ -1021,6 +1026,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -1120,6 +1126,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -1193,6 +1200,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -1274,6 +1282,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			total_cost,
 			actual_cost,
 			rate_multiplier,
+			discount_original_rate,
 			account_rate_multiplier,
 			billing_type,
 			request_type,
@@ -1432,6 +1441,7 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			log.TotalCost,
 			log.ActualCost,
 			rateMultiplier,
+			log.DiscountOriginalRate,
 			log.AccountRateMultiplier,
 			log.BillingType,
 			requestType,

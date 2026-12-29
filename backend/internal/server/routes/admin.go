@@ -62,6 +62,11 @@ func RegisterAdminRoutes(
 		admin.PUT("/supplier-groups/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminGroup)
 		admin.GET("/supplier-accounts/pending", h.Supplier.ReviewQueue)
 		admin.POST("/supplier-accounts/:id/review", gin.HandlerFunc(stepUpAuth), h.Supplier.Review)
+		admin.GET("/supplier-rate-products", h.Supplier.AdminRateProducts)
+		admin.POST("/supplier-rate-products", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.PUT("/supplier-rate-products/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.DELETE("/supplier-rate-products/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.PUT("/supplier-accounts/:id/product", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminAssignRateProduct)
 	}
 	registerQQBotAdminRoutes(admin, h)
 	if h.Team != nil {
@@ -69,9 +74,11 @@ func RegisterAdminRoutes(
 		admin.POST("/users/:id/team-deposit-review", gin.HandlerFunc(stepUpAuth), middleware.AdminOnly(), h.Team.ChangePersonalTransferReview)
 	}
 	if h.Subsite != nil {
-		admin.GET("/collaboration/settings", h.Subsite.Settings)
-		admin.PUT("/collaboration/settings", gin.HandlerFunc(stepUpAuth), h.Subsite.SaveSettings)
 		subsites := handler.NewAdminSubsiteHandler(h.Subsite.Service())
+		admin.GET("/collaboration/settings", h.Subsite.Settings)
+		admin.GET("/collaboration/overview", subsites.OpsOverview)
+		admin.GET("/collaboration/pending-count", subsites.PendingCount)
+		admin.PUT("/collaboration/settings", gin.HandlerFunc(stepUpAuth), h.Subsite.SaveSettings)
 		admin.GET("/subsites/settings", subsites.Settings)
 		admin.PUT("/subsites/settings", gin.HandlerFunc(stepUpAuth), subsites.SaveSettings)
 		admin.GET("/subsites", subsites.List)
@@ -80,6 +87,7 @@ func RegisterAdminRoutes(
 		admin.PUT("/subsites/:id/upstream", gin.HandlerFunc(stepUpAuth), h.Subsite.ConfigureUpstream)
 		admin.PUT("/subsites/:id/status", gin.HandlerFunc(stepUpAuth), subsites.Status)
 		admin.GET("/subsites/:id/groups", subsites.Groups)
+		admin.GET("/subsites/:id/ops-groups", subsites.OpsGroups)
 		admin.PUT("/subsites/:id/groups", gin.HandlerFunc(stepUpAuth), subsites.AuthorizeGroups)
 		admin.POST("/subsites/:id/settle", gin.HandlerFunc(stepUpAuth), subsites.Settle)
 	}
@@ -1155,6 +1163,11 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	admin.POST("/account-quality-plans/:id/ownership/restore", h.Admin.ScheduledTest.QualityOwnershipRestore)
 	admin.POST("/account-quality-plans/:id/ownership/remove-model", h.Admin.ScheduledTest.QualityOwnershipRemoveModel)
 	admin.GET("/account-quality-strict-patrol", h.Admin.ScheduledTest.GetStrictQualityPatrol)
+	admin.GET("/account-quality-probes", h.Admin.ScheduledTest.GetProbeMonitor)
+	admin.PUT("/account-quality-probes", h.Admin.ScheduledTest.UpdateProbeMonitor)
+	admin.GET("/account-quality-probes/states", h.Admin.ScheduledTest.ProbeStates)
+	admin.GET("/account-quality-probes/records/:id", h.Admin.ScheduledTest.ProbeRecords)
+	admin.POST("/account-quality-probes/deep/:id", h.Admin.ScheduledTest.TriggerProbeDeep)
 	admin.PUT("/account-quality-strict-patrol", h.Admin.ScheduledTest.UpdateStrictQualityPatrol)
 	admin.GET("/account-quality-templates", h.Admin.ScheduledTest.ListQualityTemplates)
 	admin.GET("/account-quality-presets", h.Admin.ScheduledTest.ListQualityPresets)
@@ -1292,6 +1305,10 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		h.Admin.Account.SetMatureProviderCatalog(h.Admin.Channel)
 		h.Admin.Account.StartPoolJobs()
 		admin.GET("/providers/usage", h.Admin.Account.ProviderUsage)
+		admin.POST("/providers/inspect", h.Admin.Account.InspectProvider)
+		admin.GET("/providers/discover", h.Admin.Account.DiscoverProviderAccounts)
+		admin.POST("/providers/:id/accounts/import", h.Admin.Account.ImportProviderAccounts)
+		admin.PUT("/providers/:id/hold", h.Admin.Account.SetProviderHold)
 		admin.POST("/providers/:id/accounts", h.Admin.Account.AddProviderAccounts)
 		admin.DELETE("/providers/:id/accounts/:account_id", h.Admin.Account.RemoveProviderAccount)
 	}
@@ -1323,6 +1340,9 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	catalog.POST("/quote", h.Admin.Channel.QuotePriceCatalog)
 	catalog.POST("/preview", h.Admin.Channel.CheckPriceCatalog)
 	catalog.POST("/apply", h.Admin.Channel.ApplyPriceCatalog)
+	catalog.GET("/benchmarks", h.Admin.Channel.BenchmarksStatus)
+	catalog.PUT("/benchmarks", h.Admin.Channel.ConfigureBenchmarks)
+	catalog.POST("/benchmarks/sync", h.Admin.Channel.SyncBenchmarks)
 	upstream := h.Admin.CustomUpstream
 	admin.GET("/request-rewrites", upstream.RequestRewrites)
 	admin.PUT("/request-rewrites", upstream.SaveRequestRewrites)

@@ -797,6 +797,7 @@ export interface SystemSettings extends Partial<LiandongSettings & LiandongCrede
   allow_ungrouped_key_scheduling: boolean;
 
   // Gateway forwarding behavior
+  openai_preserve_reasoning_id: boolean;
   openai_ttft_mode: string;
   gateway_kiro_tokenizer: string;
   gateway_kiro_cache_scope_client: boolean;
@@ -1219,6 +1220,7 @@ export interface UpdateSettingsRequest extends Partial<LiandongSettings>, Liando
   min_claude_code_version?: string;
   max_claude_code_version?: string;
   allow_ungrouped_key_scheduling?: boolean;
+  openai_preserve_reasoning_id?: boolean;
   openai_ttft_mode?: string;
   gateway_kiro_tokenizer?: string;
   gateway_kiro_cache_scope_client?: boolean;

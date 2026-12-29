@@ -853,6 +853,7 @@ export interface ApiKey {
   current_concurrency: number
   concurrency_limit: number // 0 = no additional key limit
   group?: Group
+  usage_discount?: { rate: number; ends_at: string } | null
   rate_limit_5h: number
   rate_limit_1d: number
   rate_limit_7d: number
@@ -1613,6 +1614,18 @@ export interface GrokModelDiagnostics {
 }
 
 export interface Account {
+  declared_rate?: number
+  rate_version?: number
+  supply_allow_distillation_group?: boolean
+  supply_forbid_distillation?: boolean
+  supply_forbid_coding_annotation?: boolean
+  review_status?: string
+  supplier_rate_accepted?: boolean
+  applicable_rate?: number | null
+  pricing_status?: string
+  rate_source?: string
+  product_name?: string | null
+  supplier_rate_previous?: number | null
   stream_only: boolean
   moderation_scope_eligible?: boolean
   upstream_channel_binding?: import('@/api/admin/upstreamChannels').ChannelBinding
@@ -1662,6 +1675,7 @@ export interface Account {
     iq_check_model?: string
     iq_check_interval_minutes?: number
     iq_check_state?: IQCheckState
+    provider_hold?: { provider_id: number; reason: string; held_at: string }
     codex_reset_credit_snapshot?: {
       available_count?: number
       credits?: { expires_at?: string }[]
@@ -2442,6 +2456,7 @@ export interface UsageLog {
   total_cost: number
   actual_cost: number
   rate_multiplier: number
+  discount_original_rate?: number | null
   long_context_billing_applied: boolean
   billing_type: number
 

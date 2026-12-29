@@ -19,7 +19,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func newOpenAIWSExecutionScopeTestConfig() *config.Config {
+func newOpenAIWSExecutionScopeIngressTestConfig() *config.Config {
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
@@ -82,7 +82,7 @@ func captureOpenAIWSWrite(t *testing.T, conn *openAIWSCaptureConn, idx int) []by
 // 不能落在按 session-id 算出的会话哈希下，否则子智能体会覆盖父线程的绑定。
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StateBoundToExecutionScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	cfg := newOpenAIWSExecutionScopeTestConfig()
+	cfg := newOpenAIWSExecutionScopeIngressTestConfig()
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
@@ -251,7 +251,7 @@ func (c *openAIWSGatedConn) Close() error {
 func runOpenAIWSCodexThreadPair(t *testing.T, threadA, threadB string) (serverErrs []error, aReadErr error) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	cfg := newOpenAIWSExecutionScopeTestConfig()
+	cfg := newOpenAIWSExecutionScopeIngressTestConfig()
 
 	gatedConn := newOpenAIWSGatedConn(`{"type":"response.completed","response":{"id":"resp_thread_a","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`)
 	fastConn := &openAIWSCaptureConn{
@@ -395,7 +395,7 @@ func startOpenAIWSLineageTestServer(
 	route func() (*Account, int64, string),
 ) (*OpenAIGatewayService, *httptest.Server, chan error) {
 	t.Helper()
-	cfg := newOpenAIWSExecutionScopeTestConfig()
+	cfg := newOpenAIWSExecutionScopeIngressTestConfig()
 	pool := newOpenAIWSConnPool(cfg)
 	pool.setClientDialerForTest(&openAIWSQueueDialer{conns: conns})
 	t.Cleanup(pool.Close)

@@ -1953,14 +1953,17 @@ func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *
 // GetAvailableModels uses the same platform pool as OpenAI-compatible scheduling.
 // Group allowlists and channel restrictions still apply after the catalog lookup.
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
-	shared := s != nil && s.cfg.UsesSharedSimpleModePool() && domain.UsesOpenAIGateway(platform)
+	shared := s != nil && simpleModeAccountScope(ctx, s.cfg) && domain.UsesOpenAIGateway(platform)
 	return s.getAvailableModels(ctx, groupID, platform, shared)
 }
 
 // GetCompositePlatformModels keeps discovery scoped to the accounts considered
 // by resolveCompositeModelOwnership, even in shared simple mode.
 func (s *GatewayService) GetCompositePlatformModels(ctx context.Context, groupID *int64, platform string) []string {
-	return s.getAvailableModels(ctx, groupID, platform, false)
+	if s == nil || s.accountRepo == nil {
+		return nil
+	}
+	return s.cachedAvailableModels(ctx, groupID, platform, false)
 }
 
 func (s *GatewayService) getAvailableModels(ctx context.Context, groupID *int64, platform string, shared bool) []string {
@@ -1986,9 +1989,15 @@ func (s *GatewayService) getAvailableModels(ctx context.Context, groupID *int64,
 
 func (s *GatewayService) cachedAvailableModels(ctx context.Context, groupID *int64, platform string, sharedPool ...bool) []string {
 	shared := len(sharedPool) > 0 && sharedPool[0]
+	listAccounts := func() ([]Account, error) {
+		if shared {
+			return s.accountRepo.ListSchedulableByPlatform(ctx, platform)
+		}
+		return s.listModelCatalogAccounts(ctx, groupID)
+	}
 	// The shared catalog is keyed by group/platform, not by account policy.
 	if len(apiKeyAccountIDs(ctx)) > 0 {
-		accounts, err := s.listModelCatalogAccounts(ctx, groupID)
+		accounts, err := listAccounts()
 		if err != nil {
 			return []string{}
 		}
@@ -2012,13 +2021,7 @@ func (s *GatewayService) cachedAvailableModels(ctx context.Context, groupID *int
 	}
 	modelsListCacheMissTotal.Add(1)
 
-	var accounts []Account
-	var err error
-	if shared {
-		accounts, err = s.accountRepo.ListSchedulableByPlatform(ctx, platform)
-	} else {
-		accounts, err = s.listModelCatalogAccounts(ctx, groupID)
-	}
+	accounts, err := listAccounts()
 	if err != nil || len(accounts) == 0 {
 		return nil
 	}

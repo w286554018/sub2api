@@ -115,7 +115,9 @@ func isOpenAITerminalQuotaExhaustedResponse(body []byte) bool {
 	}
 }
 
-// classifyOpenAIOAuth429 distinguishes exhausted quota from transient throttling.
+// classifyOpenAIOAuth429 区分账号配额耗尽信号与普通瞬时 429。只有窗口达到
+// 100%、响应体明确给出 reset 时间，或结构化错误为 usage_limit_reached 时，才视为
+// 配额限流信号。usage_limit_reached 可以不带 reset 时间，此时冷却时长由调用方兜底。
 func classifyOpenAIOAuth429(headers http.Header, responseBody []byte) (openAIOAuth429Disposition, *time.Time) {
 	if snapshot := ParseCodexRateLimitHeaders(headers); snapshot != nil {
 		if normalized := snapshot.Normalize(); normalized != nil {

@@ -324,6 +324,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		AllowUngroupedKeyScheduling:                            settings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                                     settings.BackendModeEnabled,
 		OpenAITTFTMode:                                         settings.OpenAITTFTMode,
+		OpenAIPreserveReasoningID:                              settings.OpenAIPreserveReasoningID,
 		GatewayKiroTokenizer:                                   settings.GatewayKiroTokenizer,
 		GatewayKiroCacheScopeClient:                            settings.GatewayKiroCacheScopeClient,
 		EnableFingerprintUnification:                           settings.EnableFingerprintUnification,

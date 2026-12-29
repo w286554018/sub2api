@@ -136,14 +136,15 @@ func TestChatCompletionsReasoningPolicyForwardedBoundary(t *testing.T) {
 				require.True(t, openAICompatibleTextTargetAllowed(ginContext, apiKey, model))
 				upstream := &chatReasoningPolicyUpstream{}
 				cfg := &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{AllowInsecureHTTP: true}}}
-				gateway := service.NewOpenAIGatewayService(nil, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
-				account := &service.Account{ID: 101, Platform: platform, Type: service.AccountTypeAPIKey, Credentials: map[string]any{
+				account := &service.Account{ID: 101, Platform: platform, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{
 					"api_key": "sk-test", "base_url": "http://upstream.example", "api_protocol": service.APIProtocolChatCompletions,
 					"model_mapping": map[string]any{model: finalModel},
 				}}
 				if platform == service.PlatformOpenAI {
 					account.Extra = map[string]any{openai_compat.ExtraKeyResponsesSupported: false}
 				}
+				repo := &openAIWSUsageHandlerAccountRepoStub{account: *account}
+				gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, upstream, nil, nil, nil, nil, nil, nil, nil, nil)
 				forwardBody, _, err := applyOpenAIChatCompletionsReasoningEffortPolicyForRequest(ginContext, apiKey, body)
 				if err != nil {
 					respondOpenAIReasoningEffortPolicyError(ginContext, err, (&OpenAIGatewayHandler{}).errorResponse)
@@ -206,7 +207,8 @@ func TestCNReasoningPolicyOriginalModelRewrites(t *testing.T) {
 					body, err := sjson.SetBytes(body, field, "low")
 					require.NoError(t, err)
 					if endpoint == "messages" {
-						bindOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, body)
+						body, err = prepareOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, body)
+						require.NoError(t, err)
 					} else {
 						apply := applyOpenAIReasoningEffortPolicyForRequest
 						if endpoint == "chat" {
@@ -293,7 +295,8 @@ func TestCNMessagesOmittedEffortDoesNotBindSynthesizedDefault(t *testing.T) {
 				Platform: service.PlatformComposite, MaxReasoningEffort: "low", MaxReasoningEffortOverLimit: "deny",
 				ReasoningEffortMappings: []service.ReasoningEffortMapping{{From: "medium", To: "deny"}},
 			}}
-			bindOpenAIReasoningEffortPolicyForMessagesRequest(ginContext, apiKey, []byte(`{"model":"public-alias","thinking":{"type":"enabled"}}`))
+			_, err := prepareOpenAIReasoningEffortPolicyForMessagesRequest(ginContext, apiKey, []byte(`{"model":"public-alias","thinking":{"type":"enabled"}}`))
+			require.NoError(t, err)
 			converted := []byte(`{"model":"glm-5.3","reasoning":{"effort":"medium"}}`)
 			got, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(ginContext.Request.Context(), converted)
 			require.NoError(t, err)

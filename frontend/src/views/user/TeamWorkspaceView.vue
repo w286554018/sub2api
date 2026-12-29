@@ -1691,6 +1691,7 @@
       :base-url="apiBaseUrl"
       :platform="useKeyModalState?.platform ?? null"
       :allow-messages-dispatch="useKeyModalState?.allowMessagesDispatch"
+      :claude-code-only="useKeyModalState?.claudeCodeOnly"
       :template-only="useKeyModalState?.templateOnly"
       :one-time="!useKeyModalState?.templateOnly"
       @close="useKeyModalState = null"
@@ -2732,6 +2733,7 @@ const useKeyModalState = ref<{
   secret: string
   platform: GroupPlatform | null
   allowMessagesDispatch?: boolean
+  claudeCodeOnly?: boolean
   templateOnly: boolean
 } | null>(null)
 
@@ -2741,6 +2743,7 @@ function openUseTeamKey(row: TeamAPIKey, secret?: string): void {
     secret: secret || 'YOUR_TEAM_API_KEY',
     platform: group?.platform ?? null,
     allowMessagesDispatch: group?.allow_messages_dispatch,
+    claudeCodeOnly: group?.claude_code_only,
     templateOnly: !secret,
   }
 }

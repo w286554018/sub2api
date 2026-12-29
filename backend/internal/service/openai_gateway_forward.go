@@ -563,6 +563,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return s.forwardGrokResponses(ctx, c, account, body, originalModel, reqStream, startTime)
 	}
 
+	preserveReasoningID := account.IsOpenAIApiKey() && (compactPath || requestView.StoreIsFalse) && s.settingService.IsOpenAIPreserveReasoningIDEnabled(ctx)
 	if account.IsOpenAIApiKey() {
 		if recovery := openAIAgentRecoveryFromContext(ctx); recovery != nil && recovery.omittedHistory {
 			prepared, prepareErr := prepareOpenAI409APIKeyReplay(ctx, body, responsesLite)
@@ -577,7 +578,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			body = normalized
 			originalBody = normalized
 		}
-		if normalized, changed, normalizeErr := normalizeOpenAIAPIKeyStoreFalseReasoningReplayProtected(body, isOpenAIResponsesCompactPath(c), s.preserveOpenAIAgentHistory(body)); normalizeErr != nil {
+		opts := openAIResponsesCompatibilityOptions{
+			Compact:             compactPath,
+			PreserveInput:       s.preserveOpenAIAgentHistory(body),
+			PreserveReasoningID: preserveReasoningID,
+		}
+		if normalized, changed, normalizeErr := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, opts); normalizeErr != nil {
 			return nil, normalizeErr
 		} else if changed {
 			body = normalized
@@ -620,8 +626,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
 	if account.IsOpenAI() && (account.IsOpenAIApiKey() || account.IsOpenAIOAuthLike()) {
-		if shouldNormalizeOpenAIResponsesReasoningContentReplay(account) {
-			normalizedReasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningContentReplayProtected(body, s.preserveOpenAIAgentHistory(body))
+		if !s.preserveOpenAIAgentHistory(body) {
+			normalizedReasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningContentReplayWithInput(body, requestView.Input, shouldNormalizeOpenAIResponsesReasoningContentReplay(account))
 			if reasoningErr != nil {
 				return nil, fmt.Errorf("normalize OpenAI Responses reasoning content replay: %w", reasoningErr)
 			}
@@ -1077,6 +1083,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 	if !isCodexCLI {
 		maxOutputTokens := requestView.MaxOutputTokens
+		hasEffectiveMaxOutputTokens := maxOutputTokens.Exists() && maxOutputTokens.Type != gjson.Null
 		if maxOutputTokens.Exists() {
 			switch account.Platform {
 			case PlatformOpenAI, PlatformDeepseek, PlatformQwen, PlatformOllamaCloud:
@@ -1089,14 +1096,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					return nil, decodeErr
 				}
 				delete(decoded, "max_output_tokens")
-				if _, hasMaxTokens := decoded["max_tokens"]; !hasMaxTokens {
+				if _, hasMaxTokens := decoded["max_tokens"]; hasEffectiveMaxOutputTokens && !hasMaxTokens {
 					decoded["max_tokens"] = maxOutputTokens.Value()
 				}
 				markDecodedModified()
 			case PlatformGemini:
 				markPatchDelete("max_output_tokens")
 			default:
-				markPatchDelete("max_output_tokens")
+				if !account.UsesOpenAICodexProtocol() {
+					markPatchDelete("max_output_tokens")
+				}
 			}
 		}
 		// /v1/responses 的规范输出上限字段是 max_output_tokens；部分客户端仍按
@@ -1105,7 +1114,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		// 反向转换已在上方 switch 中处理。
 		if account.Platform == PlatformOpenAI {
 			if maxTokens := requestView.MaxTokens; maxTokens.Exists() {
-				if !maxOutputTokens.Exists() {
+				if !hasEffectiveMaxOutputTokens && !isCompactRequest && maxTokens.Type != gjson.Null {
 					markPatchSet("max_output_tokens", maxTokens.Value())
 				}
 				markPatchDelete("max_tokens")
@@ -1270,7 +1279,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if stateStore := s.getOpenAIWSStateStore(); !s.openAILegacyCompatibility() && !openAIAgentRecoveryPreservesHistory(ctx) && stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
 		if invalidDigests := s.invalidEncryptedContentDigestsForAccount(lineageGroupID, resolveLineageSessionHash(), apiKeyID, account.ID); len(invalidDigests) > 0 {
 			strippedBody, strippedCount := s.stripSessionInvalidEncryptedContentLogged(
-				body, invalidDigests, "invalid_encrypted_lineage_strip", account.ID, 0,
+				body, invalidDigests, preserveReasoningID, "invalid_encrypted_lineage_strip", account.ID, 0,
 			)
 			if strippedCount > 0 {
 				body = strippedBody
@@ -1394,7 +1403,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			// Attribute only the rejected item from this attempt; later failures
 			// cannot poison unrelated ciphertexts from the original input.
 			invalidDigests := openAIRejectedEncryptedDigests(rejectedBody, rejection)
-			removedReasoningItems := stripOpenAIInvalidEncryptedContentItems(wsReqBody, openAIEncryptedDigestSet(invalidDigests)) > 0
+			removedReasoningItems := stripOpenAIInvalidEncryptedContentItems(wsReqBody, openAIEncryptedDigestSet(invalidDigests), preserveReasoningID) > 0
 			if !removedReasoningItems {
 				logOpenAIWSModeInfo(
 					"reconnect_invalid_encrypted_content_recovery_skip account_id=%d attempt=%d reason=missing_encrypted_reasoning_items",
@@ -1700,7 +1709,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if decodeErr != nil {
 			return false, decodeErr
 		}
-		if stripOpenAIInvalidEncryptedContentItems(decoded, openAIEncryptedDigestSet(openAIRejectedEncryptedDigests(body, rejection))) == 0 {
+		if stripOpenAIInvalidEncryptedContentItems(decoded, openAIEncryptedDigestSet(openAIRejectedEncryptedDigests(body, rejection)), preserveReasoningID) == 0 {
 			return false, nil
 		}
 		retryBody, marshalErr := marshalOpenAIForwardBody(decoded, len(body))
@@ -2077,7 +2086,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			streamResult, err := s.handleStreamingResponseWithReasoning(streamCtx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
 			if phaseErr := openAIHTTPPhaseError(resp); phaseErr != nil {
-				return nil, handleOpenAIHTTPPhaseError(c, account, phaseErr)
+				err = handleOpenAIHTTPPhaseError(c, account, phaseErr)
+				if !APIKeyGroupFailoverFromContext(ctx).hasResponseWindow() {
+					return nil, err
+				}
 			}
 
 			var agentRecoveryErr *OpenAIAgentRecoveryError
@@ -2087,6 +2099,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				err = nil
 			}
 			if err != nil {
+				if APIKeyGroupFailoverFromContext(ctx).hasResponseWindow() && streamResult != nil && mediaStreamHasUsage(streamResult.usage) {
+					return &OpenAIForwardResult{
+						RequestID: resp.Header.Get("x-request-id"), ResponseID: streamResult.responseID,
+						Usage: *streamResult.usage, Model: originalModel, BillingModel: billingModel,
+						UpstreamModel: upstreamModel, Stream: true, Duration: time.Since(startTime),
+						FirstTokenMs: streamResult.firstTokenMs, ClientDisconnect: streamResult.clientDisconnect,
+						UpstreamHeaders: resp.Header, ImageCount: streamResult.imageCount,
+						ImageOutputSizes: streamResult.imageOutputSizes, ReasoningEffort: reasoningEffort,
+						UpstreamResponseModel:         observedUpstreamResponseModel(c),
+						UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+						UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
+						ServiceTier:                   resolvedOpenAIUpstreamServiceTier(c, serviceTier), streamReadIncomplete: true,
+					}, err
+				}
 				var encryptedSignal *openAIEncryptedContentRecoverySignal
 				if errors.As(err, &encryptedSignal) {
 					markInvalidEncryptedContentLineage("http", body, encryptedSignal.payload)

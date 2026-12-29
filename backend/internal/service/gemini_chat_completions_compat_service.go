@@ -62,10 +62,8 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 	// 历史推理内容不回传给 Gemini：Gemini 的思考连续性由 thoughtSignature 承载。
 	dropChatHistoryReasoning(ccReq.Messages)
 
-	responsesReq, err := apicompat.ChatCompletionsToResponsesForGeminiWithMinOutputTokens(
-		&ccReq,
-		configuredMinOutputTokens(s.cfg),
-	)
+	// Responses is an intermediate format; its upstream token floor does not apply.
+	responsesReq, err := apicompat.ChatCompletionsToResponsesForGeminiWithMinOutputTokens(&ccReq, 0)
 	if err != nil {
 		if writeChatInputAudioValidationError(c, err) {
 			return nil, err
@@ -73,7 +71,7 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
 
-	anthropicReq, err := apicompat.ResponsesToAnthropicRequest(responsesReq)
+	anthropicReq, err := apicompat.ResponsesToAnthropicRequestWithOptions(responsesReq, apicompat.ResponsesToAnthropicOptions{GeminiAudioCarrier: true})
 	if err != nil {
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}

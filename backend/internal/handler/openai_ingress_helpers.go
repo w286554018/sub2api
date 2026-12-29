@@ -23,6 +23,8 @@ type openAIResponsesIngressFields struct {
 	HasExperimentalPersistent bool
 }
 
+// parseOpenAIResponsesIngressFields 单次只读扫描 /v1/responses 顶层入口字段，
+// 提取出的字符串全部 clone 断开对原始请求体的引用；ServiceTier 仅在本次同步校验期间使用。
 func parseOpenAIResponsesIngressFields(body []byte) openAIResponsesIngressFields {
 	fields := openAIResponsesIngressFields{StreamValid: true}
 	if len(body) == 0 {

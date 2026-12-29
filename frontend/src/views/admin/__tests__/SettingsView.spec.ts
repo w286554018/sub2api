@@ -654,12 +654,7 @@ async function openGatewayTab(wrapper: ReturnType<typeof mountView>) {
 }
 
 async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
-  const usersTabButton = wrapper
-    .findAll("button")
-    .find((node) => node.text().includes("admin.settings.tabs.users"));
-
-  expect(usersTabButton).toBeDefined();
-  await usersTabButton?.trigger("click");
+  await wrapper.get("#settings-tab-users").trigger("click");
   await flushPromises();
 }
 
@@ -995,7 +990,7 @@ describe("admin SettingsView payment visible method controls", () => {
     );
     expect(providerSelect).toBeDefined();
     expect(providerSelect!.props("options").map(option => typeof option === "object" && option !== null ? option.value : option))
-      .toEqual(['brave', 'tavily', 'deepseek', 'exa']);
+      .toEqual(['brave', 'tavily', 'deepseek', 'exa', 'searchapi']);
     providerSelect!.element.setAttribute("data-testid", "deepseek-provider-select");
     await chooseSelectOption(wrapper, '[data-testid="deepseek-provider-select"]', 'deepseek');
     expect(wrapper.text()).toContain('admin.settings.webSearchEmulation.deepSeekHint');
@@ -1285,8 +1280,8 @@ describe("admin SettingsView payment visible method controls", () => {
     await tabBadge("gateway").trigger("click");
     await flushPromises();
 
-    // Each of the eight gateway notices occupies its own place in tab flow.
-    for (let remaining = 7; remaining > 0; remaining--) {
+    // Each of the nine gateway notices occupies its own place in tab flow.
+    for (let remaining = 8; remaining > 0; remaining--) {
       expect(tabBadge("gateway").exists()).toBe(true);
       await tabBadge("gateway").trigger("click");
       await flushPromises();
@@ -1465,13 +1460,13 @@ describe("admin SettingsView payment visible method controls", () => {
     await wrapper.get("#model-plaza-enabled").setValue(true);
     expect(wrapper.get(v1).attributes("aria-pressed")).toBe("true");
     const official = '[data-testid="plaza-official-currency"]';
-    await wrapper.get(official).setValue("USD");
+    await chooseSelectOption(wrapper, official, "USD");
     await wrapper.get("[data-rule-target]").setValue("draft");
     await wrapper.get("[data-rule-target]").setValue("");
     await wrapper.get(v2).trigger("click");
     expect(wrapper.find(official).exists()).toBe(false);
     expect(wrapper.find("[data-rule-target]").exists()).toBe(false);
-    await wrapper.get('[data-testid="plaza-customer-currency"]').setValue("CNY");
+    await chooseSelectOption(wrapper, '[data-testid="plaza-customer-currency"]', "CNY");
     await wrapper.get("#plaza-wallet-value").setValue("2");
     expect(wrapper.get(v2).attributes("aria-pressed")).toBe("true");
     expect(wrapper.get(v1).attributes("aria-pressed")).toBe("false");
@@ -1496,7 +1491,7 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(reloaded.get(v2).attributes("aria-pressed")).toBe("true");
     expect(reloaded.find(official).exists()).toBe(false);
     await reloaded.get(v1).trigger("click");
-    expect(reloaded.get(official).element).toHaveProperty("value", "CNY");
+    expect(selectModelValue(reloaded, official)).toBe("CNY");
     expect(reloaded.findAll("[data-rule-target]").map(row => (row.element as HTMLInputElement).value)).toEqual(["custom", "example"]);
     await reloaded.get("form").trigger("submit");
     await flushPromises();
@@ -2060,6 +2055,7 @@ describe("admin SettingsView payment visible method controls", () => {
     });
     const wrapper = mountView();
     await flushPromises();
+    expect(wrapper.get<HTMLInputElement>("#codex-ticket-enabled").element.checked).toBe(true);
     // Advanced harvest scope/strategy/models/exit controls live on the dedicated pages.
     expect(wrapper.find("#codex-ticket-harvest-scope").exists()).toBe(false);
     expect(wrapper.find("#codex-ticket-strategy").exists()).toBe(false);
@@ -3707,6 +3703,8 @@ describe("admin SettingsView payment visible method controls", () => {
     [NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory, 1],
     [NEW_FEATURE_NOTICES.openaiSameUserContinuation, 0],
     [NEW_FEATURE_NOTICES.openaiSameUserContinuation, 1],
+    [NEW_FEATURE_NOTICES.openaiPreserveReasoningID, 0],
+    [NEW_FEATURE_NOTICES.openaiPreserveReasoningID, 1],
   ] as const)("persists %s dismissal from entry %s without dismissing other features", async (notice, index) => {
     const old = notice === NEW_FEATURE_NOTICES.openaiSameUserContinuation
       ? NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory
@@ -3722,10 +3720,12 @@ describe("admin SettingsView payment visible method controls", () => {
     expect((wrapper.get('[data-testid="openai-409-omit-encrypted-history-toggle"]').element as HTMLInputElement).checked).toBe(false);
     await badges()[index]!.trigger('click');
     expect(badges()).toHaveLength(0);
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-preserve-reasoning-id-toggle"]').element.checked).toBe(false);
     expect(updateSettings).not.toHaveBeenCalled();
     wrapper.unmount();
     const refreshed = mountView();
     await flushPromises();
+    await openGatewayTab(refreshed);
     expect(refreshed.findAllComponents(NewFeatureBadge)
       .filter(b => b.props('noticeId') === old || b.props('noticeId') === notice)
       .flatMap(b => b.findAll('[data-testid="new-feature-badge"]'))).toHaveLength(0);
@@ -3818,6 +3818,28 @@ describe("admin SettingsView payment visible method controls", () => {
     const payload = updateSettings.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(payload.openai_400_omit_encrypted_history_enabled).toBe(false);
     expect(payload.openai_409_omit_encrypted_history_enabled).toBe(false);
+  });
+
+  it.each([false, true])("loads and toggles OpenAI reasoning.id preservation (initial=%s)", async (enabled) => {
+    if (enabled) {
+      getSettings.mockResolvedValueOnce({
+        ...baseSettingsResponse,
+        openai_preserve_reasoning_id: true,
+      });
+    }
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const toggle = wrapper.get<HTMLInputElement>('[data-testid="openai-preserve-reasoning-id-toggle"]');
+    expect(toggle.element.checked).toBe(enabled);
+    await toggle.setValue(!enabled);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings.mock.calls.at(-1)?.[0]).toMatchObject({
+      openai_preserve_reasoning_id: !enabled,
+    });
   });
 
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {
@@ -4467,14 +4489,10 @@ describe("admin SettingsView platform quota matrix", () => {
 
     expect(getSettings).toHaveBeenCalled();
 
-    const html = wrapper.html();
-    // 表格行的平台字段：font-mono 渲染纯英文 platform key
-    expect(html).toContain("anthropic");
-    expect(html).toContain("openai");
-    expect(html).toContain("gemini");
-    expect(html).toContain("antigravity");
-    expect(html).toContain("kiro");
-    expect(html).toContain("typesafe");
+    const platforms = wrapper.findAll("[data-platform-quota] td:first-child").map(cell => cell.text());
+    expect(platforms).toEqual(expect.arrayContaining([
+      "anthropic", "openai", "gemini", "antigravity", "kiro", "grok", "typesafe",
+    ]));
   });
 
   it("保存时 updateSettings payload 应包含嵌套 default_platform_quotas 对象（含全平台）", async () => {

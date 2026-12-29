@@ -288,6 +288,7 @@ type UpdateSettingsRequest struct {
 
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         *string `json:"openai_ttft_mode"`
+	OpenAIPreserveReasoningID              *bool   `json:"openai_preserve_reasoning_id"`
 	GatewayKiroTokenizer                   *string `json:"gateway_kiro_tokenizer"`
 	GatewayKiroCacheScopeClient            *bool   `json:"gateway_kiro_cache_scope_client"`
 	EnableFingerprintUnification           *bool   `json:"enable_fingerprint_unification"`
@@ -2411,6 +2412,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.GatewayKiroCacheScopeClient
 		}(),
+		OpenAIPreserveReasoningID: boolValueOrDefault(req.OpenAIPreserveReasoningID, previousSettings.OpenAIPreserveReasoningID),
 		EnableMetadataPassthrough: func() bool {
 			if req.EnableMetadataPassthrough != nil {
 				return *req.EnableMetadataPassthrough
@@ -3283,6 +3285,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		MaxClaudeCodeVersion:                                   updatedSettings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                            updatedSettings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                                     updatedSettings.BackendModeEnabled,
+		OpenAITTFTMode:                                         updatedSettings.OpenAITTFTMode,
+		OpenAIPreserveReasoningID:                              updatedSettings.OpenAIPreserveReasoningID,
 		EnableFingerprintUnification:                           updatedSettings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                              updatedSettings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                       updatedSettings.EnableCCHSigning,

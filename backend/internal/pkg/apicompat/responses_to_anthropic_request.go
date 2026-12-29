@@ -12,7 +12,8 @@ import (
 // ResponsesToAnthropicOptions separates actual Anthropic targets from callers
 // that use Anthropic blocks only as an intermediate representation.
 type ResponsesToAnthropicOptions struct {
-	PreserveFileIDs bool
+	PreserveFileIDs    bool
+	GeminiAudioCarrier bool
 	// StrictMedia validates MIME and encoding for an actual Anthropic target.
 	// Leave false when these blocks are only an intermediate representation.
 	StrictMedia bool
@@ -760,7 +761,7 @@ func convertResponsesUserToAnthropicContent(raw json.RawMessage, opts ResponsesT
 				return nil, err
 			}
 			if block != nil {
-				if p.Type == "input_file" && p.FileData != "" && audioParts[partIndex] == p.FileData && block.Source != nil && block.Source.Type == "base64" {
+				if opts.GeminiAudioCarrier && !opts.NativeTarget && !opts.StrictMedia && p.Type == "input_file" && p.FileData != "" && audioParts[partIndex] == p.FileData && block.Source != nil && block.Source.Type == "base64" {
 					block.Type = "image"
 				}
 				block.CacheControl = p.CacheControl

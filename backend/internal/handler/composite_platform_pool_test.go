@@ -118,6 +118,7 @@ func TestEffectiveAPIKeyPlatformWithPoolKeepsGroupFallback(t *testing.T) {
 }
 
 // 池请求的组 effort 策略在账号选定后补齐：选中 openai 账号 → 与
+// single-openai 同语义应用组上限；选中 grok 账号 → 维持不套用语义；
 // 单目标请求不重复应用。
 func TestApplyCompositePoolReasoningEffortPolicyForSelectedAccount(t *testing.T) {
 	overCeiling := []byte(`{"model":"gpt-5.6","reasoning":{"effort":"xhigh"}}`)
@@ -138,6 +139,7 @@ func TestApplyCompositePoolReasoningEffortPolicyForSelectedAccount(t *testing.T)
 	require.NoError(t, err)
 	require.False(t, changed)
 
+	// 池 + CN 账号：未配置组策略时不改写。
 	c, apiKey = newCompositePoolTestContext(t, "/v1/responses", service.PlatformDeepseek)
 	apiKey.Group.MaxReasoningEffort = "medium"
 	capped, changed, err = applyCompositePoolReasoningEffortPolicyForSelectedAccount(
@@ -168,25 +170,34 @@ func TestBindOpenAIReasoningEffortPolicyForMessagesRequestPool(t *testing.T) {
 	explicit := []byte(`{"model":"deepseek-flash","output_config":{"effort":"xhigh"}}`)
 	defaulted := []byte(`{"model":"deepseek-flash"}`)
 
-	c, apiKey := newCompositePoolTestContext(t, "/v1/messages", service.PlatformDeepseek, service.PlatformOpenCodeGo)
+	c, apiKey := newCompositePoolTestContext(t, "/v1/messages", service.PlatformDeepseek, service.PlatformOpenAI)
 	apiKey.Group.MaxReasoningEffort = "medium"
-	bindOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, explicit)
-	capped, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(c.Request.Context(), explicit)
+	prepared, prepareErr := prepareOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, explicit)
+	require.NoError(t, prepareErr)
+	require.Equal(t, explicit, prepared)
+	capped, changed, err := service.ApplyOpenAIReasoningEffortPolicyFromContext(c.Request.Context(), prepared)
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, explicit, capped)
-	attemptCtx := compositePoolReasoningEffortContext(c.Request.Context(), c, apiKey, &service.Account{Platform: service.PlatformOpenAI}, explicit, true)
-	capped, changed, err = service.ApplyOpenAIReasoningEffortPolicyFromContext(attemptCtx, explicit)
+	account := &service.Account{Platform: service.PlatformOpenAI}
+	attemptCtx := compositePoolReasoningEffortContext(c.Request.Context(), c, apiKey, account, prepared, true)
+	capped, changed, err = service.ApplyOpenAIReasoningEffortPolicyFromContext(attemptCtx, prepared)
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.Contains(t, string(capped), `"effort":"medium"`, "xhigh must be clamped to the group ceiling")
 
 	// 池 + 无显式 effort：不绑定（桥默认 effort 不受上限改写）。
-	c, apiKey = newCompositePoolTestContext(t, "/v1/messages", service.PlatformDeepseek, service.PlatformOpenCodeGo)
-	bindOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, defaulted)
-	_, changed, err = service.ApplyOpenAIReasoningEffortPolicyFromContext(c.Request.Context(), defaulted)
+	c, apiKey = newCompositePoolTestContext(t, "/v1/messages", service.PlatformDeepseek, service.PlatformOpenAI)
+	apiKey.Group.MaxReasoningEffort = "low"
+	prepared, prepareErr = prepareOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, defaulted)
+	require.NoError(t, prepareErr)
+	require.Equal(t, defaulted, prepared)
+	attemptCtx = compositePoolReasoningEffortContext(c.Request.Context(), c, apiKey, account, prepared, true)
+	synthesized := []byte(`{"model":"deepseek-flash","reasoning":{"effort":"medium"}}`)
+	capped, changed, err = service.ApplyOpenAIReasoningEffortPolicyFromContext(attemptCtx, synthesized)
 	require.NoError(t, err)
 	require.False(t, changed)
+	require.Equal(t, synthesized, capped)
 }
 
 // pool 判定与 service 一致：已有 resolved endpoint pin（Gemini fallback）时按

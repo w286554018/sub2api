@@ -160,7 +160,8 @@ func TestOpenAIGatewayHandler_RecordCyberPolicyAndOpenAISafetyCapturePrompt(t *t
 		log := modRepo.snapshot()[1]
 		require.Equal(t, service.ContentModerationActionOpenAISafety, log.Action)
 		require.Equal(t, "openai_safety:invalid_prompt", log.HighestCategory)
-		require.Equal(t, service.ContentModerationModeRiskControlLogOnly, log.Mode)
+		require.Equal(t, "post_upstream", log.Mode)
+		require.Equal(t, 1, log.ViolationCount)
 		require.Equal(t, "sensitive reasoning prompt", log.InputExcerpt)
 		require.Contains(t, log.Error, "code=invalid_prompt")
 	})

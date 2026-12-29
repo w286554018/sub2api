@@ -1721,6 +1721,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		if useUpstreamStream {
 			var best geminiResponseSignal
 			collected, usageObj, stats, err := collectGeminiSSEObserved(s.cfg, resp.Body, isOAuth, func(rawBytes []byte) {
+				observeNativeGeminiSearch(c, rawBytes)
 				if observeGrounding != nil {
 					observeGrounding(rawBytes)
 				}
@@ -3931,16 +3932,21 @@ func mapGeminiFinishReasonToClaudeStopReason(finishReason string) string {
 }
 
 func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]byte, error) {
-	return convertClaudeMessagesToGeminiRequest(body, model, false)
+	return buildGeminiGenerateContent(body, model, geminiHistoryOptions{inlinePDF: true}, stripClaudeBillingHeaderLine)
+}
+
+type geminiHistoryOptions struct {
+	markedThinkingSignatures bool
+	inlinePDF                bool
 }
 
 // convertClaudeMessagesToGeminiRequest 同 convertClaudeMessagesToGeminiGenerateContent；
 // markedThinkingSignatures 见 convertClaudeMessagesToGeminiContents。
 func convertClaudeMessagesToGeminiRequest(body []byte, model string, markedThinkingSignatures bool) ([]byte, error) {
-	return buildGeminiGenerateContent(body, model, markedThinkingSignatures, stripClaudeBillingHeaderLine)
+	return buildGeminiGenerateContent(body, model, geminiHistoryOptions{markedThinkingSignatures: markedThinkingSignatures}, stripClaudeBillingHeaderLine)
 }
 
-func buildGeminiGenerateContent(body []byte, model string, markedThinkingSignatures bool, filterSystemText func(string) string) ([]byte, error) {
+func buildGeminiGenerateContent(body []byte, model string, opts geminiHistoryOptions, filterSystemText func(string) string) ([]byte, error) {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -3949,7 +3955,7 @@ func buildGeminiGenerateContent(body []byte, model string, markedThinkingSignatu
 	toolUseIDToName := make(map[string]string)
 
 	systemText := extractClaudeSystemText(req["system"], filterSystemText)
-	contents, err := convertClaudeMessagesToGeminiContents(req["messages"], toolUseIDToName, gemini.SupportsMultimodalFunctionResponses(model), markedThinkingSignatures)
+	contents, err := convertClaudeMessagesToGeminiContents(req["messages"], toolUseIDToName, gemini.SupportsMultimodalFunctionResponses(model), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -4052,7 +4058,7 @@ func extractClaudeSystemText(system any, filter func(string) string) string {
 
 // convertClaudeMessagesToGeminiContents 转换 Claude 历史。markedThinkingSignatures 为 true 时，思考块签名只有带
 // geminiVertexThinkingSignatureMarker 的才回传（去掉标记），tool_use 的签名不受影响。
-func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[string]string, multimodalToolResults bool, markedThinkingSignatures bool) ([]any, error) {
+func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[string]string, multimodalToolResults bool, opts geminiHistoryOptions) ([]any, error) {
 	arr, ok := messages.([]any)
 	if !ok {
 		return nil, errors.New("messages must be an array")
@@ -4099,7 +4105,7 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 				// 历史思考块不回传给 Gemini：Gemini 的思考连续性由 thoughtSignature 承载。
 				if bt, _ := bm["type"].(string); bt == "thinking" || bt == "redacted_thinking" {
 					droppedThinking = true
-					if sig, ok := historyThinkingSignature(bm, markedThinkingSignatures); ok {
+					if sig, ok := historyThinkingSignature(bm, opts.markedThinkingSignatures); ok {
 						// 只带签名的空思考块是 antigravity 为它前面的文本 part 补发的签名。
 						if thinking, _ := bm["thinking"].(string); strings.TrimSpace(thinking) == "" && attachSignatureToTrailingText(parts, sig, carriedIndex) {
 							continue
@@ -4196,7 +4202,8 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					parts = append(parts, map[string]any{"functionResponse": response})
 				case "image":
 					if src, ok := bm["source"].(map[string]any); ok {
-						if bm["type"] == "document" && src["media_type"] != "application/pdf" && src["media_type"] != "text/plain" {
+						inlinePDF := opts.inlinePDF && src["type"] == "base64" && src["media_type"] == "application/pdf"
+						if bm["type"] == "document" && src["media_type"] != "text/plain" && !inlinePDF {
 							// Keep legacy file carriers for non-Anthropic targets.
 							// Their MIME is not an Anthropic rejection policy here.
 							if b, err := json.Marshal(bm); err == nil {

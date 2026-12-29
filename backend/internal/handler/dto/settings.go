@@ -241,6 +241,7 @@ type SystemSettings struct {
 
 	// Gateway forwarding behavior
 	OpenAITTFTMode                          string `json:"openai_ttft_mode"`
+	OpenAIPreserveReasoningID               bool   `json:"openai_preserve_reasoning_id"`
 	GatewayKiroTokenizer                    string `json:"gateway_kiro_tokenizer"`
 	GatewayKiroCacheScopeClient             bool   `json:"gateway_kiro_cache_scope_client"`
 	EnableFingerprintUnification            bool   `json:"enable_fingerprint_unification"`

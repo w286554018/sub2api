@@ -53,4 +53,10 @@ func TestClaudeResetHandlerRedeemContract(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/accounts/abc/claude/reset-credits/redeem", nil))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	require.Equal(t, 2, stub.calls)
+
+	h.SetClaudeResetCreditService(struct{ claudeResetReader }{stub})
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Equal(t, 2, stub.calls)
 }

@@ -85,6 +85,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletionsWithModel(
 	startTime time.Time,
 	compactFallback string,
 ) (*OpenAIForwardResult, error) {
+	if diagnosticRequestedReasoningEffortFromContext(ctx) == nil {
+		ctx = WithRawRequestedReasoningEffort(ctx, body)
+	}
 
 	if diagnosticRequestedReasoningEffortFromContext(ctx) == nil {
 		ctx = WithRawRequestedReasoningEffort(ctx, body)

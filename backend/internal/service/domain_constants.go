@@ -810,6 +810,8 @@ const (
 	// SettingKeyGatewayKiroCacheScopeClient 打开后 Kiro 缓存模拟按「API key + 会话」分桶，
 	// 切换上游账号不丢缓存命中；关闭（默认）时按 Kiro 账号分桶。仅影响计费口径。
 	SettingKeyGatewayKiroCacheScopeClient = "gateway_kiro_cache_scope_client"
+	// SettingKeyOpenAIPreserveReasoningID 控制 API Key 在 store=false 时是否保留带密文的 reasoning.id。
+	SettingKeyOpenAIPreserveReasoningID = "openai_preserve_reasoning_id"
 	// SettingKeyEnableFingerprintUnification 是否统一 OAuth 账号的 X-Stainless-* 指纹头（默认 true）
 	SettingKeyEnableFingerprintUnification = "enable_fingerprint_unification"
 	// SettingKeyEnableMetadataPassthrough 是否透传客户端原始 metadata.user_id（默认 false）

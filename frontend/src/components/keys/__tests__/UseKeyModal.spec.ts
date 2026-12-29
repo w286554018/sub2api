@@ -24,7 +24,6 @@ vi.mock('file-saver', () => ({
 }))
 
 import UseKeyModal from '../UseKeyModal.vue'
-import Select from '@/components/common/Select.vue'
 
 function readBlobAsText(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -65,7 +64,8 @@ describe('UseKeyModal', () => {
       (button) => button.text().includes('keys.useKeyModal.cliTabs.codexCli')
     )
     await codexTab!.trigger('click')
-    await wrapper.setProps({ claudeCodeOnly: true })
+    await wrapper.setProps({ claudeCodeOnly: true, initialClient: 'codex' })
+    expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(false)
 
     expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.claudeCode')
     expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.codexCli')
@@ -409,8 +409,8 @@ describe('UseKeyModal', () => {
     const configToml = codeBlocks.find((content) => content.includes('model_provider = "OpenAI"'))
 
     expect(configToml).toBeDefined()
-    expect(configToml).toContain('model = "gpt-6.1-sol"')
-    expect(configToml).toContain('review_model = "gpt-6.1-sol"')
+    expect(configToml).toContain('model = "gpt-6-astra"')
+    expect(configToml).toContain('review_model = "gpt-6-astra"')
     expect(configToml).not.toContain('model = "gpt-5.4"')
     expect(configToml).not.toContain('model_context_window')
     expect(configToml).not.toContain('model_auto_compact_token_limit')
@@ -422,7 +422,7 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('image_generation')
     expect(configToml).not.toContain('supports_websockets')
     expect(configToml).not.toContain('responses_websockets_v2')
-    expect(configToml).toContain('disable_response_storage = true')
+    expect(configToml).not.toContain('disable_response_storage')
     const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
     expect(features).toContain('api_key_model_discovery = true')
     expect(features).toContain('goals = true')
@@ -561,8 +561,8 @@ describe('UseKeyModal', () => {
     const configToml = codeBlocks.find((content) => content.includes('supports_websockets = true'))
 
     expect(configToml).toBeDefined()
-    expect(configToml).toContain('model = "gpt-6.1-sol"')
-    expect(configToml).toContain('review_model = "gpt-6.1-sol"')
+    expect(configToml).toContain('model = "gpt-6-astra"')
+    expect(configToml).toContain('review_model = "gpt-6-astra"')
     expect(configToml).not.toContain('model = "gpt-5.4"')
     expect(configToml).not.toContain('model_context_window')
     expect(configToml).not.toContain('model_auto_compact_token_limit')
@@ -940,8 +940,7 @@ describe('UseKeyModal', () => {
     expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
     expect(fetchMock).not.toHaveBeenCalled()
 
-    wrapper.getComponent(Select).vm.$emit('update:modelValue', 'file')
-    await nextTick()
+    await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('file')
 
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
     await flushPromises()
@@ -1108,23 +1107,21 @@ describe('UseKeyModal', () => {
         const configToml = wrapper.findAll('pre code')
           .map((code) => code.text())
           .find((content) => content.includes('model_provider = "OpenAI"'))
-        expect(configToml).toContain('model = "gpt-6.1-sol"')
+        expect(configToml).toContain('model = "gpt-6-astra"')
         expect(configToml).toContain('[model_providers.OpenAI]\nname = "Sub2API"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
         expect(configToml).not.toContain('model_catalog_json')
         expect(configToml).toContain('requires_openai_auth = false')
         expect(configToml).not.toContain('client_version')
         expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
 
-        wrapper.getComponent(Select).vm.$emit('update:modelValue', 'file')
-        await nextTick()
+        await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('file')
         const fileConfig = wrapper.findAll('pre code')
           .map((code) => code.text())
           .find((content) => content.includes('model_provider = "OpenAI"'))!
         expect(fileConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
         expect(fileConfig).not.toContain('model_catalog_url')
         expect(fileConfig.indexOf('model_catalog_json')).toBeLessThan(fileConfig.indexOf('[model_providers.OpenAI]'))
-        wrapper.getComponent(Select).vm.$emit('update:modelValue', 'remote')
-        await nextTick()
+        await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('remote')
       }
     }
     expect(fetchMock).not.toHaveBeenCalled()
@@ -1164,8 +1161,7 @@ describe('UseKeyModal', () => {
       }
     })
 
-    wrapper.getComponent(Select).vm.$emit('update:modelValue', 'file')
-    await nextTick()
+    await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('file')
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
     await flushPromises()
 
@@ -1208,8 +1204,8 @@ describe('UseKeyModal', () => {
         const configToml = wrapper.findAll('pre code')
           .map((code) => code.text())
           .find((content) => content.includes('model_provider = "OpenAI"'))
-        expect(configToml).toMatch(/^model = "gpt-6.1-sol"$/m)
-        expect(configToml).toMatch(/^review_model = "gpt-6.1-sol"$/m)
+        expect(configToml).toMatch(/^model = "gpt-6-astra"$/m)
+        expect(configToml).toMatch(/^review_model = "gpt-6-astra"$/m)
         expect(configToml!.split('\n[')[0]).toContain('service_tier = "fast"')
         expect(configToml).toContain('[model_providers.OpenAI]\nname = "示例 \\"站\\""\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
         expect(configToml).not.toContain('model_catalog_json')
@@ -1218,8 +1214,7 @@ describe('UseKeyModal', () => {
         expect(configToml).not.toContain('client_version')
         expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
 
-        wrapper.getComponent(Select).vm.$emit('update:modelValue', 'file')
-        await nextTick()
+        await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('file')
         const fileConfig = wrapper.findAll('pre code')
           .map((code) => code.text())
           .find((content) => content.includes('model_provider = "OpenAI"'))!
@@ -1228,8 +1223,7 @@ describe('UseKeyModal', () => {
         expect(fileConfig).not.toContain('model_catalog_url')
         expect(fileConfig).not.toContain('api_key_model_discovery')
         expect(fileConfig.indexOf('model_catalog_json')).toBeLessThan(fileConfig.indexOf('[model_providers.OpenAI]'))
-        wrapper.getComponent(Select).vm.$emit('update:modelValue', 'remote')
-        await nextTick()
+        await wrapper.get('select[data-testid="codex-model-catalog-mode"]').setValue('remote')
       }
     }
     expect(fetchMock).not.toHaveBeenCalled()
@@ -1265,9 +1259,9 @@ describe('UseKeyModal', () => {
       await flushPromises()
 
       const oversized = responseBytes > 1024 * 1024
-      const mode = wrapper.getComponent(Select)
-      expect(mode.props('modelValue')).toBe(oversized ? 'file' : 'remote')
-      expect(mode.props('options')[0].disabled).toBe(oversized)
+      const mode = wrapper.get<HTMLSelectElement>('select[data-testid="codex-model-catalog-mode"]')
+      expect(mode.element.value).toBe(oversized ? 'file' : 'remote')
+      expect(mode.get<HTMLOptionElement>('option[value="remote"]').element.disabled).toBe(oversized)
       const config = wrapper.findAll('pre code').map((code) => code.text())
         .find((content) => content.includes('model_provider = "OpenAI"'))!
       if (oversized) {
@@ -1281,7 +1275,7 @@ describe('UseKeyModal', () => {
         expect(JSON.parse(await readBlobAsText(downloaded))).toEqual(manifest)
 
         await wrapper.setProps({ apiKey: 'sk-new-group' })
-        expect(mode.props('options')[0].disabled).toBe(false)
+        expect(mode.get<HTMLOptionElement>('option[value="remote"]').element.disabled).toBe(false)
         expect(wrapper.text()).not.toContain('keys.useKeyModal.codexModelCatalog.oversized')
       } else {
         expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')

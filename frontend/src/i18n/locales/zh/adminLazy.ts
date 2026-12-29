@@ -1,2 +1,5 @@
 import admin from './admin'
-export default { admin }
+import traffic from './traffic'
+import tokenGuard from './tokenGuard'
+
+export default { admin, traffic, tokenGuard }

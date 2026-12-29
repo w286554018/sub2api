@@ -562,6 +562,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.GatewayKiroCacheScopeClient != after.GatewayKiroCacheScopeClient {
 		changed = append(changed, "gateway_kiro_cache_scope_client")
 	}
+	if before.OpenAIPreserveReasoningID != after.OpenAIPreserveReasoningID {
+		changed = append(changed, service.SettingKeyOpenAIPreserveReasoningID)
+	}
 	if before.EnableMetadataPassthrough != after.EnableMetadataPassthrough {
 		changed = append(changed, "enable_metadata_passthrough")
 	}

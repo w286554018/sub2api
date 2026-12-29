@@ -41,6 +41,11 @@ func ChatCompletionsToResponsesForAnthropic(req *ChatCompletionsRequest) (*Respo
 	return ChatCompletionsToResponsesWithOptions(req, ChatCompletionsToResponsesOptions{AnthropicBridge: true})
 }
 
+// ChatCompletionsToResponsesForAnthropicWithReplay optionally replays signed thinking blocks.
+func ChatCompletionsToResponsesForAnthropicWithReplay(req *ChatCompletionsRequest, replayAnthropicThinking bool) (*ResponsesRequest, error) {
+	return ChatCompletionsToResponsesWithOptions(req, ChatCompletionsToResponsesOptions{AnthropicBridge: true, ReplayAnthropicThinking: replayAnthropicThinking})
+}
+
 // ChatCompletionsToResponsesOptions carries upstream-dependent conversion choices.
 type ChatCompletionsToResponsesOptions struct {
 	// MinOutputTokens is the max_output_tokens floor.

@@ -294,6 +294,7 @@ interface Props {
   platform: GroupPlatform | null
   siteName?: string
   allowMessagesDispatch?: boolean
+  claudeCodeOnly?: boolean
   templateOnly?: boolean
   oneTime?: boolean
   initialClient?: string
@@ -326,7 +327,7 @@ const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('claude')
 type CodexAuthMode = 'legacy' | 'api-key'
-const codexAuthMode = ref<CodexAuthMode>('legacy')
+const codexAuthMode = ref<CodexAuthMode>('api-key')
 type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
 const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
@@ -364,6 +365,7 @@ const codexManifestContext = computed(() => {
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
+  if (props.claudeCodeOnly) return 'claude'
   switch (props.platform) {
     case 'openai':
       return 'codex'
@@ -380,15 +382,15 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => props.platform, () => {
+watch([() => props.platform, () => props.claudeCodeOnly], () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
-  codexAuthMode.value = 'legacy'
+  codexAuthMode.value = 'api-key'
 }, { immediate: true })
 
 watch(() => props.show, (show) => {
   if (show) {
-    codexAuthMode.value = 'legacy'
+    codexAuthMode.value = 'api-key'
   } else {
     resetCodexModelManifest()
   }
@@ -470,6 +472,9 @@ const SparkleIcon = {
 
 const clientTabs = computed((): TabConfig[] => {
   if (!props.platform) return []
+  if (props.claudeCodeOnly) {
+    return [{ id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon }]
+  }
   switch (props.platform) {
     case 'openai': {
       const tabs: TabConfig[] = [
@@ -1057,6 +1062,7 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
 model = "${modelToml}"
 review_model = "${modelToml}"
 service_tier = "fast"
+web_search = "live"
 ${reasoningEffortLine}${codexLocalCatalogToml.value}
 [sandbox_workspace_write]
 network_access = true
@@ -1068,7 +1074,7 @@ ${remoteCatalog ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelC
 ${supportsWebsockets ? 'supports_websockets = true\n' : ''}${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-${remoteCatalog ? 'api_key_model_discovery = true\n' : ''}${supportsWebsockets ? 'responses_websockets_v2 = true\n' : ''}goals = true`
+${remoteCatalog ? 'api_key_model_discovery = true\n' : ''}${supportsWebsockets ? 'responses_websockets_v2 = true\n' : ''}${codexAuthMode.value === 'api-key' ? 'image_generation = true\n' : ''}goals = true`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }

@@ -3,6 +3,8 @@
     <TablePageLayout class="keys-page-layout">
       <template #filters>
         <div class="flex flex-col gap-3">
+          <WebChatEntry ref="chatEntry" :hide-cc="publicSettingsLoading || publicSettings?.hide_ccs_import_button"
+            :imports-disabled="publicSettingsLoading || groupPricingLoading" @cc="importToCcswitch" @magpie="importToMagpie" />
           <UserKeyRiskNotices />
           <div class="flex flex-wrap items-center gap-3">
             <SearchInput
@@ -206,6 +208,7 @@
                 <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
                   t('keys.noGroup')
                 }}</span>
+                <span v-if="row.usage_discount" data-testid="api-key-usage-discount" class="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">{{ t('keys.usageDiscountActive', { rate: row.usage_discount.rate.toFixed(4), endsAt: formatDateTime(row.usage_discount.ends_at) }) }}</span>
                 <span v-if="multiGroupEnabled && (row.group_ids?.length ?? 0) > 1" class="key-group-hint text-xs text-primary-600">{{ t('keys.multiGroupCount', { count: row.group_ids.length }) }}</span>
                 <span v-else-if="row.key" class="key-group-hint text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
                 <svg
@@ -502,6 +505,14 @@
                 <Icon name="externalLink" size="sm" />
                 <span class="text-xs">{{ t('keys.importToMagpie') }}</span>
               </button>
+              <button v-if="chatEntry?.enabled" type="button" data-testid="webchat-try-button"
+                :disabled="chatEntry.busy || !canChat(row)" @click="chatEntry?.start(row)"
+                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 hover:bg-primary-50 hover:text-primary-600 disabled:opacity-50 dark:text-primary-400 dark:hover:bg-primary-900/20"
+                :title="t(canChat(row) ? 'webChat.billing' : 'webChat.unavailable')">
+                <Icon name="chat" size="sm" />
+                <span class="text-xs">{{ t('webChat.row') }}</span>
+              </button>
+              <NewFeatureBadge v-if="chatEntry?.enabled && authStore.isAdmin" compact :user-id="authStore.user?.id" :notice-id="NEW_FEATURE_NOTICES.webChat" />
               <!-- Toggle Status Button -->
               <button
                 @click="toggleKeyStatus(row)"
@@ -1372,6 +1383,8 @@
 </template>
 
 <script setup lang="ts">
+import WebChatEntry from '@/components/keys/WebChatEntry.vue'
+import { canChat } from '@/api/webChat'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UserKeyRiskNotices from '@/features/ip-audit/UserKeyRiskNotices.vue'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
@@ -1545,6 +1558,7 @@ const columns = computed<Column[]>(() =>
   allColumns.value.filter((col) => ALWAYS_VISIBLE_COLUMNS.has(col.key) || !hiddenColumns.has(col.key))
 )
 
+const chatEntry = ref<InstanceType<typeof WebChatEntry>>()
 const apiKeys = ref<ApiKey[]>([])
 const selectedIds = ref<number[]>([])
 const showBulkEditModal = ref(false)

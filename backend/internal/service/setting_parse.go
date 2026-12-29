@@ -293,6 +293,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyAllowUngroupedKeyScheduling:                        "false",
 		SettingKeyOpenAILowUpstreamRatePriorityEnabled:               "false",
 		SettingKeyOpenAIOAuthSchedulingRateMultiplier:                "1",
+		SettingKeyOpenAIPreserveReasoningID:                          "false",
 		SettingKeyEnableAnthropicCacheTTL1hInjection:                 "false",
 		SettingKeyRewriteMessageCacheControl:                         strconv.FormatBool(s.defaultRewriteMessageCacheControl()),
 		SettingKeyEnableClientDatelineNormalization:                  "true",
@@ -1046,6 +1047,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.OpenAITTFTMode = normalizeOpenAITTFTMode(settings[SettingKeyOpenAITTFTMode])
 	result.GatewayKiroTokenizer = string(anthropictokenizer.ParseAlgorithm(settings[SettingKeyGatewayKiroTokenizer]))
 	result.GatewayKiroCacheScopeClient = settings[SettingKeyGatewayKiroCacheScopeClient] == "true"
+	result.OpenAIPreserveReasoningID = settings[SettingKeyOpenAIPreserveReasoningID] == "true"
 	if v, ok := settings[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 		result.EnableFingerprintUnification = v == "true"
 	} else {

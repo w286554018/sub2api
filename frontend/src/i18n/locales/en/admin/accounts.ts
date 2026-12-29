@@ -475,6 +475,7 @@ export default {
         overageExhaustedUntil: 'Overage exhausted, expected recovery at {time}',
         overloadedUntil: 'Overloaded until {time}',
         viewTempUnschedDetails: 'View temp unschedulable details',
+        upstreamPaused: 'Upstream paused',
         tempUnschedulableUntil: 'Resumes {time}'
       },
       iqCheck: {
@@ -1877,6 +1878,7 @@ export default {
       directConnection: 'Direct connection',
       ipv6Assigned: 'Assigned',
       concurrency: 'Concurrency',
+      editConcurrencyHint: '0 means unlimited.',
       loadFactor: 'Load Factor',
       loadFactorHint: 'Higher load factor increases scheduling frequency',
       priority: 'Priority',

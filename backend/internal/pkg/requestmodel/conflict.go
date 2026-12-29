@@ -395,6 +395,9 @@ func foldRune(r rune) rune {
 // name=，同一 part 会被读成两个不同的字段。filename* 是非 ASCII 文件名的合法写法，
 // 不在此列。
 func hasExtendedNameParam(disposition string) bool {
+	if !strings.Contains(disposition, "*") {
+		return false
+	}
 	inQuotes := false
 	for i := 0; i < len(disposition); i++ {
 		switch disposition[i] {

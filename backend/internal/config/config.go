@@ -2716,6 +2716,8 @@ func setDefaults() {
 	viper.SetDefault("server.frontend_url_allowlist", []string{})
 	viper.SetDefault("server.read_header_timeout", 10)      // 10秒读取请求头
 	viper.SetDefault("server.readiness_timeout_seconds", 0) // 依赖探测超时，0 保持 1 秒默认值
+	viper.SetDefault("server.frontend_url_allowlist", []string{})
+	viper.SetDefault("server.read_header_timeout", 10) // 10秒读取请求头
 	viper.SetDefault("server.max_header_bytes", 64*1024)
 	viper.SetDefault("server.idle_timeout", 120) // 120秒空闲超时
 	viper.SetDefault("server.max_request_body_size", int64(256*1024*1024))

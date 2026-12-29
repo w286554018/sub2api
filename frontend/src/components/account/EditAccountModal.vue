@@ -34,7 +34,7 @@
       <GatewayAccountFields v-if="editingAccount.type === 'gateway'" v-model:kind="gatewayKind" v-model:base-url="editBaseUrl"
         v-model:api-key="editApiKey" v-model:probe="upstreamBillingAutoProbeEnabled" editing />
       <GatewayModelSettings v-if="editingAccount.type === 'gateway'" v-model:models="allowedModels" v-model:mappings="modelMappings"
-        :sync-credentials="gatewaySyncCredentials" />
+        :sync-credentials="supplier ? undefined : gatewaySyncCredentials" />
       <QwenPlatformNotice v-if="editingAccount?.platform === 'qwen'" :user-id="authStore.user?.id" />
       <NativeCNPlatformsNotice :user-id="authStore.user?.id" />
       <div v-if="supportsDomesticRouteProbe" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
@@ -52,13 +52,13 @@
         <div class="flex items-start gap-2"><p>{{ t('autoConfig.selection.accountHint') }}</p><NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.oauthInitialModelSelection" :user-id="authStore.user?.id" /></div>
         <label class="mt-2 flex items-center gap-2"><input v-model="releaseInitialModelSelection" data-testid="release-initial-model-selection" type="checkbox" />{{ t('autoConfig.selection.takeOver') }}</label>
       </div>
-      <AccountUpstreamChannelBinding v-if="show" :account-ids="[editingAccount.id]" />
+      <AccountUpstreamChannelBinding v-if="show && !supplier" :account-ids="[editingAccount.id]" />
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('common.name') }}</label>
           <UpstreamGroupSyncButton
             :user-id="authStore.user?.id"
-            v-if="editingAccount.type === 'apikey' || (editingAccount.platform === 'antigravity' && editingAccount.type === 'upstream')"
+            v-if="!supplier && (editingAccount.type === 'apikey' || (editingAccount.platform === 'antigravity' && editingAccount.type === 'upstream'))"
             v-model:name="form.name"
             v-model:notes="form.notes"
             :source="upstreamGroupSource"
@@ -632,7 +632,7 @@
               :loading="diagnosticsLoading"
               :dirty="grokDiagnosticsDirty"
               :refresh-failed="diagnosticsRefreshFailed"
-              :can-sync="!platformChanged && Boolean(editingAccount.id)"
+              :can-sync="!supplier && !platformChanged && Boolean(editingAccount.id)"
               :syncing="isGrokCatalogSyncing"
               @sync="requestGrokCatalogSync"
             />
@@ -646,7 +646,7 @@
               :kiro-direct="editingAccount?.platform === 'kiro' && !isKiroRelay"
               :account-id="platformChanged ? undefined : editingAccount?.id"
               :account-type="editingAccount?.type"
-              :show-sync-button="editingAccount.platform !== 'grok' || !editingAccount.id"
+              :show-sync-button="!supplier && (editingAccount.platform !== 'grok' || !editingAccount.id)"
               @upstream-sync-finished="refreshGrokDiagnostics"
               @update:kiroUpstreamIDs="mergeKiroUpstreamIDs"
             />
@@ -1073,7 +1073,7 @@
 
       <!-- Grok OAuth media generation eligibility override -->
       <div
-        v-if="isGrokOAuthAccount"
+        v-if="!supplier && isGrokOAuthAccount"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
         data-testid="grok-media-eligibility-card"
       >
@@ -1278,7 +1278,7 @@
             :loading="diagnosticsLoading"
             :dirty="grokDiagnosticsDirty"
             :refresh-failed="diagnosticsRefreshFailed"
-            :can-sync="!platformChanged && Boolean(editingAccount.id)"
+            :can-sync="!supplier && !platformChanged && Boolean(editingAccount.id)"
             :syncing="isGrokCatalogSyncing"
             @sync="requestGrokCatalogSync"
           />
@@ -1293,7 +1293,7 @@
             :available-models="isBPSOAuthAccount ? bpsCandidateModels : undefined"
             :account-id="platformChanged ? undefined : editingAccount?.id"
             :account-type="editingAccount?.type"
-            :show-sync-button="editingAccount.platform !== 'grok' || !editingAccount.id"
+            :show-sync-button="!supplier && (editingAccount.platform !== 'grok' || !editingAccount.id)"
             @upstream-sync-finished="refreshGrokDiagnostics"
             @update:kiroUpstreamIDs="mergeKiroUpstreamIDs"
           />
@@ -1620,6 +1620,7 @@
           <!-- Whitelist Mode -->
           <div v-if="modelRestrictionMode === 'whitelist'">
             <ModelWhitelistSelector
+              :show-sync-button="!supplier"
               v-model="allowedModels"
               v-model:model-mappings="modelMappings"
               :platform="editingAccount?.platform || 'anthropic'"
@@ -1978,6 +1979,7 @@
           <div class="mb-3 flex flex-wrap gap-2">
             <button
               type="button"
+              v-if="!supplier"
               @click="syncAntigravityUpstreamModels"
               :disabled="isSyncingAntigravityUpstream || !editingAccount?.id"
               class="rounded-lg border border-emerald-200 px-3 py-1.5 text-sm text-emerald-600 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
@@ -2354,9 +2356,13 @@
       <div v-if="!isSparkShadow && !authStore.isObserver">
         <div class="mb-1 flex items-center gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
-          <ProxyAdBanner />
+          <ProxyAdBanner v-if="!supplier" />
         </div>
-        <OpenAIProxySettings v-if="openaiProxySupported"
+        <select v-if="supplier" v-model="form.proxy_id" class="input" :disabled="proxiesLoading">
+          <option :value="null">{{ t('admin.accounts.noProxy') }}</option>
+          <option v-for="proxy in proxies" :key="proxy.id" :value="proxy.id">{{ proxy.name }} ({{ proxy.protocol }})</option>
+        </select>
+        <OpenAIProxySettings v-else-if="openaiProxySupported"
           v-model:mode="openaiProxyMode" v-model:single-proxy-id="form.proxy_id" v-model:proxy-ids="openaiProxyIds"
           :proxies="proxyOptions" :native-ipv6="nativeIpv6" :loading="proxiesLoading" :load-error="proxiesLoadError" :current-account-id="editingAccount.id"
           :user-id="authStore.user?.id" @retry="emit('retry-proxies')" />
@@ -2376,8 +2382,8 @@
         :type="editingAccount.type"
       />
 
-      <UpstreamCostGuardCard v-if="show && (editingAccount.type === 'apikey' || editingAccount.type === 'gateway')" :account-id="editingAccount.id" :user-id="authStore.user?.id" />
 
+      <UpstreamCostGuardCard v-if="!supplier && show && (editingAccount.type === 'apikey' || editingAccount.type === 'gateway')" :account-id="editingAccount.id" :user-id="authStore.user?.id" />
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
@@ -2385,12 +2391,13 @@
             v-model.number="form.concurrency"
             type="number"
             inputmode="numeric"
-            min="1"
+            min="0"
             step="1"
-            placeholder="1"
+            placeholder="0"
             class="input"
-            @blur="form.concurrency = normalizePositiveIntOnBlur(form.concurrency)"
+            @blur="form.concurrency = resolveConcurrency(form.concurrency)"
           />
+          <p class="input-hint">{{ t('admin.accounts.editConcurrencyHint') }}</p>
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
@@ -2421,7 +2428,7 @@
           />
           <p class="input-hint">{{ t('admin.accounts.priorityHint') }}</p>
         </div>
-        <div>
+        <div v-if="!supplier">
           <label class="input-label">{{ t('admin.accounts.billingRateMultiplier') }}</label>
           <input
             v-model.number="form.rate_multiplier"
@@ -2446,14 +2453,14 @@
           </p>
           <p v-if="isNewAPIUpstream" class="input-hint mt-3">{{ t('admin.accounts.upstreamBilling.newAPI.groupRatioHint') }}</p>
         </div>
-        <div class="col-span-full rounded-lg border border-gray-200 p-3 dark:border-dark-600" data-testid="model-auto-sync-setting">
+        <div v-if="!supplier" class="col-span-full rounded-lg border border-gray-200 p-3 dark:border-dark-600" data-testid="model-auto-sync-setting">
           <div class="flex items-center justify-between gap-2">
             <span>{{ t('admin.accounts.modelWhitelistAutoSync') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.modelWhitelistAutoSync" :user-id="authStore.user?.id" /></span>
             <Toggle v-model="modelWhitelistAutoSync" data-testid="model-auto-sync-toggle" :aria-label="t('admin.accounts.modelWhitelistAutoSync')" />
           </div>
           <p class="input-hint">{{ t('admin.accounts.modelWhitelistAutoSyncHint') }}</p>
         </div>
-        <div>
+        <div v-if="!supplier">
           <div class="mb-2 flex items-center justify-between gap-1">
             <label class="input-label mb-0" for="account-cost-multiplier">{{ t('admin.accounts.costMultiplier') }}</label>
             <div v-if="editingAccount?.type === 'apikey'" class="flex shrink-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
@@ -2488,7 +2495,7 @@
           </fieldset>
           <p v-if="isNewAPIUpstream" class="input-hint">{{ t('admin.accounts.upstreamBilling.newAPI.costManagedHint') }}</p>
         </div>
-        <div>
+        <div v-if="!supplier">
           <label class="input-label">{{ t('admin.accounts.groupBillingRateMultiplier') }}</label>
           <input
             v-model.number="form.group_rate_multiplier"
@@ -2984,7 +2991,7 @@
       </div>
 
       <div
-        v-if="editingAccount?.type === 'apikey'"
+        v-if="!supplier && editingAccount?.type === 'apikey'"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div>
@@ -3008,7 +3015,7 @@
       />
 
       <section
-        v-if="editingAccount?.opencode_go_usage?.eligible"
+        v-if="!supplier && editingAccount?.opencode_go_usage?.eligible"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
         data-testid="opencode-go-usage-settings"
       >
@@ -4372,7 +4379,8 @@
 
       <!-- Group Selection -->
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
-        <GroupSelector
+        <SupplierTermsFields v-if="supplier" v-model="terms" />
+        <GroupSelector v-else
           v-model="form.group_ids"
           :groups="selectableGroups"
           :platform="editingAccount?.platform"
@@ -4381,7 +4389,7 @@
         />
       </div>
 
-      <AccountGroupModelLimits
+      <AccountGroupModelLimits v-if="!supplier"
         v-model="groupAllowedModels"
         :groups="groupsForModelLimits"
         :platform="editingAccount?.platform"
@@ -4642,7 +4650,12 @@ import {
 } from '@/composables/useModelWhitelist'
 import { useBPSCandidateModels } from '@/composables/useBPSCandidateModels'
 
+import { supplierAccounts, supplyTerms } from '@/api/supplierAccounts'
+import SupplierTermsFields from './SupplierTermsFields.vue'
+const terms = ref(supplyTerms())
+
 interface Props {
+  supplier?: boolean
   show: boolean
   account: Account | null
   proxies: Proxy[]
@@ -4742,7 +4755,7 @@ const openaiProxySupported = computed(() => {
   const modes = [credentials.auth_mode, credentials.openai_auth_mode].map(mode => String(mode ?? '').trim().toLowerCase())
   return !modes.some(mode => mode === 'agentidentity' || mode === 'personalaccesstoken' || mode === 'personal_access_token')
 })
-const autoBPSSupported = openaiProxySupported
+const autoBPSSupported = computed(() => !props.supplier && openaiProxySupported.value)
 watch(() => [props.show, editingAccount.value?.id, autoBPSSupported.value] as const, ([show, id, supported]) => {
   if (show && id && supported) void autoBPS.load(id)
   else autoBPS.reset()
@@ -4802,6 +4815,7 @@ const applyOpenCodeGoState = (next: OpenCodeGoUsageState) => {
 }
 
 const loadOpenCodeGoUsage = async () => {
+  if (props.supplier) return
   opencodeGoLoading.value = true
   try {
     applyOpenCodeGoState(await adminAPI.accounts.getOpenCodeGoUsage(editingAccount.value!.id))
@@ -5322,7 +5336,7 @@ watch(
   ([show, id, platform], previous) => {
     const wasShow = previous?.[0]
     const previousId = previous?.[1]
-    if (platformChanged.value || !show || platform !== 'grok' || !id) {
+    if (props.supplier || platformChanged.value || !show || platform !== 'grok' || !id) {
       resetGrokDiagnostics()
       return
     }
@@ -5531,7 +5545,7 @@ const excelBPS403TargetGroupID = ref<number | string>('')
 const bpsDefaults = useExcelBPSDefaults({
   enabled: excelBPSEnabled,
   mode: excelBPSMode,
-  available: () => !authStore.isObserver,
+  available: () => !props.supplier && !authStore.isObserver,
   context: () => JSON.stringify([props.show, editingAccount.value?.id, authStore.user?.id, authStore.isObserver]),
   fields: {
     all_models: excelBPSAllModels, models: excelBPSModels,
@@ -5647,11 +5661,11 @@ const {
 } = useQuotaNotifyState()
 
 // Load global feature states once
-adminAPI.accounts.getManagementCapabilities().then(cfg => {
+if (!props.supplier) adminAPI.accounts.getManagementCapabilities().then(cfg => {
   webSearchGlobalEnabled.value = cfg?.web_search_enabled === true
 }).catch(() => { webSearchGlobalEnabled.value = false })
 
-loadQuotaNotifyGlobal()
+if (!props.supplier) loadQuotaNotifyGlobal()
 const editQuotaLimit = ref<number | null>(null)
 const editQuotaDailyLimit = ref<number | null>(null)
 const editQuotaWeeklyLimit = ref<number | null>(null)
@@ -5787,7 +5801,7 @@ const openAITextEndpointCapabilityLabel = computed(() => {
   }
   return t('admin.accounts.openai.capabilityTextAuto')
 })
-const customApis = useCustomApiOptions(computed(() => props.show && editingAccount.value?.platform === 'openai' && editingAccount.value?.type === 'apikey'))
+const customApis = useCustomApiOptions(computed(() => !props.supplier && props.show && editingAccount.value?.platform === 'openai' && editingAccount.value?.type === 'apikey'))
 const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
   { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
@@ -5975,6 +5989,10 @@ const imagePurchasePrices = ref(readImagePrices(undefined))
 const costMultiplier = ref(DEFAULT_ACCOUNT_COST_MULTIPLIER)
 const costMultiplierAutoSync = ref(true)
 const modelWhitelistAutoSync = ref(true)
+
+function resolveConcurrency(value: NumericInputValue): number {
+  return Math.trunc(resolveNonNegativeNumberInput(value, 0))
+}
 
 const form = reactive({
   name: '',
@@ -6522,7 +6540,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   grokMediaEligibilityState.value = null
   grokMediaEligibilityError.value = ''
   if (newAccount.platform === 'grok' && newAccount.type === 'oauth') {
-    void loadGrokMediaEligibility(newAccount.id)
+    if (!props.supplier) void loadGrokMediaEligibility(newAccount.id)
   } else {
     grokMediaEligibilityRequestVersion++
   }
@@ -6802,7 +6820,8 @@ watch(
     if (!wasShow || newAccount !== previousAccount) {
       editingAccount.value = newAccount
       syncFormFromAccount(newAccount)
-      loadTLSProfiles()
+      terms.value = supplyTerms(newAccount)
+      if (!props.supplier) loadTLSProfiles()
     }
   },
   { immediate: true, flush: 'sync' }
@@ -7389,7 +7408,7 @@ const withAntigravityConfirmFlag = (payload: Record<string, unknown>) => {
 }
 
 const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<void>): Promise<boolean> => {
-  if (!needsMixedChannelCheck()) {
+  if (props.supplier || !needsMixedChannelCheck()) {
     return true
   }
   if (antigravityMixedChannelConfirmed.value) {
@@ -7484,8 +7503,10 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
   }
   submitting.value = true
   try {
-    let updatedAccount = await adminAPI.accounts.update(accountID, withAntigravityConfirmFlag(updatePayload))
-    updatedAccount = await persistGrokMediaEligibility(accountID, updatedAccount)
+    let updatedAccount = props.supplier
+      ? await supplierAccounts.update(editingAccount.value!, updatePayload, terms.value)
+      : await adminAPI.accounts.update(accountID, withAntigravityConfirmFlag(updatePayload))
+    if (!props.supplier) updatedAccount = await persistGrokMediaEligibility(accountID, updatedAccount)
     appStore.showSuccess(t('admin.accounts.accountUpdated'))
     if (autoBPSSupported.value) await saveAutoBPSRule(accountID)
     emit('updated', updatedAccount)
@@ -7621,7 +7642,7 @@ const handleSubmit = async () => {
       updatePayload.expires_at = 0
     }
     // 数值字段允许清空编辑（清空后展示淡色默认占位 1），提交时统一归一化
-    updatePayload.concurrency = resolvePositiveIntInput(form.concurrency, 1)
+    updatePayload.concurrency = resolveConcurrency(form.concurrency)
     updatePayload.priority = resolvePositiveIntInput(form.priority, 1)
     updatePayload.rate_multiplier = resolveNonNegativeNumberInput(form.rate_multiplier, 1)
     // load_factor: 空值/NaN/0/负数 时发送 0（后端约定 <= 0 = 清除）
@@ -7630,8 +7651,8 @@ const handleSubmit = async () => {
     // 整体覆盖：只带仍勾选的分组，没有列出的分组由后端恢复为不限制
     updatePayload.group_allowed_models = buildGroupAllowedModelsPayload(form.group_ids, groupAllowedModels.value)
     if (editingAccount.value.type === 'apikey') {
-      if (form.name === editingAccount.value.name) delete updatePayload.name
-      if (form.notes === (editingAccount.value.notes || '')) delete updatePayload.notes
+      if (!props.supplier && form.name === editingAccount.value.name) delete updatePayload.name
+      if (!props.supplier && form.notes === (editingAccount.value.notes || '')) delete updatePayload.notes
       updatePayload.upstream_billing_group_sync_enabled = upstreamGroupSyncEnabled.value
       updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
       updatePayload.upstream_billing_rate_sync_enabled = upstreamBillingRateSyncEnabled.value

@@ -123,6 +123,12 @@
                 />
                 <NewFeatureBadge
                   v-if="tab.key === 'gateway'"
+                  :notice-id="NEW_FEATURE_NOTICES.openaiPreserveReasoningID"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'gateway'"
                   :notice-id="NEW_FEATURE_NOTICES.openaiWebSocketIngress"
                   :user-id="authStore.user?.id"
                   class="settings-tab-badge"
@@ -4509,7 +4515,7 @@
                       </tr>
                     </thead>
                     <tbody class="space-y-2">
-                      <tr v-for="p in platformQuotaRows(form.default_platform_quotas)" :key="p" class="align-top">
+                      <tr v-for="p in platformQuotaRows(form.default_platform_quotas)" :key="p" :data-platform-quota="p" class="align-top">
                         <td class="pr-4 py-1">
                           <span class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ p }}</span>
                         </td>
@@ -5891,6 +5897,11 @@
               />
               <EncryptedHistory400Settings
                 v-model="form.openai_400_omit_encrypted_history_enabled"
+                :user-id="authStore.user?.id"
+              />
+
+              <OpenAIReasoningIDSettings
+                v-model="form.openai_preserve_reasoning_id"
                 :user-id="authStore.user?.id"
               />
 
@@ -10656,6 +10667,7 @@ import ModelPlazaCurrencySettings from '@/components/settings/ModelPlazaCurrency
 import { defaultPlazaCurrencySettings } from '@/utils/plazaCurrency'
 import EncryptedHistory409Settings from "@/components/settings/EncryptedHistory409Settings.vue";
 import EncryptedHistory400Settings from "@/components/settings/EncryptedHistory400Settings.vue";
+import OpenAIReasoningIDSettings from "@/components/settings/OpenAIReasoningIDSettings.vue";
 import { excelBPSImageLimits } from "@/utils/excelBPSImageLimits";
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
@@ -11885,6 +11897,7 @@ const form = reactive<SettingsForm>({
   openai_advanced_scheduler_weight_previous_response: "",
   openai_advanced_scheduler_weight_session_sticky: "",
   // Gateway forwarding behavior
+  openai_preserve_reasoning_id: false,
   openai_ttft_mode: "semantic",
   gateway_kiro_tokenizer: "official",
   gateway_kiro_cache_scope_client: false,
@@ -13069,7 +13082,9 @@ async function loadSettings() {
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
     for (const [key, value] of Object.entries(settings)) {
-      if (!key.startsWith("liandong_") && !key.startsWith("openai_codex_ticket_") && value !== null && value !== undefined) {
+      // Only the ticket controls declared on this form belong to this page.
+      if (key.startsWith("openai_codex_ticket_") && !Object.prototype.hasOwnProperty.call(form, key)) continue;
+      if (!key.startsWith("liandong_") && value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }
     }
@@ -13879,6 +13894,7 @@ async function saveSettings() {
       min_claude_code_version: form.min_claude_code_version,
       max_claude_code_version: form.max_claude_code_version,
       allow_ungrouped_key_scheduling: form.allow_ungrouped_key_scheduling,
+      openai_preserve_reasoning_id: form.openai_preserve_reasoning_id,
       openai_ttft_mode:
         form.openai_ttft_mode === "visible" ? "visible" : "semantic",
       gateway_kiro_tokenizer: ["official", "charclass", "weighted"].includes(
@@ -14201,6 +14217,7 @@ async function saveSettings() {
     adminSettingsStore.smartOpsHiddenMenuItems = [...(updated.smart_ops_hidden_menu_items ?? DEFAULT_SMART_OPS_HIDDEN_MENU_ITEMS)];
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
+      if (key.startsWith("openai_codex_ticket_") && !Object.prototype.hasOwnProperty.call(form, key)) continue;
       if (value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }

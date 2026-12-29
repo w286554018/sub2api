@@ -27,7 +27,12 @@ test -s backend/resources/model-pricing/model_prices_and_context_window.json || 
   fail 'fallback pricing data is missing or empty'
 
 assert_line Dockerfile 'ENV NODE_OPTIONS=--max-old-space-size=2048'
-assert_line deploy/Dockerfile 'ENV NODE_OPTIONS=--max-old-space-size=2048'
+# The standalone deployment builder uses the production i18n compiler.
+assert_line deploy/Dockerfile 'ENV NODE_OPTIONS=--max-old-space-size=4096'
+for dockerfile in Dockerfile deploy/Dockerfile Dockerfile.goreleaser; do
+  assert_line "$dockerfile" 'RUN mkdir -p /app/data && chown -R sub2api:sub2api /app'
+done
+assert_line Dockerfile 'COPY --from=chat-builder /output/chat ./internal/web/dist/chat'
 assert_line Dockerfile.goreleaser 'COPY --chown=sub2api:sub2api backend/resources /app/resources'
 assert_line deploy/Dockerfile 'COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources'
 assert_count .goreleaser.yaml '      - backend/resources' 4

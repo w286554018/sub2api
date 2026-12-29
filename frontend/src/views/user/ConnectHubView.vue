@@ -700,6 +700,7 @@
         :site-name="settings?.site_name"
         :platform="selectedKey.group?.platform || null"
         :allow-messages-dispatch="selectedKey.group?.allow_messages_dispatch || false"
+        :claude-code-only="selectedKey.group?.claude_code_only || false"
         :initial-client="manualInitialClient"
         @close="showManual = false"
       />

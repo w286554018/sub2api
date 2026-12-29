@@ -1534,6 +1534,13 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 	applyModelTracePayload(ctx, payload)
 	applyIQCheckResponsesPayload(ctx, payload)
+	if lowCostProbe(ctx) {
+		payload["max_output_tokens"] = 128
+		delete(payload, "reasoning")
+		if !isOAuth {
+			delete(payload, "instructions")
+		}
+	}
 	payloadBytes, _ := json.Marshal(payload)
 	if s.openaiGatewayService != nil {
 		payloadBytes = s.openaiGatewayService.normalizeRequestTimezone(ctx, account, payloadBytes, "http")
@@ -1664,7 +1671,11 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 
 	// Process SSE stream
-	return s.processOpenAIStream(accountTestResponseContext(c, resp), resp.Body)
+	_, handlerTiming := c.Request.Context().Value(accountTestStartKey{}).(time.Time)
+	if handlerTiming || account.OpenAIRequestProxyEnabled() || s.openaiGatewayService != nil && s.openaiGatewayService.codexTicketChatHeld(account.ID) {
+		return s.processOpenAIStream(accountTestResponseContext(c, resp), resp.Body)
+	}
+	return s.processOpenAIStream(accountTextProbeContext(c, resp), resp.Body)
 }
 
 func (s *AccountTestService) testResponsesGatewayAccountConnection(c *gin.Context, account *Account, modelID, prompt string) error {
@@ -2973,12 +2984,26 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	if pelicanUsageFromContext(ctx) != nil {
 		payload["stream_options"] = map[string]any{"include_usage": true}
 	}
+	if isPelicanBenchmarkRun(ctx) {
+		var configuredMax int64
+		if metadata, ok := account.GetUpstreamModelMetadata(testModelID); ok {
+			configuredMax = metadata.MaxOutputTokens
+		}
+		if maxTok := pelicanClaudeChatMaxTokens(testModelID, configuredMax); maxTok > 0 {
+			payload["max_completion_tokens"] = maxTok
+		}
+	}
 	if options, ok := pelicanTestOptionsFromContext(ctx); ok && options.reasoningEffort != "" {
 		payload["reasoning_effort"] = options.reasoningEffort
 	}
 	applyModelTracePayload(ctx, payload)
 	if options, ok := iqCheckProbeOptionsFromContext(ctx); ok && options.reasoningEffort != "" {
 		payload["reasoning_effort"] = options.reasoningEffort
+	}
+
+	if lowCostProbe(ctx) {
+		payload["max_completion_tokens"] = 128
+		delete(payload, "reasoning_effort")
 	}
 	payloadBytes, _ := json.Marshal(payload)
 	payloadBytes, err := normalizeMistralChatRequest(account, payloadBytes)
@@ -3018,6 +3043,9 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
+		if isCialloRequest(ctx) {
+			return s.sendHTTPErrorAndEnd(c, resp.StatusCode, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d:", resp.StatusCode))
+		}
 		body, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
@@ -3031,7 +3059,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 		return s.sendHTTPErrorAndEnd(c, resp.StatusCode, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return s.processOpenAIChatCompletionsStream(accountTestResponseContext(c, resp), resp.Body, account)
+	return s.processOpenAIChatCompletionsStream(accountTextProbeContext(c, resp), resp.Body, account)
 }
 
 // testOpenAICompactConnection probes native remote compaction v2 (streaming
@@ -3581,6 +3609,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 	defer accountTestStream(c)()
 	reader := bufio.NewReader(body)
 	usage := startPelicanTestStream(c, "gemini")
+	pelican := c != nil && c.Request != nil && isPelicanBenchmarkRun(c.Request.Context())
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3647,8 +3676,19 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 				// Check for completion after extracting content
 				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
 					confirmOAuth429Answer(c.Request.Context(), finishReason == "STOP")
+					if pelican {
+						if failure := pelicanGeminiFinishFailure(finishReason); failure != "" {
+							return s.sendErrorAndEnd(c, failure)
+						}
+					}
 					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 					return nil
+				}
+			}
+		} else if pelican {
+			if feedback, ok := data["promptFeedback"].(map[string]any); ok {
+				if blockReason, ok := feedback["blockReason"].(string); ok && strings.TrimSpace(blockReason) != "" {
+					return s.sendErrorAndEnd(c, pelicanErrRefused)
 				}
 			}
 		}
@@ -3879,18 +3919,42 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 	}
 }
 
+const (
+	accountTestRequireTextKey = "account_test_require_text"
+	responsesNoTextError      = "Responses test finished without text output"
+)
+
+func accountTextProbeContext(c *gin.Context, resp *http.Response) *gin.Context {
+	c.Set(accountTestRequireTextKey, true)
+	return accountTestResponseContext(c, resp)
+}
+
+func (s *AccountTestService) finishEmptyTextStream(c *gin.Context, message string) error {
+	if !c.GetBool(accountTestRequireTextKey) {
+		return nil
+	}
+	return s.sendErrorAndEnd(c, message)
+}
+
 // processOpenAIChatCompletionsStream processes SSE chunks from the
 // OpenAI-compatible Chat Completions API.
 func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, body io.Reader, account *Account) error {
 	defer accountTestStream(c)()
 	reader := bufio.NewReader(body)
 	usage := startPelicanTestStream(c, "chat")
+	pelican := c != nil && c.Request != nil && isPelicanBenchmarkRun(c.Request.Context())
 	seenJSON := false
 	seenFinish := false
 	seenText := false
+	lastFinishReason := ""
 	complete := func() error {
+		if pelican {
+			if failure := pelicanChatFinishFailure(lastFinishReason); failure != "" {
+				return s.sendErrorAndEnd(c, failure)
+			}
+		}
 		if !seenText {
-			return s.sendErrorAndEnd(c, "Chat Completions test finished without text output")
+			return s.finishEmptyTextStream(c, "Chat Completions test finished without text output")
 		}
 		s.sendEvent(c, TestEvent{Type: "status", Text: "已通过 /v1/chat/completions 验证"})
 		s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
@@ -3955,15 +4019,13 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 			}
 			if delta, ok := choice["delta"].(map[string]any); ok {
 				if text, ok := delta["content"].(string); ok && text != "" {
-					accountTestContent(c, text)
-					seenText = seenText || strings.TrimSpace(text) != ""
+					seenText = accountTestContent(c, text) || seenText
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
 			if message, ok := choice["message"].(map[string]any); ok && !seenText {
 				if text, ok := message["content"].(string); ok && text != "" {
-					accountTestContent(c, text)
-					seenText = strings.TrimSpace(text) != ""
+					seenText = accountTestContent(c, text)
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
@@ -3975,6 +4037,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 					return s.sendErrorAndEnd(c, "Independent test answer incomplete")
 				}
 				confirmOAuth429Answer(c.Request.Context(), finishReason == "stop")
+				lastFinishReason = finishReason
 				seenFinish = true
 			}
 		}
@@ -3986,7 +4049,9 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 	defer accountTestStream(c)()
 	reader := bufio.NewReader(body)
 	usage := startPelicanTestStream(c, "openai")
+	pelican := c != nil && c.Request != nil && isPelicanBenchmarkRun(c.Request.Context())
 	seenText := false
+	sawRefusal := false
 	var doneText, itemText strings.Builder
 
 	for {
@@ -4023,8 +4088,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 		case "response.output_text.delta":
 			// OpenAI Responses API uses "delta" field for text content
 			if delta, ok := data["delta"].(string); ok && delta != "" {
-				accountTestContent(c, delta)
-				seenText = seenText || strings.TrimSpace(delta) != ""
+				seenText = accountTestContent(c, delta) || seenText
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
 			}
 		case "response.output_text.done":
@@ -4036,45 +4100,53 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				_, _ = itemText.WriteString(extractOpenAIResponsesCompletedText(map[string]any{"output": []any{data["item"]}}))
 			}
 		case "response.refusal.delta", "response.refusal.done", "response.incomplete":
+			if eventType == "response.refusal.delta" || eventType == "response.refusal.done" {
+				sawRefusal = true
+			}
 			if isOAuth429Execution(c.Request.Context()) {
 				return s.sendErrorAndEnd(c, "Independent test answer incomplete")
 			}
 			if eventType == "response.incomplete" && isCialloRequest(c.Request.Context()) {
 				return s.sendErrorAndEnd(c, "Ciallo generation incomplete")
 			}
+			if eventType == "response.incomplete" && pelican {
+				reason := gjson.Get(jsonStr, "response.incomplete_details.reason").String()
+				return s.sendErrorAndEnd(c, pelicanResponsesIncompleteFailure(reason, sawRefusal))
+			}
 		case "response.completed", "response.done":
+			hasRefusal := sawRefusal
+			for _, item := range gjson.Get(jsonStr, "response.output.#.content.#(type==\"refusal\").type").Array() {
+				if item.String() == "refusal" {
+					hasRefusal = true
+					break
+				}
+			}
 			if isOAuth429Execution(c.Request.Context()) {
 				status := gjson.Get(jsonStr, "response.status").String()
-				refusal := gjson.Get(jsonStr, "response.output.#.content.#(type==\"refusal\").type")
-				var refused bool
-				for _, item := range refusal.Array() {
-					if item.String() == "refusal" {
-						refused = true
-						break
-					}
-				}
 				normal := status == "completed" || status == "" && eventType == "response.completed"
-				confirmOAuth429Answer(c.Request.Context(), normal && !refused && gjson.Get(jsonStr, "response.incomplete_details").Type == gjson.Null && gjson.Get(jsonStr, "response.error").Type == gjson.Null)
-			}
-			if isCialloRequest(c.Request.Context()) {
-				if obj, ok := data["response"].(map[string]any); ok && (obj["incomplete_details"] != nil || (obj["status"] != nil && obj["status"] != "completed")) {
-					return s.sendErrorAndEnd(c, "Ciallo generation incomplete")
-				}
-			}
-			if modelTraceRequested(c.Request.Context()) {
-				if responseData, ok := data["response"].(map[string]any); ok {
-					if status, _ := responseData["status"].(string); status != "" && status != "completed" {
-						return s.sendErrorAndEnd(c, "ModelTrace generation did not finish normally")
-					}
-				}
+				confirmOAuth429Answer(c.Request.Context(), normal && !hasRefusal && gjson.Get(jsonStr, "response.incomplete_details").Type == gjson.Null && gjson.Get(jsonStr, "response.error").Type == gjson.Null)
 			}
 			response, _ := data["response"].(map[string]any)
-			switch response["status"] {
+			status, _ := response["status"].(string)
+			if isCialloRequest(c.Request.Context()) && (response["incomplete_details"] != nil || (response["status"] != nil && response["status"] != "completed")) {
+				return s.sendErrorAndEnd(c, "Ciallo generation incomplete")
+			}
+			if modelTraceRequested(c.Request.Context()) && status != "" && status != "completed" {
+				return s.sendErrorAndEnd(c, "ModelTrace generation did not finish normally")
+			}
+			if pelican {
+				if status == "incomplete" || response["incomplete_details"] != nil {
+					reason := gjson.Get(jsonStr, "response.incomplete_details.reason").String()
+					return s.sendErrorAndEnd(c, pelicanResponsesIncompleteFailure(reason, hasRefusal))
+				}
+				if hasRefusal && !seenText {
+					return s.sendErrorAndEnd(c, pelicanErrRefused)
+				}
+			}
+			switch status {
 			case "failed", "cancelled", "incomplete":
 				return s.sendErrorAndEnd(c, "Responses test ended without a successful completion")
 			}
-			// Compatible endpoints sometimes send the full answer only at
-			// completion. Never echo a terminal copy of streamed text.
 			if !seenText {
 				text, _ := response["output_text"].(string)
 				if strings.TrimSpace(text) == "" {
@@ -4086,11 +4158,11 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				if strings.TrimSpace(text) == "" {
 					text = itemText.String()
 				}
-				if strings.TrimSpace(text) == "" {
-					return s.sendErrorAndEnd(c, "Responses test finished without text output")
+				if accountTestContent(c, text) {
+					s.sendEvent(c, TestEvent{Type: "content", Text: text})
+				} else if c.GetBool(accountTestRequireTextKey) {
+					return s.sendErrorAndEnd(c, responsesNoTextError)
 				}
-				accountTestContent(c, text)
-				s.sendEvent(c, TestEvent{Type: "content", Text: text})
 			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
