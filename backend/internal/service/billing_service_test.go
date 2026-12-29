@@ -695,16 +695,17 @@ func TestGetFallbackPricing_FamilyMatching(t *testing.T) {
 			expectedOutput:    floatPtr(28e-6),
 			expectedCacheRead: floatPtr(2e-6),
 		},
+		// Explicit provider prefixes bypass the exact-ID domestic ledger (docs/domestic-default-pricing.md).
 		{
-			name:              "glm 5.4 flagship",
-			model:             "glm-5.4",
+			name:              "glm 5.4 provider-prefixed fallback",
+			model:             "zhipu/glm-5.4",
 			expectedInput:     1.4e-6,
 			expectedOutput:    floatPtr(4.4e-6),
 			expectedCacheRead: floatPtr(0.26e-6),
 		},
 		{
-			name:              "glm 5.4 uppercase",
-			model:             "GLM-5.4",
+			name:              "glm 5.4 uppercase provider-prefixed fallback",
+			model:             "zhipu/GLM-5.4",
 			expectedInput:     1.4e-6,
 			expectedOutput:    floatPtr(4.4e-6),
 			expectedCacheRead: floatPtr(0.26e-6),
@@ -724,8 +725,8 @@ func TestGetFallbackPricing_FamilyMatching(t *testing.T) {
 			expectedCacheRead: floatPtr(0.57e-6),
 		},
 		{
-			name:              "glm 5.3 flashx",
-			model:             "glm-5.3-flashx",
+			name:              "glm 5.3 flashx provider-prefixed fallback",
+			model:             "zhipu/glm-5.3-flashx",
 			expectedInput:     0.37e-6,
 			expectedOutput:    floatPtr(1.25e-6),
 			expectedCacheRead: floatPtr(0.075e-6),
@@ -857,15 +858,15 @@ func TestGetFallbackPricing_FamilyMatching(t *testing.T) {
 			expectedCacheRead: floatPtr(0.03e-6),
 		},
 		{
-			name:              "glm 5.3 flashx vs flash ordering",
-			model:             "GLM-5.3-FlashX",
+			name:              "glm 5.3 flashx compact alias vs flash ordering",
+			model:             "GLM-5.3FlashX",
 			expectedInput:     0.37e-6, // = glm-5.3-flashx 价格（不是 glm-5.3-flash 的 0.15e-6，更不是 glm-5 的 1e-6）
 			expectedOutput:    floatPtr(1.25e-6),
 			expectedCacheRead: floatPtr(0.075e-6),
 		},
 		{
-			name:              "glm 5.3 flash no space alias stays flash",
-			model:             "glm-5.3flash",
+			name:              "glm 5.3 flash uppercase compact alias stays flash",
+			model:             "GLM-5.3Flash",
 			expectedInput:     0.15e-6, // 无空格别名仍解析为 glm-5.3-flash，不得被新分支抢走
 			expectedOutput:    floatPtr(0.5e-6),
 			expectedCacheRead: floatPtr(0.03e-6),

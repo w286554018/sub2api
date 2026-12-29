@@ -45,7 +45,7 @@ func TestMatureProviderImportPreservesCanonicalData(t *testing.T) {
 	})})
 	users := repository.NewUserRepository(client, db)
 	svc := service.NewAdminService(cfg, users, repository.NewAdminGroupRepository(client, db), repository.NewAdminAccountRepository(client, db, nil), nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	ah := admin.NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	ah := admin.NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	ah.SetMatureProviderCatalog(ch)
 	r := gin.New()
 	r.POST("/providers", ch.MutateMatureProvider)

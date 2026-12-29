@@ -32,6 +32,38 @@ func durableBillingFixture(t *testing.T) (*usageBillingRepository, service.Usage
 	return &usageBillingRepository{db: db}, cmd, usage, client
 }
 
+// Both one-row writers share the same positional SQL contract. Use different
+// values for the discount and credit snapshots to catch swapped numeric columns.
+func TestUsageLogDiscountAndKiroCreditsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	billing, _, usage, _ := durableBillingFixture(t)
+	repo := &usageLogRepository{sql: billing.db}
+	rate, credits := 1.25, 2.75
+	usage.DiscountOriginalRate = &rate
+	usage.KiroCredits = &credits
+	usage.SLAExcluded = true
+	for _, path := range []string{"single", "receipt"} {
+		t.Run(path, func(t *testing.T) {
+			row := usage
+			row.RequestID = uuid.NewString()
+			if path == "single" {
+				inserted, err := repo.createSingle(ctx, billing.db, &row)
+				require.NoError(t, err)
+				require.True(t, inserted)
+			} else {
+				require.NoError(t, execUsageLogInsertNoResult(ctx, billing.db, prepareUsageLogInsert(&row)))
+				require.NoError(t, billing.db.QueryRowContext(ctx, "SELECT id FROM usage_logs WHERE api_key_id=$1 AND request_id=$2", row.APIKeyID, row.RequestID).Scan(&row.ID))
+			}
+			stored, err := repo.GetByID(ctx, row.ID)
+			require.NoError(t, err)
+			require.Equal(t, row.DiscountOriginalRate, stored.DiscountOriginalRate)
+			require.Equal(t, row.KiroCredits, stored.KiroCredits)
+			require.True(t, stored.SLAExcluded)
+			require.Equal(t, row.RequestID, stored.RequestID)
+		})
+	}
+}
+
 func TestUsageBillingDeliveryCrashBeforeExecutionAndTwoWriters(t *testing.T) {
 	ctx := context.Background()
 	repo, cmd, usage, _ := durableBillingFixture(t)

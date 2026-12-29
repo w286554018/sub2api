@@ -398,7 +398,7 @@ func TestScheduledTestRunnerCredentialsOnlyRecoveryKeepsRateLimitWindows(t *test
 			up := &httpUpstreamRecorder{err: errors.New("offline: unexpected inference")}
 			if !tc.enabled {
 				up.err = nil
-				up.resp = newJSONResponse(200, "data: {\"type\":\"response.completed\"}\n\n")
+				up.resp = newJSONResponse(200, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output_text\":\"ok\"}}\n\n")
 			}
 			tests := &AccountTestService{accountRepo: repo, cfg: &config.Config{}, httpUpstream: up, openaiGatewayService: &OpenAIGatewayService{}}
 			plans, results := &scheduledTestProbePlanRepo{}, &scheduledTestProbeResultRepo{}

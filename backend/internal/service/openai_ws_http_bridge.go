@@ -895,7 +895,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				return nil, failure
 			}
 		}
-		if resp.StatusCode == http.StatusBadRequest {
+		if resp.StatusCode == http.StatusBadRequest && readErr == nil && len(respBody) < openAIWSHTTPBridgeErrorBodyLimitBytes {
 			errMsg := extractUpstreamErrorMessage(respBody)
 			if reason, _ := classifyOpenAIWSErrorEventFromRaw(
 				extractUpstreamErrorCode(respBody),
@@ -1248,16 +1248,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 					statusCode = openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
 				}
 				if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); reason == openAIWSFallbackReasonInvalidEncryptedContent {
-					invalidEncryptedTracker.record(errMessage)
+					invalidEncryptedTracker.record(upstreamMessage)
 				}
 			} else if eventType == "response.failed" && !invalidEncryptedTracker.markedTargeted {
 				failedCode, failedType, failedMsg := parseOpenAIWSResponseFailedErrorFields(upstreamMessage)
 				if reason, _ := classifyOpenAIWSErrorEventFromRaw(failedCode, failedType, failedMsg); reason == openAIWSFallbackReasonInvalidEncryptedContent {
-					invalidEncryptedTracker.record(failedMsg)
+					invalidEncryptedTracker.record(upstreamMessage)
 				}
-			}
-			if eventType == "response.failed" && isOpenAIInvalidEncryptedContentSSE(upstreamMessage, eventType) {
-				s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn, upstreamMessage)
 			}
 			requestScopedCapacity := isOpenAIUpstreamCapacityShedEvent(upstreamMessage)
 			if account.Platform == PlatformGrok && (eventType == "error" || eventType == "response.failed") {

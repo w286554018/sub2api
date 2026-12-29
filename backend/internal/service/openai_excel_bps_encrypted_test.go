@@ -26,6 +26,29 @@ func bpsOAuthExcelAccount() *Account {
 		Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account", "client_id": openai.ExcelClientID}, Extra: map[string]any{"openai_passthrough": true}}
 }
 
+func TestExcelBPSStandaloneGrantValidation(t *testing.T) {
+	gateway := &OpenAIGatewayService{}
+	ctx := context.Background()
+	valid := bpsOAuthExcelAccount()
+	token, err := gateway.getExcelBPSAccessToken(ctx, valid)
+	require.NoError(t, err)
+	require.Equal(t, valid.GetOpenAIAccessToken(), token)
+
+	for _, invalid := range []struct{ field, value string }{
+		{"client_id", "wrong-client"},
+		{"access_token", "  "},
+		{"expires_at", "1000000000"},
+	} {
+		t.Run(invalid.field, func(t *testing.T) {
+			account := bpsOAuthExcelAccount()
+			account.Credentials[invalid.field] = invalid.value
+			got, err := gateway.getExcelBPSAccessToken(ctx, account)
+			require.Error(t, err)
+			require.Empty(t, got)
+		})
+	}
+}
+
 func TestExcelBPSInvalidEncryptedContentClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw string

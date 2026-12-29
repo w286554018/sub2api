@@ -78,7 +78,8 @@ func (s *GatewayService) ForwardAsResponses(
 
 	// Legacy messages need the final upstream model to decide which history to keep.
 	ingressModel := resolveAnthropicResponsesModel(account, gjson.GetBytes(body, "model").String())
-	normalizedBody, normalized, err := normalizeOpenAIResponsesLegacyIngressForUpstream(s.cfg, body, ingressModel)
+	// Anthropic honors explicit legacy limits; the OpenAI output floor does not apply.
+	normalizedBody, normalized, err := normalizeResponsesLegacyIngress(body, legacyResponsesIngressOptions{upstreamModel: ingressModel})
 	if err != nil {
 		return nil, err
 	}
@@ -749,9 +750,9 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		}
 		errType := "server_error"
 		message := sanitizeUpstreamErrorMessage(err.Error())
-		if isStreamError {
-			errType = firstNonEmpty(gjson.Get(streamErr.RawData, "error.type").String(), "upstream_error")
-			message = firstNonEmpty(sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage([]byte(streamErr.RawData))), "upstream stream error")
+		var failure *anthropicCompatStreamFailure
+		if errors.As(err, &failure) {
+			errType, message = clientFacingUpstreamErrorPayload(failure.errType, failure.message, extractCompatFailurePayload(failure.err))
 		}
 		if c.Request == nil || c.Request.Context().Err() == nil {
 			writeResponsesError(c, http.StatusBadGateway, errType, message)
@@ -770,6 +771,11 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		originalModel, mappedModel, reasoningEffort, startTime, clientToolMapping,
 	)
 }
+
+// Keep the client-facing stream failure alongside the original cause so that
+// buffered responses and compaction can still classify the underlying error.
+func (f *anthropicCompatStreamFailure) Error() string { return f.err.Error() }
+func (f *anthropicCompatStreamFailure) Unwrap() error { return f.err }
 
 // collectAnthropicResponseFromSSE 读完上游 Anthropic SSE 流并聚合成一个完整的
 // Anthropic 响应。onEvent 在每个事件解析成功后被调用（可为 nil），供调用方挂载
@@ -852,7 +858,7 @@ func (s *GatewayService) collectAnthropicResponseFromSSE(
 		if isAnthropicCompatSafetyRejection([]byte(extractCompatFailurePayload(failure.err))) {
 			return nil, usage, &anthropicSafetyRejectionError{Message: failure.message}
 		}
-		return nil, usage, failure.err
+		return nil, usage, failure
 	}
 	streamStatus.finalizeEmptyCompletionUsage(&usage, nil)
 	return finalResp, usage, nil

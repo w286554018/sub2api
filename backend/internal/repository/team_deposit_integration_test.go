@@ -224,7 +224,7 @@ func TestTeamWorkspaceDepositFailedUsageRecovery(t *testing.T) {
  BEGIN RAISE EXCEPTION 'charge interrupted'; END $$;
  CREATE TRIGGER fail_charge BEFORE UPDATE OF balance ON users FOR EACH ROW EXECUTE FUNCTION fail_deposit_charge()`)
 	require.NoError(t, err)
-	_, err = billing.ApplyUsage(ctx, &cmd, &usage)
+	_, err = deliverIntegrationUsage(ctx, billing, &cmd, &usage)
 	require.ErrorContains(t, err, "charge interrupted")
 	require.NoError(t, repo.MarkPersonalTransferUncertain(ctx, cmd.FundingLeaseID))
 	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_charge ON users")
@@ -246,7 +246,7 @@ func TestTeamWorkspaceDepositFailedUsageRecovery(t *testing.T) {
 	p, err = repo.PreviewTeamDeposit(ctx, team, cmd.UserID)
 	require.NoError(t, err)
 	require.Equal(t, service.TeamDepositPreview{}, *p)
-	replay, err := billing.ApplyUsage(ctx, &cmd, &usage)
+	replay, err := deliverIntegrationUsage(ctx, billing, &cmd, &usage)
 	require.NoError(t, err)
 	require.False(t, replay.Result.Applied)
 	// No lease survives a committed debit. A late handoff must not create debt.
@@ -478,7 +478,7 @@ func TestTeamWorkspaceDepositLateDebitAndReplay(t *testing.T) {
 	_, err = repo.DepositToTeamAtomic(ctx, team, cmd.UserID, decimal.NewFromFloat(99.75), uuid.NewString(), "")
 	require.NoError(t, err)
 	for i := range 2 {
-		result, err := billing.ApplyUsage(ctx, &cmd, &usage)
+		result, err := deliverIntegrationUsage(ctx, billing, &cmd, &usage)
 		require.NoError(t, err)
 		require.Equal(t, i == 0, result.Result.Applied)
 	}

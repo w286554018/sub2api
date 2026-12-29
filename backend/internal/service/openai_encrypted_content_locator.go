@@ -66,11 +66,40 @@ func openAIEncryptedRejectionFields(rejection []byte) (string, string) {
 	return root.Get("code").String(), root.Get("message").String()
 }
 
+// A compaction is opaque history. A bare digest (including old cache entries)
+// cannot authorize its removal; require the exact rejected ID and ciphertext.
+func openAIRejectedCompactionKey(id, digest string) string {
+	return "cmp:" + openAIEncryptedContentDigest(id+":"+digest)
+}
+
+var openAINamedEncryptedDiagnostic = regexp.MustCompile(`^The encrypted content for item (?:[a-zA-Z0-9_-]+|'[a-zA-Z0-9_-]+'|"[a-zA-Z0-9_-]+") could not be verified\.?(?: Reason: Encrypted content item_id did not match the target item id\.)?$`)
+
+func openAINamedEncryptedDigests(body []byte, message string) []string {
+	if !openAINamedEncryptedDiagnostic.MatchString(message) {
+		return nil
+	}
+	ids := extractOpenAIInvalidEncryptedItemIDs(message)
+	if len(ids) != 1 {
+		return nil
+	}
+	digests, targeted := collectOpenAIEncryptedContentDigestsForErrorRaw(body, message)
+	if !targeted || len(digests) != 1 {
+		return nil
+	}
+	if strings.HasPrefix(ids[0], "cmp_") {
+		digests = append(digests, openAIRejectedCompactionKey(ids[0], digests[0]))
+	}
+	return digests
+}
+
 // Only called on a rejection, never on the successful request hot path.
 func openAIRejectedEncryptedDigests(body, rejection []byte) []string {
 	code, message := openAIEncryptedRejectionFields(rejection)
 	if !isOpenAIInvalidEncryptedContentError(code, message) || !openAIEncryptedJSONUnambiguous(body) {
 		return nil
+	}
+	if code == "invalid_encrypted_content" && strings.HasPrefix(message, "The encrypted content for item ") {
+		return openAINamedEncryptedDigests(body, message)
 	}
 	match := openAIEncryptedLocator.FindStringSubmatch(message)
 	// Preserve the legacy single-item generic-code recovery. If a locator is

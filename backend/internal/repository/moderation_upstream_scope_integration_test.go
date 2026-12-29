@@ -57,7 +57,7 @@ func TestModerationUpstreamPostgresAdminRoundTrip(t *testing.T) {
 	token, err := auth.GenerateToken(ctx, actor)
 	require.NoError(t, err)
 	newRouter := func() *gin.Engine {
-		h := admin.NewContentModerationHandler(service.NewContentModerationService(settings, nil, nil, groups, nil, nil, nil, nil, accounts))
+		h := admin.NewContentModerationHandler(service.NewContentModerationService(settings, nil, nil, groups, nil, nil, nil, nil, accounts), nil)
 		r := gin.New()
 		r.Use(gin.HandlerFunc(middleware.NewAdminAuthMiddleware(auth, service.NewUserService(users, nil, nil, nil), nil, nil)))
 		r.PUT("/api/v1/admin/risk-control/config", h.UpdateConfig)

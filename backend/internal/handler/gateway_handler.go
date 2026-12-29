@@ -1187,7 +1187,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				attemptChannelMapping = attemptPolicy.Mapping
 			}
 			billingChannelMapping := resolveBillingChannelMappingForAttempt(currentAPIKey, schedAPIKey, channelMapping, attemptChannelMapping)
-			if attemptChannelMapping.Mapped {
+			if truePassthrough {
+				// Routing and policy checks use parsed data; send the untouched decoded payload.
+				attemptParsedReq.Body = service.NewRequestBodyRef(originalDecodedPayload)
+				attemptParsedReq.Model = reqModel
+			} else if attemptChannelMapping.Mapped {
 				attemptParsedReq.Model = attemptChannelMapping.MappedModel
 				if err := attemptParsedReq.ReplaceBody(h.gatewayService.ReplaceModelInBody(attemptParsedReq.Body.Bytes(), attemptChannelMapping.MappedModel)); err != nil {
 					h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")

@@ -222,7 +222,8 @@ func handleOpenAIHTTP2PeerReset(c *gin.Context, account *Account, requestID stri
 	c.Set(OpsUpstreamErrorMessageKey, message)
 	c.Set(OpsUpstreamErrorDetailKey, "")
 	event := OpsUpstreamErrorEvent{Kind: "transport_error", Stage: "response_stream", Reason: reason,
-		Message: message, UpstreamRequestID: requestID, ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account)}
+		Passthrough: c.GetBool("openai_passthrough"),
+		Message:     message, UpstreamRequestID: requestID, ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account)}
 	if account != nil {
 		event.Platform, event.AccountID, event.AccountName = account.Platform, account.ID, account.Name
 	}

@@ -1059,6 +1059,9 @@ func (s *OpenAIGatewayService) newOpenAICompatBufferedReadFailoverError(
 	if !isOpenAIUpstreamStreamReadFailure(readErr.cause, requestContext) {
 		return err
 	}
+	if resetErr, handled := handleOpenAIHTTP2PeerReset(c, account, requestID, readErr.cause); handled {
+		return resetErr
+	}
 	var responseHeaders http.Header
 	if resp != nil {
 		responseHeaders = resp.Header

@@ -40,7 +40,7 @@ func TestAccountOpsCNRefreshHandlerPersistence(t *testing.T) {
 			probe.SetCNBalanceService(service.NewCNProviderBalanceService(accounts, nil, upstream, nil))
 			ops := service.NewAccountOpsService(repository.NewSettingRepository(client), repository.NewAccountOpsRepository(db), nil)
 			ops.SetNotificationDependencies(accounts, nil, false, "UTC")
-			h := adminhandler.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			h := adminhandler.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			h.SetUpstreamBillingProbeService(probe)
 			r := gin.New()
 			r.POST("/accounts/:id/balance/refresh", h.RefreshAccountOpsBalance)

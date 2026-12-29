@@ -137,9 +137,9 @@ func TestIssue1232AdminTestUsesSelectedGrantAndFinalFence(t *testing.T) {
 			gateway := service.NewOpenAIGatewayService(f.accounts, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, transport, nil, nil, nil, nil, nil, nil, nil, nil, service.WithOpenAIAuthConnections(f.svc))
 			t.Cleanup(gateway.StopOpenAICodexTicketHarvester)
 			t.Cleanup(gateway.CloseOpenAIWSPool)
-			tests := service.NewAccountTestService(f.accounts, nil, nil, nil, nil, transport, cfg, nil)
+			tests := service.NewAccountTestService(f.accounts, nil, nil, nil, nil, nil, transport, cfg, nil)
 			tests.SetOpenAIGatewayService(gateway)
-			h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, tests, nil, nil, nil, nil, nil)
+			h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, tests, nil, nil, nil, nil, nil)
 			router := gin.New()
 			router.POST("/api/v1/admin/accounts/:id/test", h.Test)
 			if strings.HasSuffix(action, "_before") {

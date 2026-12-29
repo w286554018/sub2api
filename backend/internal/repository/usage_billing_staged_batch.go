@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -86,6 +87,8 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 				fresh = append(fresh, row.key)
 			}
 		}
+		var queue stagedBalanceQueue
+		direct := applied
 		if len(fresh) > 0 {
 			ids, apiKeys := stagedKeyArrays(fresh)
 			var exists bool
@@ -97,12 +100,26 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 			if exists {
 				return nil, service.ErrUsageBillingRequestConflict
 			}
-			if err := r.applyStagedBatchEffects(ctx, tx, user, cmds, applied, outcomes); err != nil {
+			// Only wallet effects exclude queued receipts. Quotas and the usage
+			// journal must still account for every newly claimed request.
+			if r.balanceMergeEnabled(user) {
+				direct = slices.Clone(applied)
+				for i, row := range pending {
+					if !applied[i] {
+						continue
+					}
+					if err := queue.enqueue(ctx, tx, &row.recovered.Event, outcomes[i].Result); err != nil {
+						return nil, err
+					}
+					direct[i] = !outcomes[i].Result.BalanceQueued
+				}
+			}
+			if err := r.applyStagedBatchEffects(ctx, tx, user, cmds, applied, direct, outcomes); err != nil {
 				return nil, err
 			}
 		}
 		updates := make([]stagedBillingUpdate, 0, len(pending))
-		offsets := laterPersonalDebits(cmds, applied)
+		offsets := laterPersonalDebits(cmds, direct)
 		for i, row := range pending {
 			if !applied[i] {
 				row.state = "legacy"
@@ -110,7 +127,7 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 				continue
 			}
 			cmd := cmds[i]
-			if err := writeUsageBillingQuote(ctx, tx, cmd, false, offsets[i]); err != nil {
+			if err := writeUsageBillingQuote(ctx, tx, cmd, outcomes[i].Result.BalanceQueued, offsets[i]); err != nil {
 				return nil, err
 			}
 			if err := execUsageLogInsertNoResult(ctx, tx, prepareUsageLogInsert(&row.recovered.Event.Usage)); err != nil {
@@ -136,6 +153,9 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 			FROM jsonb_to_recordset($1::jsonb) v(request_id text,api_key_id bigint,state text,result jsonb)
 			WHERE e.request_id=v.request_id AND e.api_key_id=v.api_key_id AND e.state='pending'`, string(raw))
 		if err != nil {
+			return nil, err
+		}
+		if err := queue.publish(ctx, tx); err != nil {
 			return nil, err
 		}
 	}
@@ -264,7 +284,7 @@ func readStagedBillingRows(ctx context.Context, tx *sql.Tx, owner string, keys [
 	return rows, nil
 }
 
-func (r *usageBillingRepository) applyStagedBatchEffects(ctx context.Context, tx *sql.Tx, user int64, cmds []*service.UsageBillingCommand, applied []bool, outcomes []service.UsageBillingBatchOutcome) error {
+func (r *usageBillingRepository) applyStagedBatchEffects(ctx context.Context, tx *sql.Tx, user int64, cmds []*service.UsageBillingCommand, applied, direct []bool, outcomes []service.UsageBillingBatchOutcome) error {
 	if hasTeamBilling(cmds) {
 		for i, cmd := range cmds {
 			if applied[i] {
@@ -279,7 +299,7 @@ func (r *usageBillingRepository) applyStagedBatchEffects(ctx context.Context, tx
 	if err := applyUsageBillingBatchSubscriptions(ctx, tx, cmds, applied); err != nil {
 		return err
 	}
-	if err := applyUsageBillingBatchBalance(ctx, tx, user, cmds, applied, outcomes); err != nil {
+	if err := applyUsageBillingBatchBalance(ctx, tx, user, cmds, direct, outcomes); err != nil {
 		return err
 	}
 	if err := applyUsageBillingBatchAPIKeys(ctx, tx, cmds, applied, outcomes); err != nil {
@@ -308,7 +328,7 @@ func (r *usageBillingRepository) applyStagedBatchEffects(ctx context.Context, tx
 	// closing balance. Its wallet lock, cap and ledger identity remain atomic
 	// with the debit; do not manufacture intermediate per-request recharges.
 	for i := len(cmds) - 1; i >= 0; i-- {
-		if applied[i] && cmds[i].BalanceCost > 0 {
+		if direct[i] && cmds[i].BalanceCost > 0 {
 			if err := advanceAutoCreditAfterDebit(ctx, tx, cmds[i], outcomes[i].Result); err != nil {
 				return err
 			}

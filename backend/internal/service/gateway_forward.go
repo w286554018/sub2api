@@ -174,6 +174,42 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
 		return nil, err
 	}
+	s.BindAnthropicRefusalSession(ctx, c, parsed.Body.Bytes())
+	if account.IsAnthropicPayloadPassthroughEnabled() {
+		// Authentication, group admission and moderation above still apply. Body
+		// preparation, model aliases and emulation belong only to compatibility mode.
+		if c != nil && c.Request != nil {
+			// Check every value the passthrough sender can forward, including raw wire casing.
+			var betaValues []string
+			for key, values := range c.Request.Header {
+				if strings.EqualFold(strings.TrimSpace(key), "anthropic-beta") {
+					betaValues = append(betaValues, values...)
+				}
+			}
+			betaHeader := strings.Join(betaValues, ",")
+			policy := s.evaluateBetaPolicy(ctx, betaHeader, account, parsed.Model)
+			if policy.blockErr != nil {
+				return nil, policy.blockErr
+			}
+			for token := range policy.filterSet {
+				if containsBetaToken(betaHeader, token) {
+					return nil, &BetaBlockedError{Message: "Anthropic passthrough cannot remove a beta token required by the configured policy"}
+				}
+			}
+		}
+		beginUpstreamResponseModelObservation(c)
+		result, err := s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
+			Body: parsed.Body.Bytes(), Parsed: parsed, RequestModel: parsed.Model,
+			OriginalModel: parsed.Model, RequestStream: parsed.Stream, StartTime: startTime,
+		})
+		if result != nil {
+			result.ServiceTier = anthropicSpeedServiceTier(account, parsed.Speed, parsed.Model)
+			if account.IsCacheTTLBillingFromRequestEnabled() {
+				result.RequestedCacheTTL = requestedAnthropicCacheTTL(bytes.TrimPrefix(parsed.Body.Bytes(), []byte{0xef, 0xbb, 0xbf}))
+			}
+		}
+		return result, err
+	}
 	// API-key mappings and OAuth native IDs are resolved before mimicry.
 	if body := filterDeepSeekRequest(parsed.Body.Bytes(), account); !bytes.Equal(body, parsed.Body.Bytes()) {
 		if err := parsed.ReplaceBody(body); err != nil {

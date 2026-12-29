@@ -176,11 +176,18 @@ func trimOpenAIEncryptedReasoningItemsForRecovery(body map[string]any) bool {
 	return trimOpenAIEncryptedReasoningItems(body)
 }
 
-func sanitizeOpenAIRecoveryInputItem(item any, stripReasoningID bool) (any, bool, bool) {
+func sanitizeOpenAIRecoveryInputItem(item any, invalid map[string]struct{}, stripReasoningID bool) (any, bool, bool) {
 	if value, ok := item.(map[string]any); ok {
 		kind, _ := value["type"].(string)
 		switch strings.TrimSpace(kind) {
-		case "compaction", "compaction_summary":
+		case "compaction":
+			id, _ := value["id"].(string)
+			cipher, _ := value["encrypted_content"].(string)
+			if _, named := invalid[openAIRejectedCompactionKey(id, openAIEncryptedContentDigest(cipher))]; named {
+				return nil, true, false
+			}
+			return item, false, true
+		case "compaction_summary":
 			return item, false, true
 		case "reasoning":
 			// A cached WS turn may predate a settings change. Never leave
@@ -216,38 +223,38 @@ func collectOpenAIEncryptedContentDigestsForErrorRaw(payload []byte, errMessage 
 		return nil, false
 	}
 	candidateIDs := extractOpenAIInvalidEncryptedItemIDs(errMessage)
-	var targetItemIDs map[string]struct{}
-	if len(candidateIDs) > 0 {
-		targetItemIDs = make(map[string]struct{}, len(candidateIDs))
-		for _, id := range candidateIDs {
-			targetItemIDs[id] = struct{}{}
-		}
+	if len(candidateIDs) > 1 || !openAIEncryptedJSONUnambiguous(payload) {
+		return nil, false
+	}
+	var targetID string
+	if len(candidateIDs) == 1 {
+		targetID = candidateIDs[0]
 	}
 
 	var allDigests []string
-	var matchedDigests []string
-	seenAll := make(map[string]struct{})
-	seenMatched := make(map[string]struct{})
+	var matchedDigest string
+	matches := 0
+	counts := make(map[string]int)
 	appendItem := func(item gjson.Result) {
-		if !openAIEncryptedLineageItemType(item.Get("type").String()) {
-			return
+		matched := targetID != "" && item.Get("id").String() == targetID
+		if matched {
+			matches++
 		}
 		encrypted := item.Get("encrypted_content")
 		if encrypted.Type != gjson.String || encrypted.String() == "" {
 			return
 		}
 		digest := openAIEncryptedContentDigest(encrypted.String())
-		if _, dup := seenAll[digest]; !dup {
-			seenAll[digest] = struct{}{}
+		counts[digest]++
+		kind := item.Get("type").String()
+		if !openAIEncryptedLineageItemType(kind) {
+			return
+		}
+		if counts[digest] == 1 {
 			allDigests = append(allDigests, digest)
 		}
-		if len(targetItemIDs) > 0 {
-			if _, ok := targetItemIDs[strings.TrimSpace(item.Get("id").String())]; ok {
-				if _, dup := seenMatched[digest]; !dup {
-					seenMatched[digest] = struct{}{}
-					matchedDigests = append(matchedDigests, digest)
-				}
-			}
+		if matched && ((kind == "compaction" && strings.HasPrefix(targetID, "cmp_")) || (kind == "reasoning" && strings.HasPrefix(targetID, "rs_"))) {
+			matchedDigest = digest
 		}
 	}
 	if input.IsArray() {
@@ -258,14 +265,20 @@ func collectOpenAIEncryptedContentDigestsForErrorRaw(payload []byte, errMessage 
 	} else if input.IsObject() {
 		appendItem(input)
 	}
-	if len(matchedDigests) > 0 {
-		return matchedDigests, true
+	if matches > 1 {
+		return nil, false
+	}
+	if matchedDigest != "" {
+		if counts[matchedDigest] != 1 {
+			return nil, false
+		}
+		return []string{matchedDigest}, true
 	}
 	if len(allDigests) == 0 {
 		return nil, false
 	}
 	hasPreviousResponseID := strings.TrimSpace(gjson.Get(raw, "previous_response_id").String()) != ""
-	unambiguousSingle := len(allDigests) == 1 && len(targetItemIDs) == 0 && !hasPreviousResponseID
+	unambiguousSingle := len(allDigests) == 1 && counts[allDigests[0]] == 1 && targetID == "" && !hasPreviousResponseID
 	return allDigests, unambiguousSingle
 }
 
@@ -302,7 +315,7 @@ func collectOpenAIEncryptedContentDigestsRaw(payload []byte) []string {
 
 // stripOpenAIInvalidEncryptedContentItems 剥离 input 中摘要命中 invalid 的密文
 // 项。无状态回放连带删除已失效的推理 ID，其他请求仅剥
-// encrypted_content（连带 content:null 清理与空骨架删除）；压缩历史始终保留。
+// encrypted_content（连带 content:null 清理与空骨架删除）；压缩历史仅在上游明确点名且密文一致时剥离。
 // 返回被改写的项数。
 func stripOpenAIInvalidEncryptedContentItems(reqBody map[string]any, invalid map[string]struct{}, stripIDs ...bool) int {
 	stripReasoningID := len(stripIDs) > 0 && stripIDs[0]
@@ -330,7 +343,7 @@ func stripOpenAIInvalidEncryptedContentItems(reqBody map[string]any, invalid map
 		if _, hit := invalid[openAIEncryptedContentDigest(encrypted)]; !hit {
 			return item, false, true
 		}
-		return sanitizeOpenAIRecoveryInputItem(item, stripReasoningID)
+		return sanitizeOpenAIRecoveryInputItem(item, invalid, stripReasoningID)
 	}
 	switch input := inputValue.(type) {
 	case []any:
@@ -482,7 +495,7 @@ func stripOpenAIInvalidEncryptedContentFromReplayItems(items []json.RawMessage, 
 			next = append(next, item)
 			continue
 		}
-		nextItem, changed, keep := sanitizeOpenAIRecoveryInputItem(decoded, stripReasoningID)
+		nextItem, changed, keep := sanitizeOpenAIRecoveryInputItem(decoded, invalid, stripReasoningID)
 		if !changed {
 			next = append(next, item)
 			continue
@@ -508,7 +521,7 @@ func stripOpenAIInvalidEncryptedContentFromReplayItems(items []json.RawMessage, 
 // stripOpenAIInvalidEncryptedContentRaw 是 raw JSON 版剥离：先零成本探测，命中
 // 才解码改写重编码。返回改写后的 payload 与剥离项数；未命中时原样返回。
 func stripOpenAIInvalidEncryptedContentRaw(payload []byte, invalid map[string]struct{}, stripReasoningID bool) ([]byte, int, error) {
-	if !openAIRawPayloadHasInvalidEncryptedContent(payload, invalid) {
+	if !openAIRawPayloadHasInvalidEncryptedContent(payload, invalid) || !openAIEncryptedJSONUnambiguous(payload) {
 		return payload, 0, nil
 	}
 	var decoded map[string]any
@@ -569,6 +582,11 @@ func (s *OpenAIGatewayService) markOpenAIWSInvalidEncryptedContentLineageForAcco
 	if stateStore == nil {
 		return
 	}
+	// Without an account key the session namespace is reserved for proven
+	// rejections. Never mix ambiguous observations into that fallback.
+	if !shareAcrossThreads && (apiKeyID <= 0 || accountID <= 0) {
+		return
+	}
 	ttl := s.openAIWSSessionStickyTTL()
 	if shareAcrossThreads {
 		if acctKey := openAIWSAccountInvalidEncryptedLineageKey(apiKeyID, accountID); acctKey != "" {
@@ -579,6 +597,15 @@ func (s *OpenAIGatewayService) markOpenAIWSInvalidEncryptedContentLineageForAcco
 	if sessKey := openAIWSSessionInvalidEncryptedLineageKey(sessionHash, apiKeyID, accountID); sessKey != "" {
 		stateStore.MarkSessionInvalidEncryptedContent(groupID, sessKey, digests, ttl)
 	}
+}
+
+// Only targeted entries may rewrite history. When no account key can be
+// formed, confirmed rejections are instead isolated to this session.
+func (s *OpenAIGatewayService) confirmedEncryptedContentDigests(groupID int64, sessionHash string, apiKeyID, accountID int64) map[string]struct{} {
+	if apiKeyID > 0 && accountID > 0 {
+		sessionHash = ""
+	}
+	return s.invalidEncryptedContentDigestsForAccount(groupID, sessionHash, apiKeyID, accountID)
 }
 
 // invalidEncryptedContentDigestsForAccount 返回当前账号下本会话及同 API Key 已知失效的
@@ -628,55 +655,72 @@ func (s *OpenAIGatewayService) openAIWSLineageSessionHashFromContext(c *gin.Cont
 }
 
 // openAIWSInvalidEncryptedTurnTracker 跟踪单轮响应流里的 invalid_encrypted_content 报错。
-// 命中具体条目时直接写入账号级 lineage；泛化报错先暂存，若后续 response.failed 点出具体条目
-// 则只记该条目，否则在 turn 结束时通过 flush 回退写入会话级记录，避免把同请求里的其他正常密文写入会话级记录。
+// 等待终态再提交，成功则清空；点名拒绝优先于同轮的泛化错误。
 type openAIWSInvalidEncryptedTurnTracker struct {
-	svc               *OpenAIGatewayService
-	groupID           int64
-	sessionHash       string
-	apiKeyID          int64
-	accountID         int64
-	turn              int
-	logKey            string
-	payload           []byte
-	pendingUntargeted []string
-	markedTargeted    bool
+	svc            *OpenAIGatewayService
+	groupID        int64
+	sessionHash    string
+	apiKeyID       int64
+	accountID      int64
+	turn           int
+	logKey         string
+	payload        []byte
+	pending        []string
+	markedTargeted bool
 }
 
-func (t *openAIWSInvalidEncryptedTurnTracker) record(errMsg string) {
+// Generic multi-item failures are observations, not proof against any one
+// item. Keep those candidates thread-local and out of automatic stripping.
+func openAIEncryptedLineageEvidence(payload, rejection []byte) ([]string, bool) {
+	if digests := openAIRejectedEncryptedDigests(payload, rejection); len(digests) > 0 {
+		return digests, true
+	}
+	code, message := openAIEncryptedRejectionFields(rejection)
+	if code == "" && len(rejection) <= 65536 && openAIEncryptedJSONUnambiguous(rejection) {
+		root := gjson.ParseBytes(rejection)
+		e := root.Get("error")
+		if !root.Get("response").Exists() && !root.Get("code").Exists() && !root.Get("message").Exists() &&
+			e.Get("type").String() == "invalid_request_error" && e.Get("code").Type == gjson.Null && e.Get("param").Type == gjson.Null {
+			digests := openAINamedEncryptedDigests(payload, e.Get("message").String())
+			return digests, len(digests) > 0
+		}
+	}
+	if code != "invalid_encrypted_content" || strings.TrimSuffix(message, ".") != "The encrypted content could not be verified" {
+		return nil, false
+	}
+	digests, _ := collectOpenAIEncryptedContentDigestsForErrorRaw(payload, message)
+	return digests, false
+}
+
+func (t *openAIWSInvalidEncryptedTurnTracker) record(rejection []byte) {
 	if t == nil || t.markedTargeted {
 		return
 	}
-	digests, targeted := collectOpenAIEncryptedContentDigestsForErrorRaw(t.payload, errMsg)
+	digests, targeted := openAIEncryptedLineageEvidence(t.payload, rejection)
 	if len(digests) == 0 {
 		return
 	}
-	if targeted {
-		t.svc.markOpenAIWSInvalidEncryptedContentLineageForAccount(
-			t.groupID, t.sessionHash, t.apiKeyID, t.accountID, digests, true,
-		)
-		t.markedTargeted = true
-		t.pendingUntargeted = nil
-		logOpenAIWSModeInfo("%s account_id=%d turn=%d digests=%d targeted=true", t.logKey, t.accountID, t.turn, len(digests))
-	} else if len(t.pendingUntargeted) == 0 {
-		t.pendingUntargeted = digests
+	if targeted || len(t.pending) == 0 {
+		t.markedTargeted = targeted
+		t.pending = digests
 	}
 }
 
 func (t *openAIWSInvalidEncryptedTurnTracker) clearPending() {
 	if t != nil {
-		t.pendingUntargeted = nil
+		t.pending = nil
+		t.markedTargeted = false
 	}
 }
 
 func (t *openAIWSInvalidEncryptedTurnTracker) flush() {
-	if t == nil || t.markedTargeted || len(t.pendingUntargeted) == 0 {
+	if t == nil || len(t.pending) == 0 {
 		return
 	}
 	t.svc.markOpenAIWSInvalidEncryptedContentLineageForAccount(
-		t.groupID, t.sessionHash, t.apiKeyID, t.accountID, t.pendingUntargeted, false,
+		t.groupID, t.sessionHash, t.apiKeyID, t.accountID, t.pending, t.markedTargeted,
 	)
-	logOpenAIWSModeInfo("%s account_id=%d turn=%d digests=%d targeted=false", t.logKey, t.accountID, t.turn, len(t.pendingUntargeted))
+	logOpenAIWSModeInfo("%s account_id=%d turn=%d digests=%d targeted=%v", t.logKey, t.accountID, t.turn, len(t.pending), t.markedTargeted)
 }
 
 // markOpenAIWSInvalidEncryptedContentLineageFromPayload 在上游以
@@ -689,12 +733,7 @@ func (s *OpenAIGatewayService) markOpenAIWSInvalidEncryptedContentLineageFromPay
 	turn int,
 	rejection []byte,
 ) {
-	digests := openAIRejectedEncryptedDigests(payload, rejection)
-	targeted := len(digests) > 0
-	if !targeted {
-		_, errMessage := openAIEncryptedRejectionFields(rejection)
-		digests, targeted = collectOpenAIEncryptedContentDigestsForErrorRaw(payload, errMessage)
-	}
+	digests, targeted := openAIEncryptedLineageEvidence(payload, rejection)
 	if len(digests) == 0 {
 		return
 	}

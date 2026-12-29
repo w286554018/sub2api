@@ -598,11 +598,6 @@ func (s *BillingService) initFallbackPricing() {
 		OutputPricePerToken:    7.5e-6,
 		CacheReadPricePerToken: 0.075e-6,
 	}, 1.8)
-	s.fallbackPrices["gemini-4-neon"] = pricingWithPriorityMultiplier(&ModelPricing{
-		InputPricePerToken:     3e-6,
-		OutputPricePerToken:    15e-6,
-		CacheReadPricePerToken: 0.15e-6,
-	}, 1.8)
 	s.fallbackPrices["gemini-3.5-flash-lite"] = pricingWithPriorityMultiplier(&ModelPricing{
 		InputPricePerToken:     0.3e-6,
 		OutputPricePerToken:    2.5e-6,
@@ -1504,12 +1499,13 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	if strings.Contains(modelLower, "gemini-3.8-flash") || strings.Contains(modelLower, "gemini-3-8-flash") {
 		return s.fallbackPrices["gemini-3.8-flash"]
 	}
-	geminiModel := normalizeGeminiThinkingTierAlias(lastSegment(strings.TrimSpace(modelLower)))
+	name := lastSegment(strings.TrimSpace(modelLower))
+	geminiModel := normalizeGeminiThinkingTierAlias(name)
 	if base := geminiRoutePriceModel(geminiModel); base != "" {
 		geminiModel = base
 	}
 	switch geminiModel {
-	case "gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-3.5-flash-lite":
+	case "gemini-4-carbon", "gemini-4-neon", "gemini-4-neon-cyber-permissive", "gemini-helium", "gemini-3.5-flash-lite":
 		return s.fallbackPrices[geminiModel]
 	}
 	// Cyber 变体按独立条目匹配，须先于 "gemini-4-argon" 判断。
@@ -1524,8 +1520,8 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 	// Only known names/tiers inherit these cards; future models must not be
 	// silently billed at a different model's price.
-	switch name := normalizeGeminiThinkingTierAlias(lastSegment(strings.TrimSpace(modelLower))); name {
-	case "gemini-4-neon", "gemini-4-neon-cyber-permissive", "qwen4-max", "qwen4-max-preview":
+	switch name {
+	case "qwen4-max", "qwen4-max-preview":
 		return s.fallbackPrices[name]
 	case "qwen4_max":
 		return s.fallbackPrices["qwen4-max"]

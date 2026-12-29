@@ -103,7 +103,7 @@ func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafast(t *testing.T) {
 	require.False(t, got.Group.ForceOpenAIFast)
 }
 
-func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafast(t *testing.T) {
+func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafastWithoutOAuthRestrictions(t *testing.T) {
 	ctx := context.Background()
 	suffix := time.Now().UnixNano()
 	group := mustCreateGroup(t, integrationEntClient, &service.Group{
@@ -133,5 +133,7 @@ func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafast(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.Group)
 	require.True(t, got.Group.ForceOpenAIUltrafast)
+	require.False(t, got.Group.ForceOpenAIUltrafastOAuthOnly)
+	require.False(t, got.Group.ForceOpenAIFastOAuthOnly)
 	require.False(t, got.Group.ForceOpenAIFast)
 }

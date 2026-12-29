@@ -85,7 +85,7 @@ func TestOAuth429ImmediateWithoutQualityOpsBehaviorOracle(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &enabled))
 	_, err = ops.SaveOAuthAutoConfig(ctx, enabled)
 	require.NoError(t, err)
-	tests := service.NewAccountTestService(repo, nil, nil, nil, nil, upstream, runtime, nil)
+	tests := service.NewAccountTestService(repo, nil, nil, nil, nil, nil, upstream, runtime, nil)
 	factory := reflect.ValueOf(service.ProvideScheduledTestRunnerService)
 	// Bind the fixture's dependencies by type so the old provider and the
 	// current provider (with leader-lock and DB inputs) use the same oracle.

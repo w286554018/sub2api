@@ -274,8 +274,17 @@ func TestAntigravityChatInputAudioImageGenerationGate(t *testing.T) {
 		t.Run(fmt.Sprintf("allow_images=%t", allowImages), func(t *testing.T) {
 			body := []byte(`{"model":"gemini-3.8-flash","reasoning_effort":"medium","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"YXVkaW8=","format":"wav"}}]}]}`)
 			ginContext, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
-			withGeminiImageGateAPIKey(ginContext, &Group{ID: 20, Platform: PlatformAntigravity, AllowImageGeneration: allowImages})
-			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			// Keep the default key policy so audio isn't independently blocked by the context limit.
+			ginContext.Set("api_key", &APIKey{
+				ID: 1, AllowLongContext: true,
+				Group: &Group{ID: 20, Platform: PlatformAntigravity, AllowImageGeneration: allowImages},
+			})
+			const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+			response := antigravityCompatSuccessResponse()
+			response.Body = io.NopCloser(strings.NewReader(
+				`data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"` + png + `"}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3}}}` + "\n\n",
+			))
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{response}}
 			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
 			account := newAntigravityCompatAccount(AccountTypeOAuth)
 			account.Credentials["model_mapping"] = map[string]any{
@@ -294,6 +303,7 @@ func TestAntigravityChatInputAudioImageGenerationGate(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, recorder.Code)
 			require.Len(t, upstream.requestBodies, 1)
+			require.Contains(t, gjson.Get(recorder.Body.String(), "choices.0.message.content").String(), "data:image/png;base64,"+png)
 			require.Equal(t, "gemini-3-pro-image", gjson.GetBytes(upstream.requestBodies[0], "model").String())
 			require.Contains(t, string(upstream.requestBodies[0]), `"mimeType":"audio/wav"`)
 			require.Contains(t, string(upstream.requestBodies[0]), `"data":"YXVkaW8="`)

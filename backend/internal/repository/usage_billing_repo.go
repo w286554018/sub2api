@@ -53,28 +53,12 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 	if !applied {
 		return result, nil
 	}
-	var queuedID int64
-	if r.balanceMergeEnabled(cmd.UserID) && canQueueBalance(cmd, nil) {
-		queuedID, err = enqueueBalanceSettlement(ctx, tx, cmd)
-		result.BalanceQueued = queuedID != 0
-		if err != nil {
-			return nil, err
-		}
-	}
+	// Legacy commands have no durable usage snapshot and must debit directly.
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
 		return nil, err
 	}
-	if err := writeUsageBillingQuote(ctx, tx, cmd, result.BalanceQueued, decimal.Zero); err != nil {
+	if err := insertUsageBillingQuote(ctx, tx, cmd); err != nil {
 		return nil, err
-	}
-	if result.BalanceQueued {
-		// Last statement: keep stripe contention outside the usage/index writes.
-		if _, err = tx.ExecContext(ctx, `INSERT INTO billing_balance_pending AS p(user_id,stripe,amount_usd,event_count)
-            SELECT user_id,id%128,amount_usd,1 FROM billing_balance_settlements WHERE id=$1
-            ON CONFLICT(user_id,stripe) DO UPDATE SET
-            amount_usd=p.amount_usd+EXCLUDED.amount_usd,event_count=p.event_count+1`, queuedID); err != nil {
-			return nil, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

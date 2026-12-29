@@ -81,7 +81,11 @@ func TestStripOpenAIInvalidEncryptedContentItems(t *testing.T) {
 				{"type": "compaction", "id": "cmp_good", "encrypted_content": "fresh-cipher"},
 			},
 		}
-		stripped := stripOpenAIInvalidEncryptedContentItems(reqBody, invalid)
+		require.Zero(t, stripOpenAIInvalidEncryptedContentItems(reqBody, invalid, false), "a stale digest alone cannot remove compaction")
+		body, err := json.Marshal(reqBody)
+		require.NoError(t, err)
+		digests := openAIRejectedEncryptedDigests(body, []byte(`{"error":{"code":"invalid_encrypted_content","message":"The encrypted content for item cmp_bad could not be verified."}}`))
+		stripped := stripOpenAIInvalidEncryptedContentItems(reqBody, openAIEncryptedDigestSet(digests), false)
 		require.Equal(t, 1, stripped)
 		input, ok := reqBody["input"].([]map[string]any)
 		require.True(t, ok)
@@ -184,6 +188,11 @@ func TestInvalidEncryptedContentAccountAndSessionIsolation(t *testing.T) {
 	svc.markOpenAIWSInvalidEncryptedContentLineageForAccount(9, "first", 21, 501, []string{"shared"}, true)
 	require.Equal(t, map[string]struct{}{"existing": {}, "local": {}, "shared": {}}, svc.invalidEncryptedContentDigestsForAccount(9, "first", 21, 501))
 	require.Equal(t, map[string]struct{}{"shared": {}}, svc.invalidEncryptedContentDigestsForAccount(9, "second", 21, 501))
+	require.Equal(t, map[string]struct{}{"shared": {}}, svc.confirmedEncryptedContentDigests(9, "first", 21, 501))
+	svc.markOpenAIWSInvalidEncryptedContentLineageForAccount(9, "first", 0, 501, []string{"ambiguous"}, false)
+	svc.markOpenAIWSInvalidEncryptedContentLineageForAccount(9, "first", 0, 501, []string{"confirmed"}, true)
+	require.Equal(t, map[string]struct{}{"confirmed": {}}, svc.confirmedEncryptedContentDigests(9, "first", 0, 501))
+	require.Empty(t, svc.confirmedEncryptedContentDigests(9, "second", 0, 501))
 	require.Empty(t, svc.invalidEncryptedContentDigestsForAccount(9, "first", 22, 501))
 	require.Empty(t, svc.invalidEncryptedContentDigestsForAccount(9, "first", 21, 502))
 	require.Empty(t, svc.invalidEncryptedContentDigestsForAccount(10, "first", 21, 501))

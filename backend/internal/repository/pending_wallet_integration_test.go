@@ -21,7 +21,7 @@ func TestPendingWalletSpendingAndDeletion(t *testing.T) {
 	repo.EnableBalanceMerge(service.BalanceMergeScope{Users: map[int64]bool{cmd.UserID: true}})
 	cmd.BalanceCost, cmd.APIKeyQuotaCost, usage.ActualCost = 90, 0, 90
 	cmd.QuotedActualCost = &cmd.BalanceCost
-	got, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	got, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	require.True(t, got.Result.BalanceQueued)
 	_, err = repo.db.ExecContext(ctx, "UPDATE billing_balance_settlements SET attempts=2, available_at=now()+interval '1 hour'")
@@ -81,7 +81,7 @@ func TestPendingWalletEmptyListScanRecovers(t *testing.T) {
 	repo, cmd, usage, _ := durableBillingFixture(t)
 	cmd.QuotedActualCost = &cmd.BalanceCost
 	repo.EnableBalanceMerge(service.BalanceMergeScope{Users: map[int64]bool{cmd.UserID: true}})
-	_, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	_, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	fresh := &scanTimeoutWallet{usageBillingRepository: &usageBillingRepository{db: repo.db}}
 	cache := &service.BillingCacheService{}
@@ -111,7 +111,7 @@ func TestPendingWalletCreditCrossingsAndCap(t *testing.T) {
 	cmd.QuotedActualCost = &cmd.BalanceCost
 	for _, id := range []string{"one", "two"} {
 		cmd.RequestID, usage.RequestID = id, id
-		_, err = repo.ApplyUsage(ctx, &cmd, &usage)
+		_, err = deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, err)
 	}
 	for range 2 {
@@ -132,7 +132,7 @@ func TestPendingWalletCreditCrossingsAndCap(t *testing.T) {
 	require.NoError(t, err)
 	for _, id := range []string{"three", "four", "five"} {
 		cmd.RequestID, usage.RequestID = id, id
-		_, err = repo.ApplyUsage(ctx, &cmd, &usage)
+		_, err = deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, err)
 	}
 	batch, err := repo.FlushBalanceSettlements(ctx)

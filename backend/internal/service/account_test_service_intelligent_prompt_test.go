@@ -170,8 +170,11 @@ func TestAccountTestService_AntigravityUsesConfiguredPromptAndPracticalOutputLim
 			err := svc.TestAccountConnection(c, account.ID, model, intelligentPromptRegressionText, AccountTestModeDefault)
 
 			require.NoError(t, err)
-			require.Contains(t, string(upstream.lastBody), intelligentPromptRegressionText)
-			require.Greater(t, gjson.GetBytes(upstream.lastBody, "request.generationConfig.maxOutputTokens").Int(), int64(1))
+			require.NotNil(t, upstream.lastReq)
+			body, err := readUpstreamRequestBody(upstream.lastReq)
+			require.NoError(t, err)
+			require.Contains(t, string(body), intelligentPromptRegressionText)
+			require.Greater(t, gjson.GetBytes(body, "request.generationConfig.maxOutputTokens").Int(), int64(1))
 		})
 	}
 }

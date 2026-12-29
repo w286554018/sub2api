@@ -751,6 +751,7 @@ func TestOpenAIGatewayService_Forward_HTTPInvalidEncryptedTargetedAndMultiItemFa
 	account := &Account{
 		ID:          605,
 		Name:        "openai-http-lineage",
+		GroupIDs:    []int64{groupID},
 		Platform:    PlatformOpenAI,
 		Type:        AccountTypeAPIKey,
 		Concurrency: 2,
@@ -762,7 +763,7 @@ func TestOpenAIGatewayService_Forward_HTTPInvalidEncryptedTargetedAndMultiItemFa
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
 	req.Header.Set("session-id", "http-sess-1")
 	c.Request = req
-	c.Set("api_key", &APIKey{ID: 21, GroupID: &groupID})
+	c.Set("api_key", &APIKey{ID: 21, GroupID: &groupID, AllowLongContext: true})
 	SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 
 	body := []byte(`{"model":"gpt-5","stream":false,"input":[` +
@@ -784,7 +785,8 @@ func TestOpenAIGatewayService_Forward_HTTPInvalidEncryptedTargetedAndMultiItemFa
 
 	attempt3Input := gjson.GetBytes(upstream.bodies[2], "input").Array()
 	require.Len(t, attempt3Input, 2)
-	require.Empty(t, attempt3Input[0].Get("encrypted_content").String())
+	require.Equal(t, "enc-http-rs", attempt3Input[0].Get("encrypted_content").String())
+	require.JSONEq(t, attempt2Input[1].Raw, attempt3Input[0].Raw)
 	require.Equal(t, "user", attempt3Input[1].Get("role").String())
 
 	acctDigests := svc.invalidEncryptedContentDigestsForAccount(groupID, "another-thread", 21, account.ID)

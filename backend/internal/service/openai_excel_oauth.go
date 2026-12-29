@@ -398,6 +398,14 @@ func (s *OpenAIGatewayService) getExcelBPSAccessToken(ctx context.Context, accou
 		return token, err
 	}
 	if s.excelOAuthReauth == nil {
+		// A standalone gateway can use a saved Excel grant, but must not
+		// route that grant through native OpenAI token refresh.
+		if account != nil && account.Type == AccountTypeBPSOAuth {
+			if err := validateBPSOAuthCredentials(account.Platform, account.Type, account.Credentials); err != nil {
+				return "", err
+			}
+			return s.getExcelBPSAccessTokenReadOnly(ctx, account)
+		}
 		// Pure gateway embedders retain the pre-existing explicitly supplied path.
 		token, _, err := s.GetAccessToken(ctx, account)
 		return token, err

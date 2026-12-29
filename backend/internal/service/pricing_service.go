@@ -1639,7 +1639,7 @@ func normalizeGeminiThinkingTierAlias(model string) string {
 	}
 	for _, baseModel := range []string{
 		"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash",
-		"gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen",
+		"gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon",
 		"gemini-helium", "gemini-4-helium",
 	} {
 		for _, tier := range geminiThinkingTierSuffixes {

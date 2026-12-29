@@ -126,7 +126,7 @@ func TestImageReceiptRecoveryWinsBeforeForegroundApply(t *testing.T) {
 		nil, nil, pricing, nil, cache, imageRecoveryTransport{target: target, client: upstream.Client()},
 		nil, nil, nil, service.NewModelPricingResolver(nil, pricing), nil, nil, nil, nil)
 	h := handler.NewOpenAIGatewayHandler(gateway, service.NewConcurrencyService(nil), cache,
-		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
+		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, nil, cfg)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations",

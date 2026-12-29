@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ const (
 	streamReadFailoverDelta   = `data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n"
 )
 
+// A stream error alone does not prove the peer reset the submitted request.
+var errStreamReadGenericHTTP2 = errors.New("stream error: stream ID 5; INTERNAL_ERROR")
 var errStreamReadFailoverHTTP2 = errors.New("stream error: stream ID 5; INTERNAL_ERROR; received from peer")
 
 func newStreamReadFailoverContext(ctx context.Context, path string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -112,7 +115,7 @@ func TestCompatReadErrorFailoverKeepsTempUnschedRuleScope(t *testing.T) {
 				svc.cfg = &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}
 				account := streamFailedTempUnschedAccount(PlatformOpenAI, streamFailedTempUnschedRule(http.StatusBadGateway, OpenAIUpstreamHTTP2StreamErrorCode, scope))
 				c, _ := newStreamReadFailoverContext(context.Background(), "/v1/messages")
-				resp := newStreamReadFailoverResponse(&errTailReader{data: []byte(streamReadFailoverCreated), err: errStreamReadFailoverHTTP2})
+				resp := newStreamReadFailoverResponse(&errTailReader{data: []byte(streamReadFailoverCreated), err: errStreamReadGenericHTTP2})
 
 				_, err := handle(svc, resp, c, account, "client-model", "billing-model", "gpt-5.4", time.Now())
 
@@ -203,13 +206,14 @@ func TestResponsesStreamReadErrorAfterOutputIsRecorded(t *testing.T) {
 		{"passthrough", true, streamReadFailoverDelta},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := func(ctx context.Context) (*gin.Context, *httptest.ResponseRecorder, error) {
+			run := func(ctx context.Context, cause error) (*gin.Context, *httptest.ResponseRecorder, error) {
 				c, rec := newStreamReadFailoverContext(ctx, "/v1/responses")
 				svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}}
-				resp := newStreamReadFailoverResponse(&errTailReader{data: []byte(streamReadFailoverDelta), err: errStreamReadFailoverHTTP2})
+				resp := newStreamReadFailoverResponse(&errTailReader{data: []byte(streamReadFailoverDelta), err: cause})
 				account := &Account{ID: 7, Name: "acc", Platform: PlatformOpenAI}
 				var err error
 				if tc.passthrough {
+					c.Set("openai_passthrough", true)
 					_, err = svc.handleStreamingResponsePassthrough(ctx, resp, c, account, time.Now(), "gpt-5.4", "gpt-5.4")
 				} else {
 					_, err = svc.handleStreamingResponse(ctx, resp, c, account, time.Now(), "gpt-5.4", "gpt-5.4")
@@ -217,8 +221,8 @@ func TestResponsesStreamReadErrorAfterOutputIsRecorded(t *testing.T) {
 				return c, rec, err
 			}
 
-			c, rec, err := run(context.Background())
-			require.ErrorIs(t, err, errStreamReadFailoverHTTP2)
+			c, rec, err := run(context.Background(), errStreamReadGenericHTTP2)
+			require.ErrorIs(t, err, errStreamReadGenericHTTP2)
 			require.Equal(t, tc.wantBody, rec.Body.String(), "client bytes must not change")
 			events := streamReadFailoverEvents(c)
 			require.Len(t, events, 1)
@@ -227,9 +231,32 @@ func TestResponsesStreamReadErrorAfterOutputIsRecorded(t *testing.T) {
 			require.Equal(t, "upstream-rid", events[0].UpstreamRequestID)
 			require.Contains(t, events[0].Message, "INTERNAL_ERROR")
 
+			c, rec, err = run(context.Background(), errStreamReadFailoverHTTP2)
+			require.ErrorIs(t, err, errStreamReadFailoverHTTP2)
+			var failoverErr *UpstreamFailoverError
+			require.NotErrorAs(t, err, &failoverErr)
+			body := rec.Body.String()
+			prefix, terminal, found := strings.Cut(body, "\n\nevent: response.failed\ndata: ")
+			require.True(t, found)
+			require.Equal(t, streamReadFailoverDelta, prefix)
+			require.True(t, gjson.Valid(terminal), "expected a single terminal event")
+			require.Equal(t, "response.failed", gjson.Get(terminal, "type").String())
+			require.Equal(t, OpenAIUpstreamHTTP2StreamErrorCode, gjson.Get(terminal, "response.error.code").String())
+			require.Contains(t, gjson.Get(terminal, "response.error.message").String(), "Do not automatically retry")
+			require.NotContains(t, body, "stream ID")
+			marked, ok := GetOpsStreamError(c)
+			require.True(t, ok)
+			require.NotNil(t, marked.TransportFailure)
+			require.Equal(t, "INTERNAL_ERROR", marked.TransportFailure.ResetReason)
+			events = streamReadFailoverEvents(c)
+			require.Len(t, events, 1)
+			require.Equal(t, "transport_error", events[0].Kind)
+			require.Equal(t, tc.passthrough, events[0].Passthrough)
+			require.Equal(t, "upstream-rid", events[0].UpstreamRequestID)
+
 			canceled, cancel := context.WithCancel(context.Background())
 			cancel()
-			c, _, err = run(canceled)
+			c, _, err = run(canceled, errStreamReadFailoverHTTP2)
 			require.Error(t, err)
 			require.Empty(t, streamReadFailoverEvents(c), "client cancellation is not an upstream failure")
 		})

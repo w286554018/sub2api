@@ -21,6 +21,7 @@ func (s *AccountRepoSuite) compositeRoutingGateway() (*service.GatewayService, *
 		s.repo, groups, nil, nil, nil, nil, nil, nil,
 		&config.Config{RunMode: config.RunModeStandard}, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, // Kiro stores, session limits, RPM
 		nil, nil, nil, nil, nil, resolver, nil, nil,
 	)
 	return gateway, resolver

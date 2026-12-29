@@ -248,13 +248,22 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	// generic 调度器共用同一谓词（ctx 携带候选池且无 resolved 平台）；非池请求
 	// poolDenials 恒为空、attempt 策略与委派分支不生效，整条路径零变化。
 	isPoolRequest := service.GenericCompositePoolActive(requestCtx)
-	if isPoolRequest {
-		// 续链只能由 OpenAI 兼容族归属账号服务（路由层已把这类请求收窄后交 OpenAI
-		// handler）；到达这里说明候选池无法承接，明确拒绝而不是静默丢弃上下文。
-		if strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String()) != "" {
-			h.responsesStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error",
-				"previous_response_id is not supported for this composite model; resend the full conversation without previous_response_id", streamStarted)
+	previousID := strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
+	if previousID != "" && (isPoolRequest || groupPlatform == service.PlatformGemini) {
+		// Validate the caller before acquiring an account slot. Only histories
+		// pinned to a Gemini account can be routed through a mixed pool.
+		ownerID, stateErr := h.GeminiResponsesContinuationOwner(c, previousID)
+		if stateErr != nil || (isPoolRequest && ownerID <= 0) {
+			status, code := http.StatusBadRequest, "invalid_request_error"
+			if stateErr != nil && !errors.Is(stateErr, service.ErrGeminiResponsesStateNotFound) {
+				status, code = http.StatusServiceUnavailable, "api_error"
+			}
+			h.responsesStreamingAwareError(c, status, code, "previous_response_id is unavailable for this caller or account", streamStarted)
 			return
+		}
+		if ownerID > 0 {
+			requestCtx = service.WithGeminiResponsesContinuation(requestCtx, ownerID)
+			c.Request = c.Request.WithContext(requestCtx)
 		}
 	}
 	if h.rejectGatewayCyberSessionBlocked(c, apiKey, body, reqModel, cyberBlockFormatResponses) {
@@ -343,9 +352,9 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		schedAPIKey, requestCtx, schedChannelMapping, schedReqModel, isPoolRequest, poolDenials, switchedGroup = h.syncSelectionEffectiveGroup(
 			c, apiKey, schedAPIKey, requestCtx, schedChannelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
 		if switchedGroup && compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) {
-			// 跨组降级进入 composite 组（单目标或账号池）前从未做过 previous_response_id 租户校验，
-			// 绝不允许把未校验的 previous_response_id 委派到共享 OpenAI 账号。
-			if strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String()) != "" {
+			// 跨组降级不能把原组的续链授权转交给新的 composite 组，
+			// 即使已校验原账号也不能委派到共享 OpenAI 账号。
+			if previousID != "" {
 				releaseCompositePoolSelection(selection)
 				h.gatewayService.ReleaseAccountSession(context.Background(), account, selectionSessionHash)
 				if streamStarted {
@@ -403,10 +412,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		// composite 账号池 per-attempt 平台策略：对实际选中平台补做 user×platform
 		// 配额预检与渠道映射/限制（准入 CheckBillingEligibility 时池没有 resolved
 		// 平台、这两个维度被跳过；不得只后扣不预检）。检查为纯读，不写 RPM/计数，
-		// 放在槽位获取前：deny 不占并发槽。generic Responses 循环无
-		// previous_response_id，无 pinned 分支；deny 记入 poolDenials 后按 masked
-		// 候选池整平台重选，候选全部被业务限制时按原语义终止，不误报 model
-		// unsupported。
+		// deny 后按 masked 候选池整平台重选。Gemini 续链仍受 requestCtx 中的
+		// 原账号限制，不能通过重选将会话历史转交给其他账号。
 		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: requestCtx, Mapping: schedChannelMapping}
 		isPoolAttempt := false
 		if isPoolRequest && compositePoolAttemptPolicyApplies(c, schedAPIKey) {

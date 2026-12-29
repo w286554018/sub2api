@@ -39,7 +39,7 @@ func TestBillingLockTimeoutLeakRegression(t *testing.T) {
 				cmd, usage := cmd0, usage0
 				cmd.RequestID = fmt.Sprintf("lock-timeout-%d", i)
 				usage.RequestID = cmd.RequestID
-				_, errs[i] = repo.ApplyUsage(ctx, &cmd, &usage)
+				_, errs[i] = deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 			}()
 		}
 		close(start)
@@ -125,7 +125,7 @@ func TestBillingLockTimeoutLeakRegression(t *testing.T) {
 		// A new request can still enqueue under the hot lock and make
 		// progress in its own transaction while the first batch backs off.
 		cmd.RequestID, usage.RequestID = "next-batch", "next-batch"
-		got, err := repo.ApplyUsage(ctx, &cmd, &usage)
+		got, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, err)
 		require.True(t, got.Result.BalanceQueued)
 		require.NoError(t, holder.Rollback())

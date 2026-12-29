@@ -1277,7 +1277,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return lineageSessionHash
 	}
 	if stateStore := s.getOpenAIWSStateStore(); !s.openAILegacyCompatibility() && !openAIAgentRecoveryPreservesHistory(ctx) && stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
-		if invalidDigests := s.invalidEncryptedContentDigestsForAccount(lineageGroupID, resolveLineageSessionHash(), apiKeyID, account.ID); len(invalidDigests) > 0 {
+		if invalidDigests := s.confirmedEncryptedContentDigests(lineageGroupID, resolveLineageSessionHash(), apiKeyID, account.ID); len(invalidDigests) > 0 {
 			strippedBody, strippedCount := s.stripSessionInvalidEncryptedContentLogged(
 				body, invalidDigests, preserveReasoningID, "invalid_encrypted_lineage_strip", account.ID, 0,
 			)
@@ -1699,17 +1699,27 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		requestView, reqBody = newOpenAIRequestView(body), nil
 	}
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
-	// HTTP 400 and pre-output SSE rejection share one same-account retry.
+	// A second retry is only safe for two distinct, explicitly rejected
+	// compactions on consecutive HTTP 400s. Never widen an SSE retry.
+	var firstRejectedCompaction string
 	recoverInvalidEncryptedContentHTTP := func(resp *http.Response, rejection []byte) (bool, error) {
-		if s.openAILegacyCompatibility() || isControlledExperiment(ctx) || openAIAgentRecoveryPreservesHistory(ctx) || httpInvalidEncryptedContentRetryTried || ctx.Err() != nil ||
+		if s.openAILegacyCompatibility() || isControlledExperiment(ctx) || openAIAgentRecoveryPreservesHistory(ctx) || filteredRetry || ctx.Err() != nil ||
 			(c != nil && c.Request != nil && c.Request.Context().Err() != nil) || openAIStreamClientOutputStarted(c, false) {
+			return false, nil
+		}
+		digests := openAIRejectedEncryptedDigests(body, rejection)
+		namedCompaction := resp.StatusCode == http.StatusBadRequest && len(digests) == 2 && strings.HasPrefix(digests[1], "cmp:")
+		if httpInvalidEncryptedContentRetryTried && (!namedCompaction || nativeHTTPAttempts != 2 || firstRejectedCompaction == "" || firstRejectedCompaction == digests[0]) {
+			return false, nil
+		}
+		if len(digests) == 0 {
 			return false, nil
 		}
 		decoded, decodeErr := ensureReqBody()
 		if decodeErr != nil {
 			return false, decodeErr
 		}
-		if stripOpenAIInvalidEncryptedContentItems(decoded, openAIEncryptedDigestSet(openAIRejectedEncryptedDigests(body, rejection)), preserveReasoningID) == 0 {
+		if stripOpenAIInvalidEncryptedContentItems(decoded, openAIEncryptedDigestSet(digests), preserveReasoningID) == 0 {
 			return false, nil
 		}
 		retryBody, marshalErr := marshalOpenAIForwardBody(decoded, len(body))
@@ -1719,6 +1729,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		body = retryBody
 		requestView = newOpenAIRequestView(body)
 		reqBody = nil
+		if namedCompaction && nativeHTTPAttempts == 1 {
+			firstRejectedCompaction = digests[0]
+		}
 		httpInvalidEncryptedContentRetryTried = true
 		rejectedFieldRetryState.remember(body)
 		if resp.Body != nil {
@@ -1916,13 +1929,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				return nil, failure
 			}
 			if resp.StatusCode == http.StatusBadRequest && isOpenAIInvalidEncryptedContentError(upstreamCode, extractUpstreamErrorMessage(respBody)) {
+				if !errorBodyComplete {
+					return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
+				}
 				markInvalidEncryptedContentLineage("http", body, respBody)
 				if retry, retryErr := recoverInvalidEncryptedContentHTTP(resp, respBody); retryErr != nil {
 					return nil, retryErr
 				} else if retry {
 					continue
 				}
-				if filteredRetry || !errorBodyComplete {
+				if filteredRetry {
 					return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
 				}
 				if next, clean, changed := s.prepareOpenAI400HistoryRecovery(ctx, c, account, body, nativeHTTPAttempts); changed {

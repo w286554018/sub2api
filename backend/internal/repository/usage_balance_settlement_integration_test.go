@@ -46,7 +46,7 @@ func TestBalanceSettlementHotWallet(t *testing.T) {
 			c, u := cmd, usage
 			c.RequestID = fmt.Sprintf("hot-%d", i)
 			u.RequestID = c.RequestID
-			got, e := repo.ApplyUsage(writeCtx, &c, &u)
+			got, e := deliverIntegrationUsage(writeCtx, repo, &c, &u)
 			if e == nil && (!got.Result.BalanceQueued || !got.Result.Applied || got.Result.NewBalance != nil) {
 				e = fmt.Errorf("expected a queued debit for request %d", i)
 			}
@@ -72,7 +72,7 @@ func TestBalanceSettlementHotWallet(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 96.79999968, available, 1e-10)
 	cmd.RequestID, usage.RequestID = "hot-0", "hot-0"
-	replay, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	replay, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	require.False(t, replay.Result.Applied)
 	other := &usageBillingRepository{db: db}
@@ -108,7 +108,7 @@ func TestBalanceSettlementRollbackAndPoisonIsolation(t *testing.T) {
 	cmd.QuotedActualCost = &cmd.BalanceCost
 	cmd.PlatformQuotaCost, cmd.PlatformQuotaPlatform = 1, "openai"
 	// Missing event timestamp fails after the intent and API key increment.
-	_, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	_, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.ErrorIs(t, err, service.ErrUsageBillingRequestConflict)
 	var n int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM billing_balance_settlements").Scan(&n))
@@ -119,7 +119,7 @@ func TestBalanceSettlementRollbackAndPoisonIsolation(t *testing.T) {
 	require.NoError(t, err)
 	for _, id := range []string{"good", "bad", "another"} {
 		cmd.RequestID, usage.RequestID = id, id
-		got, e := repo.ApplyUsage(ctx, &cmd, &usage)
+		got, e := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, e)
 		require.True(t, got.Result.BalanceQueued && got.Result.PlatformQuotaApplied)
 	}
@@ -160,7 +160,7 @@ func TestBalanceSettlementWorkerWiringAndCredit(t *testing.T) {
 	repo, cmd, usage, _ := durableBillingFixture(t)
 	db := repo.db
 	cmd.QuotedActualCost = &cmd.BalanceCost
-	got, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	got, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	require.False(t, got.Result.BalanceQueued)
 	require.Equal(t, 99.0, *got.Result.NewBalance)
@@ -173,15 +173,13 @@ func TestBalanceSettlementWorkerWiringAndCredit(t *testing.T) {
 	require.NoError(t, err)
 	cfg := &config.Config{}
 	cfg.Billing.BalanceMergeSettlementEnabled = true
-	lanes := service.NewUsageBillingLaneCombiner(repo)
-	defer lanes.Stop()
-	billing := service.ProvideUsageBillingRepository(lanes)
+	billing := service.ProvideUsageBillingRepository(repo)
 	cache := &service.BillingCacheService{}
 	worker := service.ProvideUsageRecordWorkerPool(cfg, billing, cache, nil, nil)
 	defer worker.Stop()
 	for _, id := range []string{"one", "two"} {
 		cmd.RequestID, usage.RequestID = id, id
-		got, err = repo.ApplyUsage(ctx, &cmd, &usage)
+		got, err = deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, err)
 		require.True(t, got.Result.BalanceQueued)
 	}
@@ -207,7 +205,7 @@ func TestBalanceSettlementDrainAndAdmissionCredit(t *testing.T) {
 	require.NoError(t, err)
 	cmd.BalanceCost, cmd.APIKeyQuotaCost, usage.ActualCost = 101, 0, 101
 	cmd.QuotedActualCost = &cmd.BalanceCost
-	got, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	got, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	require.True(t, got.Result.BalanceQueued)
 	fence, err := db.BeginTx(ctx, nil)
@@ -256,7 +254,7 @@ func TestBalanceSettlementBoundedAdmission(t *testing.T) {
 	for i := range events {
 		cmd.RequestID = fmt.Sprintf("pending-%d", i)
 		usage.RequestID = cmd.RequestID
-		got, err := repo.ApplyUsage(ctx, &cmd, &usage)
+		got, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 		require.NoError(t, err)
 		require.True(t, got.Result.BalanceQueued)
 	}
@@ -289,7 +287,7 @@ func TestBalanceSettlementDisabledWorkerColdStartRecovery(t *testing.T) {
 	cmd.APIKeyQuotaCost = 0
 	cmd.QuotedActualCost = &cmd.BalanceCost
 	usage.ActualCost = cmd.BalanceCost
-	queued, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	queued, err := deliverIntegrationUsage(ctx, repo, &cmd, &usage)
 	require.NoError(t, err)
 	require.True(t, queued.Result.Applied)
 	require.True(t, queued.Result.BalanceQueued)
@@ -307,9 +305,7 @@ func TestBalanceSettlementDisabledWorkerColdStartRecovery(t *testing.T) {
 	// assist participates in recovery.
 	cfg := &config.Config{}
 	fresh := &usageBillingRepository{db: db}
-	lanes := service.NewUsageBillingLaneCombiner(fresh)
-	defer lanes.Stop()
-	billing := service.ProvideUsageBillingRepository(lanes)
+	billing := service.ProvideUsageBillingRepository(fresh)
 	worker := service.ProvideUsageRecordWorkerPool(cfg, billing, &service.BillingCacheService{}, nil, nil)
 	defer worker.Stop()
 	require.False(t, fresh.balanceMergeEnabled(cmd.UserID), "disabled cold start must not enqueue new events")
@@ -335,7 +331,7 @@ func TestBalanceSettlementDisabledWorkerColdStartRecovery(t *testing.T) {
 	require.Equal(t, 1, claims)
 
 	// Replaying the original request after collection must not enqueue or debit it again.
-	replay, err := fresh.ApplyUsage(ctx, &cmd, &usage)
+	replay, err := deliverIntegrationUsage(ctx, fresh, &cmd, &usage)
 	require.NoError(t, err)
 	require.False(t, replay.Result.Applied)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT
@@ -349,4 +345,56 @@ func TestBalanceSettlementDisabledWorkerColdStartRecovery(t *testing.T) {
 	require.Zero(t, events)
 	require.Zero(t, pending)
 	require.Equal(t, 1, receipts)
+}
+
+func TestBalanceSettlementMixedStagedBatch(t *testing.T) {
+	ctx := context.Background()
+	repo, cmd, usage, _ := durableBillingFixture(t)
+	repo.EnableBalanceMerge(service.BalanceMergeScope{Users: map[int64]bool{cmd.UserID: true}})
+	owner := fmt.Sprint(cmd.UserID)
+	var keys []service.UsageBillingEventKey
+	for _, id := range []string{"media-direct", "token-queued"} {
+		c, u := cmd, usage
+		c.RequestID, u.RequestID = id, id
+		c.QuotedActualCost = &c.BalanceCost
+		if id == "media-direct" {
+			c.ImageCount, u.ImageCount = 1, 1
+		}
+		require.NoError(t, repo.StageUsageBilling(ctx, &c, &u))
+		keys = append(keys, service.UsageBillingEventKey{RequestID: id, APIKeyID: c.APIKeyID})
+	}
+	got, err := repo.applyStagedUsageBillingBatch(ctx, owner, append(keys, keys[1]))
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.True(t, got[0].Result.Applied)
+	require.False(t, got[0].Result.BalanceQueued)
+	require.NotNil(t, got[0].Result.NewBalance)
+	require.Equal(t, 99.0, *got[0].Result.NewBalance)
+	require.True(t, got[1].Result.Applied)
+	require.True(t, got[1].Result.BalanceQueued)
+	require.Nil(t, got[1].Result.NewBalance)
+	require.False(t, got[2].Result.Applied)
+	replay, err := repo.applyStagedUsageBillingOne(ctx, keys[1], owner)
+	require.NoError(t, err)
+	require.False(t, replay.Result.Applied)
+	require.True(t, replay.Result.BalanceQueued)
+	available, err := repo.EffectiveBillingBalance(ctx, cmd.UserID)
+	require.NoError(t, err)
+	require.Equal(t, 98.0, available)
+	batch, err := repo.FlushBalanceSettlements(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, batch.Selected)
+	require.Zero(t, batch.Deferred)
+	FlushBillingKeyQuota(t, repo.db)
+	var balance, quota float64
+	var proofs, logs int
+	require.NoError(t, repo.db.QueryRowContext(ctx, `SELECT balance,
+		(SELECT quota_used FROM api_keys WHERE id=$2),
+		(SELECT count(*) FROM usage_billing_quotes WHERE debited_user_id=$1 AND wallet_debit=1),
+		(SELECT count(*) FROM usage_logs WHERE api_key_id=$2)
+		FROM users WHERE id=$1`, cmd.UserID, cmd.APIKeyID).Scan(&balance, &quota, &proofs, &logs))
+	require.Equal(t, 98.0, balance)
+	require.Equal(t, 2.0, quota)
+	require.Equal(t, 2, proofs)
+	require.Equal(t, 2, logs)
 }

@@ -152,6 +152,11 @@ func TestGetOpenAIUsage_OrdinaryOAuthUsesQuotaEndpoint(t *testing.T) {
 	require.Equal(t, int32(2), usageCalls.Load(), "force must bypass the deadline")
 	waitForPersistence()
 
+	// A second click within the cooldown must reuse the latest good snapshot.
+	_, err = svc.GetUsage(context.Background(), account.ID, true)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), usageCalls.Load())
+	svc.cache.openAIForceProbeCache.Store(account.ID, time.Now().Add(-openAIForceProbeCooldown))
 	failUsage.Store(true)
 	before := shallowCopyMap(account.Extra)
 	usage, err = svc.GetUsage(context.Background(), account.ID, true)

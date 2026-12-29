@@ -60,6 +60,23 @@ func (r *responsesVertexKeyRepo) GetByKeyForAuth(_ context.Context, key string) 
 
 func (*responsesVertexKeyRepo) UpdateLastUsed(context.Context, int64, time.Time) error { return nil }
 
+type responsesVertexHistory struct {
+	service.GatewayCache
+	payload []byte
+	err     error
+}
+
+func (r *responsesVertexHistory) GetGeminiResponsesState(_ context.Context, id string) ([]byte, error) {
+	if id != "resp_synthetic" {
+		return nil, service.ErrGeminiResponsesStateNotFound
+	}
+	return r.payload, r.err
+}
+
+func (*responsesVertexHistory) SetGeminiResponsesState(context.Context, string, []byte, time.Duration) error {
+	return fmt.Errorf("unexpected history write with store=false")
+}
+
 const responsesVertexUsage = `"usageMetadata":{"promptTokenCount":12,"cachedContentTokenCount":3,"candidatesTokenCount":5,"thoughtsTokenCount":2}`
 
 // Each case exercises real API-key authentication, the Responses handler,
@@ -67,7 +84,7 @@ const responsesVertexUsage = `"usageMetadata":{"promptTokenCount":12,"cachedCont
 // provider endpoint is a local HTTP server and the token cache is synthetic.
 func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, name := range []string{"json", "sse", "function_json", "function_sse", "schema_json", "invalid_200_json", "empty_200_json", "early_eof_usage", "read_error_usage", "empty_eof", "idle_usage", "cancel_usage", "cancel_no_usage", "upstream_400", "continuation_rejected", "missing_service", "missing_service_heartbeat", "oauth_supported", "choice_none_json", "choice_none_sse", "choice_auto_json", "choice_auto_sse", "choice_required_json", "choice_required_sse", "choice_function_json", "choice_function_sse", "choice_undeclared_rejected", "choice_invalid_rejected", "choice_empty_required_rejected"} {
+	for _, name := range []string{"json", "sse", "function_json", "function_sse", "schema_json", "invalid_200_json", "empty_200_json", "early_eof_usage", "read_error_usage", "empty_eof", "idle_usage", "cancel_usage", "cancel_no_usage", "upstream_400", "continuation_rejected", "continuation_expired", "continuation_other_user", "continuation_other_key", "continuation_unavailable", "continuation_valid", "missing_service", "missing_service_heartbeat", "oauth_supported", "choice_none_json", "choice_none_sse", "choice_auto_json", "choice_auto_sse", "choice_required_json", "choice_required_sse", "choice_function_json", "choice_function_sse", "choice_undeclared_rejected", "choice_invalid_rejected", "choice_empty_required_rejected"} {
 		t.Run(name, func(t *testing.T) {
 			stream := !strings.HasSuffix(name, "json")
 			tool := strings.HasPrefix(name, "function_") || strings.HasPrefix(name, "choice_required_") || strings.HasPrefix(name, "choice_function_")
@@ -88,6 +105,9 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 				}
 				if !strings.Contains(string(body), "synthetic-926") || gjson.GetBytes(body, rolePath).String() != "user" {
 					t.Errorf("wrong Gemini request: %s", body)
+				}
+				if name == "continuation_valid" && !strings.Contains(string(body), "prior-turn-926") {
+					t.Errorf("authorized history missing from Vertex request: %s", body)
 				}
 				if tool && !strings.Contains(string(body), "functionDeclarations") {
 					t.Error("function declaration lost")
@@ -208,9 +228,31 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 			key := &service.APIKey{ID: 9262, Key: "sk-synthetic-926", UserID: 9263, Status: service.StatusActive, GroupID: &group.ID, Group: group,
 				User: &service.User{ID: 9263, Status: service.StatusActive, Balance: 100, Concurrency: 2}}
 			keyService := service.NewAPIKeyService(&responsesVertexKeyRepo{key: key}, nil, nil, nil, nil, nil, cfg)
+			continuation := strings.HasPrefix(name, "continuation_")
+			continuationRejected := continuation && name != "continuation_valid"
+			var cache service.GatewayCache
+			if continuation && name != "continuation_rejected" {
+				history := &responsesVertexHistory{}
+				cache = history
+				switch name {
+				case "continuation_expired":
+					history.err = service.ErrGeminiResponsesStateNotFound
+				case "continuation_unavailable":
+					history.err = fmt.Errorf("synthetic cache outage")
+				default:
+					userID, keyID := key.UserID, key.ID
+					if name == "continuation_other_user" {
+						userID++
+					}
+					if name == "continuation_other_key" {
+						keyID++
+					}
+					history.payload = []byte(fmt.Sprintf(`{"user_id":%d,"api_key_id":%d,"account_id":%d,"strict_api_key":true,"items":[{"type":"message","role":"user","content":"prior-turn-926"}]}`, userID, keyID, account.ID))
+				}
+			}
 			h := &GatewayHandler{gatewayService: gw, apiKeyService: keyService, billingCacheService: billing, cfg: cfg, maxAccountSwitches: 1,
 				concurrencyHelper:   NewConcurrencyHelper(concurrency, SSEPingFormatNone, 0),
-				geminiCompatService: service.NewGeminiMessagesCompatService(nil, nil, nil, nil, service.NewGeminiTokenProvider(nil, geminiVertexModelsTokenCache{}, nil), nil, wire, nil, cfg)}
+				geminiCompatService: service.NewGeminiMessagesCompatService(nil, nil, cache, nil, service.NewGeminiTokenProvider(nil, geminiVertexModelsTokenCache{}, nil), nil, wire, nil, cfg)}
 			if strings.HasPrefix(name, "missing_service") {
 				h.geminiCompatService = nil
 			}
@@ -223,6 +265,9 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 					c.Writer.Flush()
 				}
 				h.Responses(c)
+				if name == "continuation_valid" {
+					require.Equal(t, account.ID, service.GeminiResponsesContinuationAccount(c.Request.Context()))
+				}
 			})
 			input := map[string]any{"model": "gemini-4-carbon", "input": "synthetic-926", "stream": stream}
 			if name == "schema_json" {
@@ -247,7 +292,8 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 					input["tool_choice"] = "unsupported"
 				}
 			}
-			if name == "continuation_rejected" {
+			if continuation {
+				input["store"] = false
 				input["previous_response_id"] = "resp_synthetic"
 			}
 			body, err := json.Marshal(input)
@@ -265,10 +311,10 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 			router.ServeHTTP(responseWriter, req)
 			out := recorder.Body.String()
 			choiceReject := choiceCase && strings.HasSuffix(name, "_rejected")
-			localReject := choiceReject || name == "continuation_rejected" || strings.HasPrefix(name, "missing_service")
+			localReject := choiceReject || continuationRejected || strings.HasPrefix(name, "missing_service")
 			require.Equal(t, int32(1), atomic.LoadInt32(&slots.releaseUserCalled))
-			if name == "continuation_rejected" {
-				require.Zero(t, accountAcquires.Load(), "unknown response is rejected before account selection")
+			if continuationRejected {
+				require.Zero(t, accountAcquires.Load(), "unavailable history is rejected before account selection")
 				require.Zero(t, atomic.LoadInt32(&slots.releaseAccountCalled), "no account slot was acquired")
 			} else {
 				require.Equal(t, int32(1), atomic.LoadInt32(&slots.releaseAccountCalled))
@@ -279,8 +325,13 @@ func TestGatewayResponsesGeminiVertexHTTP(t *testing.T) {
 				if choiceReject {
 					require.Equal(t, 400, recorder.Code)
 					require.Contains(t, out, "tool_choice")
-				} else if name == "continuation_rejected" {
-					require.Equal(t, 400, recorder.Code)
+				} else if continuationRejected {
+					status := http.StatusBadRequest
+					if name == "continuation_unavailable" {
+						status = http.StatusServiceUnavailable
+					}
+					require.Equal(t, status, recorder.Code)
+					require.NotContains(t, out, "prior-turn-926")
 					require.Contains(t, out, "previous_response_id")
 				} else if name == "missing_service_heartbeat" {
 					require.Equal(t, 200, recorder.Code)

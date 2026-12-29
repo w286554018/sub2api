@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/shopspring/decimal"
 )
 
 var _ service.DurableUsageBillingRepository = (*usageBillingRepository)(nil)
@@ -260,10 +261,16 @@ func (r *usageBillingRepository) applyStagedUsageBillingOne(ctx context.Context,
 		return nil, service.ErrUsageBillingRequestConflict
 	}
 	recovered.Result.Applied = true
+	var queue stagedBalanceQueue
+	if r.balanceMergeEnabled(cmd.UserID) {
+		if err = queue.enqueue(ctx, tx, &recovered.Event, &recovered.Result); err != nil {
+			return nil, err
+		}
+	}
 	if err = r.applyUsageBillingEffects(ctx, tx, cmd, &recovered.Result); err != nil {
 		return nil, err
 	}
-	if err = insertUsageBillingQuote(ctx, tx, cmd); err != nil {
+	if err = writeUsageBillingQuote(ctx, tx, cmd, recovered.Result.BalanceQueued, decimal.Zero); err != nil {
 		return nil, err
 	}
 	if err = execUsageLogInsertNoResult(ctx, tx, prepareUsageLogInsert(&recovered.Event.Usage)); err != nil {
@@ -277,6 +284,9 @@ func (r *usageBillingRepository) applyStagedUsageBillingOne(ctx context.Context,
 		applied_at=NOW(),failure_code=NULL,next_attempt_at=NOW() WHERE request_id=$1 AND api_key_id=$2`,
 		key.RequestID, key.APIKeyID, string(encodedResult))
 	if err != nil {
+		return nil, err
+	}
+	if err = queue.publish(ctx, tx); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err == nil {

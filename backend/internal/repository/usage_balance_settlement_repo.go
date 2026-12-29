@@ -51,6 +51,39 @@ func enqueueBalanceSettlement(ctx context.Context, tx *sql.Tx, cmd *service.Usag
 	return id, err
 }
 
+// Only newly claimed, staged events have both the immutable usage snapshot
+// and the quote needed for deferred debit. Keep the IDs transaction-local.
+type stagedBalanceQueue []int64
+
+func (q *stagedBalanceQueue) enqueue(ctx context.Context, tx *sql.Tx, event *service.UsageBillingEvent, result *service.UsageBillingApplyResult) error {
+	if !canQueueBalance(&event.Command, &event.Usage) {
+		return nil
+	}
+	id, err := enqueueBalanceSettlement(ctx, tx, &event.Command)
+	if err != nil {
+		return err
+	}
+	if id != 0 {
+		*q = append(*q, id)
+		result.BalanceQueued = true
+	}
+	return nil
+}
+
+// Publish pending amounts last, in stripe order, before committing the journal.
+// A batch can contain multiple settlement IDs with the same stripe.
+func (q stagedBalanceQueue) publish(ctx context.Context, tx *sql.Tx) error {
+	if len(q) == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO billing_balance_pending AS p(user_id,stripe,amount_usd,event_count)
+		SELECT user_id,id%128,sum(amount_usd),count(*) FROM billing_balance_settlements
+		WHERE id=ANY($1::bigint[]) GROUP BY user_id,id%128 ORDER BY user_id,id%128
+		ON CONFLICT(user_id,stripe) DO UPDATE SET
+		amount_usd=p.amount_usd+EXCLUDED.amount_usd,event_count=p.event_count+EXCLUDED.event_count`, pq.Array([]int64(q)))
+	return err
+}
+
 // A restart with a missing/shortened allowlist must still account for, and
 // drain, the old users. Their presence never opts them into new queue writes.
 func (r *usageBillingRepository) PendingBalanceUsers(ctx context.Context) ([]int64, error) {

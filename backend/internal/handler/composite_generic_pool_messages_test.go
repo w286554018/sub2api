@@ -191,8 +191,13 @@ func newCompositePoolMessagesHarnessWithSettings(t *testing.T, accounts []*servi
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, settings, nil, nil, nil, nil, nil, nil,
 	)
 
+	// Scheduling uses the snapshot, but OpenAI rechecks the selected account before sending.
+	admissionRepo := &openAIWSFailoverHandlerAccountRepoStub{}
+	for _, account := range accounts {
+		admissionRepo.accounts = append(admissionRepo.accounts, *account)
+	}
 	openAIGatewayService := service.NewOpenAIGatewayService(
-		nil, nil,
+		admissionRepo, nil,
 		usageRepo, // usageLogRepo：委派链结果按 OpenAI 计费链入账
 		nil, nil, nil, nil, nil,
 		cfg,

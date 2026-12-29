@@ -25,7 +25,7 @@ import (
 
 func accountUsageChainRouter(db *sql.DB) *gin.Engine {
 	svc := service.NewAccountUsageService(nil, repository.NewUsageLogRepository(nil, db), nil, nil, nil, nil, nil, nil, service.NewUsageCache(), nil, nil)
-	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, svc, nil, nil, nil, nil, nil, nil)
+	h := admin.NewAccountHandler(nil, nil, nil, nil, nil, nil, nil, nil, svc, nil, nil, nil, nil, nil, nil)
 	r := gin.New()
 	r.GET("/accounts/:id/today-stats", h.GetTodayStats)
 	r.POST("/accounts/today-stats/batch", h.GetBatchTodayStats)
