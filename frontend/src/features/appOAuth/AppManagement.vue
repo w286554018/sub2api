@@ -117,7 +117,7 @@ function revoke(g: Grant) {
           <tbody><tr v-for="{ app, grants: count, requests, app_actual_cost } in rows" :key="app.client_id">
             <td><div class="flex items-center gap-3"><AppIcon :value="app.icon" size="sm" /><div><strong>{{ app.name }}</strong><div class="font-mono text-xs text-gray-500">{{ app.client_id }}</div></div></div></td>
             <td><button class="btn btn-secondary gap-2" :title="t('apps.grants')" @click="showGrants(app.client_id)"><Icon name="users" size="sm" />{{ count }}</button></td>
-            <td>{{ requests }}</td><td>{{ app_actual_cost }}</td>
+            <td>{{ requests }}</td><td>{{ Number(app_actual_cost).toFixed(4) }}</td>
             <td><div class="flex items-center justify-end gap-3">
               <label class="flex items-center gap-2"><input type="checkbox" :checked="app.status === 'active'" :disabled="busy" @click.prevent="action(app, 'toggle')">{{ t('apps.active') }}</label>
               <button :title="t('common.edit')" @click="edit(app)"><Icon name="edit" size="sm" /></button>
@@ -135,7 +135,7 @@ function revoke(g: Grant) {
             <strong>{{ g.name }} · {{ g.client_id }}</strong> <span v-if="admin">{{ t('apps.user') }} #{{ g.user_id }}</span>
             <p>{{ g.scope.split(/\s+/).map(s => t(`apps.scopes.${s}`)).join(' · ') }}</p>
             <p v-if="g.key_name" class="font-mono">{{ g.key_name }} · ****{{ g.key_last4 }}</p>
-            <p class="text-gray-500">{{ t('apps.last') }}: {{ g.last_used_at ? new Date(g.last_used_at).toLocaleString() : '-' }} · {{ t('apps.spend') }}: {{ g.app_actual_cost }}</p>
+            <p class="text-gray-500">{{ t('apps.last') }}: {{ g.last_used_at ? new Date(g.last_used_at).toLocaleString() : '-' }} · {{ t('apps.spend') }}: {{ Number(g.app_actual_cost).toFixed(4) }}</p>
           </div>
           <button class="btn btn-secondary text-red-600" :disabled="busy" @click="revoke(g)">{{ t('apps.revoke') }}</button>
         </article>

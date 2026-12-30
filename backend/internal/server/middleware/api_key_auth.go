@@ -117,7 +117,9 @@ func apiKeyAuthWithVideos(apiKeyService *service.APIKeyService, subscriptionServ
 		}
 
 		// 如果所有header都没有API key
-		if apiKeyString == "" {
+		studioOwner := c.GetInt64("studio.owner")
+		studio := studioOwner > 0
+		if apiKeyString == "" && !studio {
 			reason := "missing"
 			if hasAPIKeyCredentialInput(c) {
 				reason = "malformed"
@@ -143,7 +145,20 @@ func apiKeyAuthWithVideos(apiKeyService *service.APIKeyService, subscriptionServ
 		var apiKey *service.APIKey
 		var err error
 		var app *service.AppPrincipal
-		if strings.HasPrefix(apiKeyString, service.AppAccessPrefix) {
+		if studio {
+			apiKey, err = apiKeyService.StudioKey(c.Request.Context(), studioOwner)
+			if errors.Is(err, service.ErrStudioAccessDenied) || errors.Is(err, service.ErrAPIKeyNotFound) {
+				AbortWithError(c, http.StatusForbidden, "STUDIO_ACCESS_DENIED", "请检查画布权限、图片分组或个人图片密钥额度")
+				return
+			}
+			if err != nil || apiKey == nil {
+				AbortWithError(c, http.StatusServiceUnavailable, "STUDIO_UNAVAILABLE", "暂时无法确认画布结算信息")
+				return
+			}
+			apiKeyString = apiKey.Key
+			c.Set("studio.key", apiKey.ID)
+			c.Set("studio.group", *apiKey.GroupID)
+		} else if strings.HasPrefix(apiKeyString, service.AppAccessPrefix) {
 			listing := c.Request.Method == "GET" && c.FullPath() == "/v1/models" && c.Request.URL.RawQuery == ""
 			invoke := c.Request.Method == "POST" && (c.FullPath() == "/v1/responses" || c.FullPath() == "/v1/messages")
 			if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") || (!listing && !invoke) {
@@ -288,7 +303,7 @@ func apiKeyAuthWithVideos(apiKeyService *service.APIKeyService, subscriptionServ
 
 		// ── 4. SimpleMode → early return ─────────────────────────────
 
-		if cfg.RunMode == config.RunModeSimple {
+		if cfg.RunMode == config.RunModeSimple && !(apiKey.IsStudioBilling() && apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg)) {
 			c.Set(string(ContextKeyAPIKey), apiKey)
 			c.Set(string(ContextKeyUser), AuthSubject{
 				UserID:      apiKey.User.ID,
@@ -377,21 +392,25 @@ func apiKeyAuthWithVideos(apiKeyService *service.APIKeyService, subscriptionServ
 			} else {
 				// 非订阅模式 或 订阅模式但 subscriptionService 未注入：回退到余额检查
 				if apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
+					allowPostpaid := false
 					if !c.GetBool("auto_credit.attempted") {
 						c.Set("auto_credit.attempted", true)
-						recovered, recoveryErr := apiKeyService.RecoverAutoCreditAdmission(c.Request.Context(), apiKey)
+						decision, recoveryErr := apiKeyService.RecoverAutoCreditAdmission(c.Request.Context(), apiKey)
 						if recoveryErr != nil {
 							AbortWithError(c, 503, "AUTO_CREDIT_UNAVAILABLE", "Credit authorization unavailable")
 							return
 						}
-						if recovered {
+						if decision == service.BalanceReload {
 							authenticate(c)
 							return
 						}
+						allowPostpaid = decision == service.BalancePostpaid
 					}
-					apiKeyService.NotifyBalanceRejected(apiKey.User)
-					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", service.InsufficientUserBalanceMessage)
-					return
+					if !allowPostpaid {
+						apiKeyService.NotifyBalanceRejected(apiKey.User)
+						AbortWithError(c, 403, "INSUFFICIENT_BALANCE", service.InsufficientUserBalanceMessage)
+						return
+					}
 				}
 			}
 		}

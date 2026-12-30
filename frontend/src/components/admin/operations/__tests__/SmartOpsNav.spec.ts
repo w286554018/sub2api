@@ -16,10 +16,15 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => authFixture.store }))
 const smartOpsPaths = ['/admin/lottery', '/admin/auto-config', '/admin/priority-scheduling',
   '/admin/qqbot/overview', '/admin/channel-config', '/admin/account-quality', '/admin/controlled-experiments', '/admin/token-guard', '/admin/token-guard-v2', '/admin/pelican-tests', '/admin/group-cache-tests']
 
+const adminTabs = [
+  '/admin/ai-ops', '/admin/harvest-flow', '/admin/usage-discount',
+  '/admin/load-balancer', '/admin/collaboration', '/admin/oauth-apps'
+]
+
 async function mountAt(path: string) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [...smartOpsPaths, '/admin/request-captures', '/admin/ai-ops', '/admin/harvest-flow'].map(route => ({ path: route, component: { template: '<div />' } }))
+    routes: [...smartOpsPaths, '/admin/request-captures', ...adminTabs].map(route => ({ path: route, component: { template: '<div />' } }))
   })
   await router.push(path)
   await router.isReady()
@@ -63,14 +68,14 @@ describe('SmartOpsNav', () => {
 
   it('keeps credential operations and hides request capture while the feature is off', async () => {
     const wrapper = await mountAt('/admin/token-guard-v2')
-    expect(hrefs(wrapper)).toEqual([...smartOpsPaths, '/admin/ai-ops', '/admin/harvest-flow'])
+    expect(hrefs(wrapper)).toEqual([...smartOpsPaths, ...adminTabs])
     expect(wrapper.find('[aria-current="page"]').text()).toBe('tokenGuardV2.title')
   })
 
   it('lists request capture before the admin tabs when the feature is on', async () => {
     useAdminSettingsStore().setRequestCaptureEnabledLocal(true)
     const wrapper = await mountAt('/admin/request-captures')
-    expect(hrefs(wrapper)).toEqual([...smartOpsPaths, '/admin/request-captures', '/admin/ai-ops', '/admin/harvest-flow'])
+    expect(hrefs(wrapper)).toEqual([...smartOpsPaths, '/admin/request-captures', ...adminTabs])
     expect(wrapper.find('[aria-current="page"]').text()).toBe('admin.requestCapture.title')
   })
 

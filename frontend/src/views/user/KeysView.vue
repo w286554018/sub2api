@@ -3,7 +3,17 @@
     <TablePageLayout class="keys-page-layout">
       <template #filters>
         <div class="flex flex-col gap-3">
-          <UserKeyRiskNotices />
+          <div class="site-url flex min-w-0 flex-wrap items-center gap-x-10 gap-y-2.5 rounded-xl border border-[#ebedf0] bg-white px-5 py-3.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-white/[0.08] dark:bg-[#181b22]" role="group" :aria-label="t('keys.endpoints.siteUrl')">
+            <div v-for="endpoint in clientUrls" :key="endpoint.client" class="min-w-0">
+              <div class="mb-0.5 text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">{{ endpoint.client }}</div>
+              <button type="button" :data-test="endpoint.testId" :title="t('keys.copyToClipboard')"
+                :aria-label="endpoint.client + ' · ' + t('keys.copyToClipboard') + ' ' + endpoint.url"
+                class="flex max-w-full items-center gap-2 rounded py-0.5 text-left font-medium text-[#1677ff] transition-colors hover:text-[#0958d9] dark:text-[#60a5fa] dark:hover:text-[#93c5fd]"
+                @click="clipboardCopy(endpoint.url, t('keys.endpoints.copied'))">
+                <code class="break-all font-mono text-[13px]">{{ endpoint.url }}</code><Icon name="copy" size="sm" class="shrink-0 opacity-60" />
+              </button>
+            </div>
+          </div>
           <div class="flex flex-wrap items-center gap-3">
             <SearchInput
               v-model="filterSearch"
@@ -46,8 +56,8 @@
             </div>
           </div>
           <EndpointPopover
-            v-if="publicSettings?.api_base_url || (publicSettings?.custom_endpoints?.length ?? 0) > 0"
-            :api-base-url="publicSettings?.api_base_url || ''"
+            v-if="alternateBaseUrl || (publicSettings?.custom_endpoints?.length ?? 0) > 0"
+            :api-base-url="alternateBaseUrl"
             :custom-endpoints="publicSettings?.custom_endpoints || []"
           />
           <div v-if="selectedIds.length" class="flex flex-wrap items-center gap-3 text-sm">
@@ -306,9 +316,9 @@
                     row.quota_used >= row.quota * 0.8 ? 'text-yellow-500' :
                     'text-gray-900 dark:text-white'
                   ]">
-                    <span class="key-usage-amount">${{ row.quota_used?.toFixed(2) || '0.00' }}</span>
+                    <span class="key-usage-amount">${{ row.quota_used?.toFixed(4) || '0.0000' }}</span>
                     <span>/</span>
-                    <span class="key-usage-amount">${{ row.quota?.toFixed(2) }}</span>
+                    <span class="key-usage-amount">${{ row.quota?.toFixed(4) }}</span>
                   </div>
                 </div>
                 <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -338,7 +348,7 @@
                     row.usage_5h >= row.rate_limit_5h * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_5h?.toFixed(2) || '0.00' }}/${{ row.rate_limit_5h?.toFixed(2) }}
+                    ${{ row.usage_5h?.toFixed(4) || '0.0000' }}/${{ row.rate_limit_5h?.toFixed(4) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -366,7 +376,7 @@
                     row.usage_1d >= row.rate_limit_1d * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_1d?.toFixed(2) || '0.00' }}/${{ row.rate_limit_1d?.toFixed(2) }}
+                    ${{ row.usage_1d?.toFixed(4) || '0.0000' }}/${{ row.rate_limit_1d?.toFixed(4) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -394,7 +404,7 @@
                     row.usage_7d >= row.rate_limit_7d * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_7d?.toFixed(2) || '0.00' }}/${{ row.rate_limit_7d?.toFixed(2) }}
+                    ${{ row.usage_7d?.toFixed(4) || '0.0000' }}/${{ row.rate_limit_7d?.toFixed(4) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -868,7 +878,7 @@
                   </span>
                   <span class="mx-2 text-gray-400">/</span>
                   <span class="text-gray-500 dark:text-gray-400">
-                    ${{ selectedKey.quota?.toFixed(2) || '0.00' }}
+                    ${{ selectedKey.quota?.toFixed(4) || '0.0000' }}
                   </span>
                 </div>
                 <button
@@ -935,7 +945,7 @@
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_5h?.toFixed(2) || '0.00' }}
+                      ${{ selectedKey.rate_limit_5h?.toFixed(4) || '0.0000' }}
                     </span>
                   </div>
                 </div>
@@ -981,7 +991,7 @@
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_1d?.toFixed(2) || '0.00' }}
+                      ${{ selectedKey.rate_limit_1d?.toFixed(4) || '0.0000' }}
                     </span>
                   </div>
                 </div>
@@ -1027,7 +1037,7 @@
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_7d?.toFixed(2) || '0.00' }}
+                      ${{ selectedKey.rate_limit_7d?.toFixed(4) || '0.0000' }}
                     </span>
                   </div>
                 </div>
@@ -1359,7 +1369,6 @@
 
 <script setup lang="ts">
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import UserKeyRiskNotices from '@/features/ip-audit/UserKeyRiskNotices.vue'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
@@ -1408,7 +1417,7 @@ import {
   buildCcSwitchImportDeeplink,
   type CcSwitchClientType
 } from '@/utils/ccswitchImport'
-import { isCodexQuickConfigPlatform, resolveSiteProviderName } from '@/utils/codexQuickConfig'
+import { isCodexQuickConfigPlatform, normalizeCodexBaseUrl, resolveSiteProviderName } from '@/utils/codexQuickConfig'
 import { buildMagpieImportLink } from '@/utils/magpieImport'
 
 // Helper to format date for datetime-local input
@@ -1711,6 +1720,15 @@ const selectedCodexQuickConfigPlatform = computed(() => {
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
 const publicSettings = ref<PublicSettings | null>(null)
+const siteUrl = window.location.origin
+const clientUrls = [
+  { client: 'Codex', url: normalizeCodexBaseUrl(siteUrl), testId: 'copy-codex-url' },
+  { client: 'Claude Code · Gemini CLI', url: siteUrl, testId: 'copy-site-url' }
+]
+const alternateBaseUrl = computed(() => {
+  const url = publicSettings.value?.api_base_url?.trim() || ''
+  return url.replace(/\/+$/, '') === siteUrl ? '' : url
+})
 const multiGroupEnabled = computed(() => publicSettings.value?.api_key_multi_group_enabled !== false)
 const publicSettingsLoading = ref(true)
 const dropdownRef = ref<HTMLElement | null>(null)
@@ -2427,7 +2445,7 @@ const importToMagpie = (row: ApiKey) => {
     return
   }
   const result = buildMagpieImportLink({
-    dashboardOrigin: window.location.origin,
+    dashboardOrigin: siteUrl,
     baseUrl: settings.api_base_url,
     siteName: settings.site_name,
     row
@@ -2459,7 +2477,7 @@ const importToCcswitch = (row: ApiKey) => {
 }
 
 const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = publicSettings.value?.api_base_url || window.location.origin
+  const baseUrl = publicSettings.value?.api_base_url || siteUrl
   const platform = row.group?.platform || 'anthropic'
 
   const usageScript = CC_SWITCH_USAGE_SCRIPT

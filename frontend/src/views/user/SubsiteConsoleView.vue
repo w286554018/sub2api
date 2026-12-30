@@ -1,6 +1,6 @@
 <template>
 <AppLayout><div class="collaboration-page space-y-6">
- <UserPageHeader :title="t('companySites.title')" :description="t('companySites.description')"><template #actions><button class="btn btn-secondary" :disabled="busy" @click="load">{{t('common.refresh')}}</button></template></UserPageHeader>
+ <UserPageHeader :title="t('companySites.title')"><template #actions><button class="btn btn-secondary" :disabled="busy" @click="load">{{t('common.refresh')}}</button></template></UserPageHeader>
  <p v-if="error" role="alert" class="rounded-xl bg-red-50 p-4 text-red-700 dark:bg-red-950">{{error}}</p>
  <form v-if="!site" class="card space-y-4 p-6" @submit.prevent="create"><label class="block">{{t('companySites.name')}}<input v-model="name" required maxlength="100" class="input mt-2 w-full"/></label><button class="btn btn-primary" :disabled="busy">{{t('companySites.apply')}}</button></form>
  <template v-else>

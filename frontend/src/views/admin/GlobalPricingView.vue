@@ -4,7 +4,6 @@
       <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('admin.globalPricing.title') }}</h1>
-          <p class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">{{ t('admin.globalPricing.description') }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" class="btn btn-secondary inline-flex items-center gap-2" :disabled="loading" @click="loadItems">

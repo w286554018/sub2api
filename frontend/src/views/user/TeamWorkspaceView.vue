@@ -4,7 +4,7 @@
       <UserPageHeader
         flush
         :title="team?.name || t('teams.workspace.title')"
-        :description="team?.description || t('teams.workspace.description')"
+        :description="team?.description || undefined"
       >
         <template v-if="team" #badge>
           <UBadge :color="teamRoleColor(team.my_role)" variant="subtle" size="sm" data-testid="workspace-role-badge">
@@ -231,9 +231,9 @@
               <template #cell-quota="{ row }">
                 <div v-if="(isAdminOrOwner || row.user_id === currentUserId) && (row.quota_limit != null || row.quota_used != null)" class="min-w-32 space-y-1">
                   <div class="flex items-center justify-between gap-2 text-xs tabular-nums">
-                    <span class="font-medium text-highlighted">{{ formatTeamUsd(row.quota_used ?? 0, 2) }}</span>
+                    <span class="font-medium text-highlighted">{{ formatTeamUsd(row.quota_used ?? 0) }}</span>
                     <span class="text-muted">
-                      {{ (row.quota_limit ?? 0) > 0 ? formatTeamUsd(row.quota_limit, 2) : t('teams.common.unlimited') }}
+                      {{ (row.quota_limit ?? 0) > 0 ? formatTeamUsd(row.quota_limit) : t('teams.common.unlimited') }}
                     </span>
                   </div>
                   <span class="block text-xs text-gray-500 dark:text-gray-400">
@@ -505,9 +505,9 @@
 
               <template #cell-quota="{ row }">
                 <div class="text-xs tabular-nums">
-                  <span class="font-medium text-highlighted">{{ formatTeamUsd(row.quota_used, 2) }}</span>
+                  <span class="font-medium text-highlighted">{{ formatTeamUsd(row.quota_used) }}</span>
                   <span class="text-muted">
-                    / {{ row.quota > 0 ? formatTeamUsd(row.quota, 2) : t('teams.common.unlimited') }}
+                    / {{ row.quota > 0 ? formatTeamUsd(row.quota) : t('teams.common.unlimited') }}
                   </span>
                 </div>
               </template>
@@ -645,7 +645,7 @@
             <div>
               <p class="signal-account-label">{{ t('teams.billing.availableBalance') }}</p>
               <p class="signal-account-balance" data-testid="billing-team-balance">
-                {{ formatTeamUsd(team.balance ?? 0, 4) }}
+                {{ formatTeamUsd(team.balance ?? 0) }}
               </p>
               <div class="mt-4 flex flex-wrap gap-2">
                 <UButton
@@ -673,18 +673,18 @@
             <div>
               <p class="signal-account-label">{{ t('teams.billing.frozenBalance') }}</p>
               <p class="signal-account-number">
-                {{ formatTeamUsd(team.frozen_balance ?? 0, 4) }}
+                {{ formatTeamUsd(team.frozen_balance ?? 0) }}
               </p>
               <p class="mt-2 text-xs tabular-nums text-muted">
                 {{ t('teams.billing.dailyLimitStatus', {
-                  used: formatTeamUsd(team.daily_usage_usd ?? 0, 4),
-                  limit: (team.daily_limit_usd ?? 0) > 0 ? formatTeamUsd(team.daily_limit_usd, 2) : t('teams.common.unlimited'),
+                  used: formatTeamUsd(team.daily_usage_usd ?? 0),
+                  limit: (team.daily_limit_usd ?? 0) > 0 ? formatTeamUsd(team.daily_limit_usd) : t('teams.common.unlimited'),
                 }) }}
               </p>
               <p class="mt-1 text-xs tabular-nums text-muted">
                 {{ t('teams.billing.monthlyLimitStatus', {
-                  used: formatTeamUsd(team.monthly_usage_usd ?? 0, 4),
-                  limit: (team.monthly_limit_usd ?? 0) > 0 ? formatTeamUsd(team.monthly_limit_usd, 2) : t('teams.common.unlimited'),
+                  used: formatTeamUsd(team.monthly_usage_usd ?? 0),
+                  limit: (team.monthly_limit_usd ?? 0) > 0 ? formatTeamUsd(team.monthly_limit_usd) : t('teams.common.unlimited'),
                 }) }}
               </p>
             </div>
@@ -735,11 +735,11 @@
                     row.amount >= 0 ? 'text-success' : 'text-error',
                   ]"
                 >
-                  {{ row.amount >= 0 ? '+' : '' }}{{ formatTeamUsd(row.amount, 4) }}
+                  {{ row.amount >= 0 ? '+' : '' }}{{ formatTeamUsd(row.amount) }}
                 </span>
               </template>
               <template #cell-team_balance_after="{ row }">
-                <span class="text-xs tabular-nums text-highlighted">{{ formatTeamUsd(row.team_balance_after, 4) }}</span>
+                <span class="text-xs tabular-nums text-highlighted">{{ formatTeamUsd(row.team_balance_after) }}</span>
               </template>
               <template #cell-note="{ row }">
                 <span class="text-xs text-muted wrap-anywhere">{{ row.note || row.ref_id || '—' }}</span>
@@ -1441,7 +1441,7 @@
       :title="t('teams.members.resetQuota')"
       :message="confirmResetMember ? t('teams.members.resetConfirm', {
         name: confirmResetMember.username || '#' + confirmResetMember.user_id,
-        used: formatTeamUsd(confirmResetMember.quota_used ?? 0, 4),
+        used: formatTeamUsd(confirmResetMember.quota_used ?? 0),
       }) : ''"
       danger
       @confirm="handleResetMemberQuota"

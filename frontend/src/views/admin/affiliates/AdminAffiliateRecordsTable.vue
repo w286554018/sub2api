@@ -327,7 +327,7 @@ function outflowTypeLabel(action: string | null | undefined): string {
 }
 
 function formatAmount(value: number | null | undefined): string {
-  return Number(value || 0).toFixed(2)
+  return Number(value || 0).toFixed(4)
 }
 
 function formatPercent(value: number | null | undefined): string {

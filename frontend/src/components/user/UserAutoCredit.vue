@@ -40,7 +40,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getMyAutoCredit, type UserAutoCreditState } from '@/api/autoCredit'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatWalletBalance } from '@/utils/format'
 
 defineProps<{ showHistory?: boolean }>()
 const { t } = useI18n()
@@ -54,8 +54,7 @@ const visible = computed(() => state.value && (
 ))
 
 function money(amount: string): string {
-  const [whole, fraction = ''] = amount.split('.')
-  return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`
+  return formatWalletBalance(Number(amount))
 }
 
 async function load(beforeId = 0) {

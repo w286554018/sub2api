@@ -16,7 +16,7 @@ func (h *UserHandler) SetAutoCredit(repo service.AutoCreditRepository) { h.autoC
 func (h *UserHandler) autoCreditAuthority(c *gin.Context) (int64, int64, bool) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	role, _ := middleware.GetUserRoleFromContext(c)
-	if !ok || subject.UserID <= 0 || role != service.RoleAdmin || adminaccess.FromContext(c.Request.Context()) != nil {
+	if !ok || subject.UserID <= 0 || !service.IsAdminRole(role) || adminaccess.FromContext(c.Request.Context()) != nil {
 		response.Forbidden(c, "Administrator session required")
 		return 0, 0, false
 	}
@@ -27,6 +27,9 @@ func (h *UserHandler) autoCreditAuthority(c *gin.Context) (int64, int64, bool) {
 	}
 	if h.autoCredit == nil {
 		response.Error(c, 503, "Auto credit unavailable")
+		return 0, 0, false
+	}
+	if c.Request.Method != "GET" && !authorizeTargetUserMutation(c, h.adminService, uid) {
 		return 0, 0, false
 	}
 	return uid, subject.UserID, true
@@ -84,7 +87,17 @@ func (h *UserHandler) SaveAutoCredit(c *gin.Context) {
 			return
 		}
 	}
-	state, err := h.autoCredit.Save(c.Request.Context(), uid, actor, service.AutoCreditPatch{Version: *version, Enabled: enabled, NotifyEmail: notifyEmail, Threshold: fields["threshold"], Amount: fields["amount"], Cap: fields["cap"]})
+	patch := service.AutoCreditPatch{Version: *version}
+	if notifyEmail != nil || fields["threshold"] != nil || fields["amount"] != nil || fields["cap"] != nil {
+		patch.Enabled, patch.NotifyEmail = enabled, notifyEmail
+		patch.Threshold, patch.Amount, patch.Cap = fields["threshold"], fields["amount"], fields["cap"]
+	} else if enabled != nil {
+		patch.Postpaid = enabled
+	} else {
+		response.BadRequest(c, "Billing group required")
+		return
+	}
+	state, err := h.autoCredit.Save(c.Request.Context(), uid, actor, patch)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

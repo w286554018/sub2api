@@ -31,7 +31,7 @@
           <div class="flex-shrink-0 text-right">
             <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('admin.users.currentBalance') }}</p>
             <p class="text-xl font-bold text-gray-900 dark:text-white">
-              ${{ user.balance?.toFixed(2) || '0.00' }}
+              ${{ user.balance?.toFixed(4) || '0.0000' }}
             </p>
           </div>
         </div>
@@ -42,7 +42,7 @@
             <template v-else>&nbsp;</template>
           </p>
           <p class="ml-4 flex-shrink-0 text-xs text-gray-500 dark:text-dark-400">
-            {{ t('admin.users.totalRecharged') }}: <span class="font-semibold text-emerald-600 dark:text-emerald-400">${{ totalRecharged.toFixed(2) }}</span>
+            {{ t('admin.users.totalRecharged') }}: <span class="font-semibold text-emerald-600 dark:text-emerald-400">${{ totalRecharged.toFixed(4) }}</span>
           </p>
         </div>
       </div>
@@ -114,7 +114,7 @@
                 </p>
                 <template v-if="item.auto_credit">
                   <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-                    {{ t('autoCredit.beforeAfter', { before: Number(item.auto_credit.balance_before).toFixed(2), after: Number(item.auto_credit.balance_after).toFixed(2) }) }}
+                    {{ t('autoCredit.beforeAfter', { before: Number(item.auto_credit.balance_before).toFixed(4), after: Number(item.auto_credit.balance_after).toFixed(4) }) }}
                   </p>
                   <p v-if="item.auto_credit.settled_at" class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
                     {{ t('autoCredit.collectedBy', { id: item.auto_credit.settled_by }) }} · {{ formatDateTime(item.auto_credit.settled_at) }}
@@ -336,10 +336,10 @@ const getItemTitle = (item: BalanceHistoryItem) => {
 
 // Format display value
 const formatValue = (item: BalanceHistoryItem) => {
-  if (item.auto_credit) return `+$${Number(item.auto_credit.amount).toFixed(2)}`
+  if (item.auto_credit) return `+$${Number(item.auto_credit.amount).toFixed(4)}`
   if (isBalanceType(item.type)) {
     const sign = item.value >= 0 ? '+' : ''
-    return `${sign}$${item.value.toFixed(2)}`
+    return `${sign}$${item.value.toFixed(4)}`
   }
   if (isSubscriptionType(item.type)) {
     const days = item.validity_days || Math.round(item.value)

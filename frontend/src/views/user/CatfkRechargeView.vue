@@ -16,7 +16,7 @@
         </p>
         <template v-else>
           <template v-if="payment && !paid">
-            <p class="text-3xl font-bold tabular-nums">¥{{ payment.total_amount.toFixed(2) }}</p>
+            <p class="text-3xl font-bold tabular-nums">¥{{ payment.total_amount.toFixed(4) }}</p>
             <div v-if="qrImage" class="space-y-2 text-sm">
               <img :src="qrImage" :alt="t('billing.catfk.scan')" width="232" height="232" class="mx-auto rounded-xl" />
               <p>{{ t('billing.catfk.scan') }}</p>
@@ -50,7 +50,7 @@
           <article v-for="item in products" :key="item.goods_key" class="card flex flex-col gap-4 p-5">
             <h2 class="flex-1 break-words text-lg font-semibold">{{ item.name }}</h2>
             <div class="flex items-baseline justify-between gap-2">
-              <span class="text-2xl font-bold tabular-nums text-primary-600 dark:text-primary-400">¥{{ item.price.toFixed(2) }}</span>
+              <span class="text-2xl font-bold tabular-nums text-primary-600 dark:text-primary-400">¥{{ item.price.toFixed(4) }}</span>
               <span class="text-sm text-gray-500 dark:text-gray-400">{{ t('billing.catfk.stock', { count: item.stock }) }}</span>
             </div>
             <label class="flex items-center justify-between gap-2 text-sm">
@@ -59,7 +59,7 @@
             </label>
             <button class="btn btn-primary w-full" :disabled="creating || !validQuantity(item)" @click="create(item)">
               {{ item.stock < item.minimum ? t('billing.catfk.soldOut') : t('billing.catfk.pay') }}
-              <span v-if="validQuantity(item)" class="ml-2">¥{{ (item.price * item.quantity).toFixed(2) }}</span>
+              <span v-if="validQuantity(item)" class="ml-2">¥{{ (item.price * item.quantity).toFixed(4) }}</span>
             </button>
           </article>
         </div>

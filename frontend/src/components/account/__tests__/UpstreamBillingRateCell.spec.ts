@@ -134,8 +134,8 @@ describe('UpstreamBillingRateCell', () => {
         }
       } } }), now: Date.now()
     } })
-    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('90.08 CNY')
-    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).not.toContain('$12.34')
+    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('90.0820 CNY')
+    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).not.toContain('$12.3400')
   })
 
   it('converts a New API declaration independently of manually set cost and retains the upstream rate', async () => {
@@ -151,7 +151,7 @@ describe('UpstreamBillingRateCell', () => {
       } } }), now: Date.now()
     } })
     expect(wrapper.get('[data-testid="upstream-billing-rate"]').text()).toBe('0.85x')
-    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('$12.34')
+    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('$12.3400')
     const regularAccount = JSON.parse(JSON.stringify(wrapper.props('account')))
     delete regularAccount.extra.upstream_billing_provider
     delete regularAccount.extra.upstream_billing_probe.data.provider
@@ -180,7 +180,7 @@ describe('UpstreamBillingRateCell', () => {
     delete unsupported.extra.upstream_billing_probe.data
     await wrapper.setProps({ account: unsupported })
     expect(wrapper.get('[data-testid="upstream-billing-configure"]').text()).toBe('admin.accounts.upstreamBilling.unsupported')
-    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('$12.34')
+    expect(wrapper.get('[data-testid="upstream-balance-value"]').text()).toBe('$12.3400')
     regular.unmount()
     wrapper.unmount()
   })
@@ -697,7 +697,7 @@ describe('UpstreamBillingRateCell', () => {
     expect(value().text()).toBe('-')
 
     await wrapper.setProps({ account: accountWithBalance(balanceSnapshot({}, { unit: 'POINTS' })) })
-    expect(value().text()).toBe('12.34 POINTS')
+    expect(value().text()).toBe('12.3400 POINTS')
 
     await wrapper.setProps({ account: accountWithBalance(balanceSnapshot({ received_at: 'not-a-time' })) })
     expect(value().text()).toBe('admin.accounts.upstreamBilling.stale')

@@ -33,7 +33,7 @@ const summary = ref<LotteryInviteSummary | null>(null)
 const error = ref(''), copied = ref(false)
 const metrics = ['visits', 'registered', 'qualified'] as const
 const link = computed(() => summary.value ? new URL(summary.value.path, window.location.origin).href : '')
-const money = (amount: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 8 }).format(amount)
+const money = (amount: number) => new Intl.NumberFormat(locale.value, { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(amount)
 let generation = 0
 async function load() {
   const current = ++generation

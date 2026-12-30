@@ -37,7 +37,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/home',
     name: 'Home',
-    component: () => import('@/views/HomeView.vue'),
+    component: () => import('@/views/OrbitHome.vue'),
     meta: {
       requiresAuth: false,
       title: 'Home'
@@ -228,6 +228,12 @@ const routes: RouteRecordRaw[] = [
   {path:'/teams/invite/:token',name:'TeamInviteAccept',component:()=>import('@/views/user/TeamInviteAcceptView.vue'),meta:{requiresAuth:false,title:'Team invitation',titleKey:'teams.invitePage.title'}},
   {path:'/teams/:id',name:'TeamWorkspace',component:()=>import('@/views/user/TeamWorkspaceView.vue'),meta:{requiresAuth:true,title:'Team',titleKey:'teams.workspace.title'}},
   {
+    path: '/image-studio',
+    name: 'ImageStudio',
+    component: () => import('@/views/user/ImageStudioView.vue'),
+    meta: { requiresAuth: true, title: '生图画布' }
+  },
+  {
     path: '/keys',
     name: 'Keys',
     component: () => import('@/views/user/KeysView.vue'),
@@ -257,6 +263,12 @@ const routes: RouteRecordRaw[] = [
     name: 'VideoTasks',
     component: () => import('@/views/user/VideoTasksView.vue'),
     meta: { requiresAuth: true, title: 'Video tasks', titleKey: 'videoTasks.title', descriptionKey: 'videoTasks.description' }
+  },
+  {
+    path: '/site-usage',
+    name: 'SiteUsage',
+    component: () => import('@/views/user/SiteUsageView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '用量统计' }
   },
   {
     path: '/usage',

@@ -2,6 +2,7 @@ import { apiClient } from '../client'
 
 export interface AutoCreditConfig {
   enabled: boolean
+  postpaid?: boolean
   notify_email?: boolean
   threshold: string | null
   amount: string | null
@@ -36,7 +37,8 @@ export async function getAutoCredit(userId: number, status: CreditStatus = 'all'
   const { data } = await apiClient.get<AutoCreditState>(`/admin/users/${userId}/auto-credit`, { params: { status, before_id: beforeId } })
   return data
 }
-export async function saveAutoCredit(userId: number, config: AutoCreditConfig): Promise<AutoCreditState> {
+type AutoCreditUpdate = Pick<AutoCreditConfig, 'version' | 'enabled'> | Omit<AutoCreditConfig, 'postpaid'>
+export async function saveAutoCredit(userId: number, config: AutoCreditUpdate): Promise<AutoCreditState> {
   const { data } = await apiClient.put<AutoCreditState>(`/admin/users/${userId}/auto-credit`, config)
   return data
 }

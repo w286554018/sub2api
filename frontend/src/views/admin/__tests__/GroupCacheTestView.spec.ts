@@ -1,7 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GroupCacheTestView from '../GroupCacheTestView.vue'
-import { chooseSelectOption, openSelectDropdown, selectDropdownLabels, selectModelValue } from '@/__tests__/helpers/select'
 import { DEFAULT_CACHE_SETTINGS, loadCacheHistory, saveCacheHistory, type CacheTestRun } from '@/utils/groupCacheTest'
 
 const mocks = vi.hoisted(() => ({
@@ -28,7 +27,7 @@ const mountView = () => mount(GroupCacheTestView, { global: { stubs: {
 } } })
 async function configure() {
   await flushPromises()
-  await chooseSelectOption(wrapper, '[data-testid="cache-group"]', 7)
+  await wrapper.get('[data-testid="cache-group"]').setValue('7')
   await flushPromises()
   await wrapper.get('[data-testid="cache-model"]').setValue('test-model')
 }
@@ -52,7 +51,7 @@ describe('GroupCacheTestView', () => {
     wrapper = mountView()
     expect(wrapper.get('[data-testid="cache-start"]').attributes('disabled')).toBeDefined()
     await configure()
-    expect(selectDropdownLabels(await openSelectDropdown(wrapper, '[data-testid="cache-key"]'))).toEqual(['admin.groupCacheTest.selectKey', 'My key · #10'])
+    expect(wrapper.findAll('[data-testid="cache-key"] option').map(option => option.text())).toEqual(['admin.groupCacheTest.selectKey', 'My key · #10'])
     expect(wrapper.get('[data-testid="cache-start"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -73,12 +72,12 @@ describe('GroupCacheTestView', () => {
     mocks.keys.mockImplementation((_page: number, _size: number, filters: { group_id: number }) =>
       filters.group_id === 7 ? new Promise(resolve => { resolveOld = resolve }) : Promise.resolve(result([{ ...key, id: 20, group_id: 8, name: 'Other key' }])))
     wrapper = mountView(); await flushPromises()
-    await chooseSelectOption(wrapper, '[data-testid="cache-group"]', 7); await flushPromises()
-    await chooseSelectOption(wrapper, '[data-testid="cache-group"]', 8); await flushPromises()
+    await wrapper.get('[data-testid="cache-group"]').setValue('7'); await flushPromises()
+    await wrapper.get('[data-testid="cache-group"]').setValue('8'); await flushPromises()
     resolveOld(result([key])); await flushPromises()
     expect(wrapper.get('[data-testid="cache-key"]').text()).toContain('Other key')
     expect(wrapper.get('[data-testid="cache-key"]').text()).not.toContain('My key')
-    expect(selectModelValue(wrapper, '[data-testid="cache-protocol"]')).toBe('messages')
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="cache-protocol"]').element.value).toBe('messages')
   })
   it('keeps unavailable keys explicit and does not start tests automatically', async () => {
     mocks.keys.mockRejectedValue(new Error('offline'))
@@ -114,7 +113,7 @@ describe('GroupCacheTestView', () => {
     wrapper = mountView(); await flushPromises()
     await wrapper.get('li button').trigger('click')
     expect(wrapper.text()).toContain('admin.groupCacheTest.billing.pending')
-    expect(wrapper.text()).not.toContain('$0.000000')
+    expect(wrapper.text()).not.toContain('$0.00')
     await wrapper.get('[data-testid="cache-reconcile"]').trigger('click'); await flushPromises()
     expect(mocks.reconcile).toHaveBeenCalledTimes(1)
     expect(mocks.execute).not.toHaveBeenCalled()

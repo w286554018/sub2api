@@ -59,55 +59,58 @@
         </template>
 
         <template #cell-model="{ row }">
-          <div class="space-y-0.5 text-xs">
-            <div v-if="row.model_mapping_chain && row.model_mapping_chain.includes('→')" class="space-y-0.5">
-              <div v-for="(step, i) in row.model_mapping_chain.split('→')" :key="i"
-                   class="break-all"
-                   :class="i === 0 ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-400'"
-                   :style="i > 0 ? `padding-left: ${i * 0.75}rem` : ''">
-                <span v-if="i > 0" class="mr-0.5">↳</span>{{ step }}
+          <div class="flex flex-wrap items-start gap-1.5">
+            <div class="space-y-0.5 text-xs">
+              <div v-if="row.model_mapping_chain && row.model_mapping_chain.includes('→')" class="space-y-0.5">
+                <div v-for="(step, i) in row.model_mapping_chain.split('→')" :key="i"
+                     class="break-all"
+                     :class="i === 0 ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-400'"
+                     :style="i > 0 ? `padding-left: ${i * 0.75}rem` : ''">
+                  <span v-if="i > 0" class="mr-0.5">↳</span>{{ step }}
+                </div>
               </div>
-            </div>
-            <div v-else-if="row.upstream_model && row.upstream_model !== row.model" class="space-y-0.5">
-              <div class="break-all font-medium text-gray-900 dark:text-white">
-                {{ row.model }}
+              <div v-else-if="row.upstream_model && row.upstream_model !== row.model" class="space-y-0.5">
+                <div class="break-all font-medium text-gray-900 dark:text-white">
+                  {{ row.model }}
+                </div>
+                <div class="break-all text-gray-500 dark:text-gray-400">
+                  <span class="mr-0.5">↳</span>{{ row.upstream_model }}
+                </div>
               </div>
-              <div class="break-all text-gray-500 dark:text-gray-400">
-                <span class="mr-0.5">↳</span>{{ row.upstream_model }}
+              <div v-else-if="row.response_model && row.response_model !== row.model && !userVisibleResponseModel(row)" class="space-y-0.5">
+                <div class="break-all font-medium text-gray-900 dark:text-white">
+                  {{ row.model }}
+                </div>
+                <div class="break-all text-gray-500 dark:text-gray-400" :title="t('usage.responseModel')">
+                  <span class="mr-0.5">↳</span>{{ row.response_model }}
+                </div>
               </div>
-            </div>
-            <div v-else-if="row.response_model && row.response_model !== row.model && !userVisibleResponseModel(row)" class="space-y-0.5">
-              <div class="break-all font-medium text-gray-900 dark:text-white">
-                {{ row.model }}
-              </div>
-              <div class="break-all text-gray-500 dark:text-gray-400" :title="t('usage.responseModel')">
-                <span class="mr-0.5">↳</span>{{ row.response_model }}
-              </div>
-            </div>
-            <span v-else class="font-medium text-gray-900 dark:text-white">{{ row.model }}</span>
-            <div
-              v-if="userVisibleResponseModel(row)"
-              class="break-all text-gray-500 dark:text-gray-400"
-              data-testid="user-upstream-response-model"
-            >
-              <span class="mr-0.5">↳</span>{{ t('usage.upstreamResponseModel') }}: {{ userVisibleResponseModel(row) }}
-            </div>
-            <div
-              v-if="row.upstream_model_mismatch === true && row.upstream_response_model"
-              class="break-all pl-3 text-[11px]"
-              :class="isLikelyModelVariant(row) ? 'text-amber-600 dark:text-amber-400' : 'text-orange-600 dark:text-orange-400'"
-              :title="modelAuditTitle(row)"
-            >
-              <span class="mr-1">↳ {{ t('usage.upstreamResponseModel') }}:</span>{{ row.upstream_response_model }}
-              <span
-                class="ml-1 inline-flex rounded px-1 py-px text-[10px] font-medium ring-1 ring-inset"
-                :class="isLikelyModelVariant(row)
-                  ? 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30'
-                  : 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/30'"
+              <span v-else class="font-medium text-gray-900 dark:text-white">{{ row.model }}</span>
+              <div
+                v-if="userVisibleResponseModel(row)"
+                class="break-all text-gray-500 dark:text-gray-400"
+                data-testid="user-upstream-response-model"
               >
-                {{ isLikelyModelVariant(row) ? t('usage.modelVariant') : t('usage.modelMismatch') }}
-              </span>
+                <span class="mr-0.5">↳</span>{{ t('usage.upstreamResponseModel') }}: {{ userVisibleResponseModel(row) }}
+              </div>
+              <div
+                v-if="row.upstream_model_mismatch === true && row.upstream_response_model"
+                class="break-all pl-3 text-[11px]"
+                :class="isLikelyModelVariant(row) ? 'text-amber-600 dark:text-amber-400' : 'text-orange-600 dark:text-orange-400'"
+                :title="modelAuditTitle(row)"
+              >
+                <span class="mr-1">↳ {{ t('usage.upstreamResponseModel') }}:</span>{{ row.upstream_response_model }}
+                <span
+                  class="ml-1 inline-flex rounded px-1 py-px text-[10px] font-medium ring-1 ring-inset"
+                  :class="isLikelyModelVariant(row)
+                    ? 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30'
+                    : 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/30'"
+                >
+                  {{ isLikelyModelVariant(row) ? t('usage.modelVariant') : t('usage.modelMismatch') }}
+                </span>
+              </div>
             </div>
+            <UsageFastBadge v-if="normalizeUsageServiceTier(row.service_tier) === 'priority'" :row="row" />
           </div>
         </template>
 
@@ -249,7 +252,7 @@
             @mouseleave="!isMobile && scheduleHide(hideTooltip)"
             @click="showTooltip($event, row)">
             <span class="flex items-center gap-1.5">
-              <span class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(6) || '0.000000' }}</span>
+              <span class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(4) || '0.0000' }}</span>
               <span
                 v-if="showLongContextBadge && row.long_context_billing_applied"
                 data-testid="long-context-billing-marker"
@@ -262,7 +265,7 @@
               </span>
             </span>
             <span v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 block text-[11px] text-orange-500 dark:text-orange-400">
-              A ${{ accountBilled(row).toFixed(6) }}
+              A ${{ accountBilled(row).toFixed(4) }}
             </span>
           </button>
         </template>
@@ -464,7 +467,7 @@
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
             <div v-if="tooltipData?.customer_cost_details?.probe_penalty" class="flex items-center justify-between gap-4" data-testid="probe-penalty-adjustment">
               <span class="text-gray-400">{{ t('admin.accounts.probePenalty.adjustment') }}</span>
-              <span class="font-medium text-amber-300">${{ tooltipData.customer_cost_details.probe_penalty.adjustment.toFixed(8) }}</span>
+              <span class="font-medium text-amber-300">${{ tooltipData.customer_cost_details.probe_penalty.adjustment.toFixed(4) }}</span>
             </div>
             <div v-if="tooltipData && tooltipData.input_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
@@ -528,16 +531,16 @@
               </div>
               <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageUnitPrice') }}</span>
-                <span class="font-medium text-sky-300">${{ imageUnitPrice(tooltipData).toFixed(8) }}</span>
+                <span class="font-medium text-sky-300">${{ imageUnitPrice(tooltipData).toFixed(4) }}</span>
               </div>
               <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageTotalPrice') }}</span>
-                <span class="font-medium text-white">${{ tooltipData.total_cost?.toFixed(8) || '0.00000000' }}</span>
+                <span class="font-medium text-white">${{ tooltipData.total_cost?.toFixed(4) || '0.0000' }}</span>
               </div>
             </template>
             <div v-else class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
-              <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
+              <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(4) || '0.0000' }}</span>
             </div>
             <div v-for="price in cachePrices" :key="price.kind" :data-testid="'cache-unit-' + price.kind" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ cachePriceLabel(price.kind) }}</span>
@@ -563,11 +566,11 @@
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.original') }}</span>
-            <span class="font-medium text-white">{{ customerCostsUnavailable ? '—' : '$' + (customerSnapshot?.total_cost ?? tooltipData?.total_cost ?? 0).toFixed(8) }}</span>
+            <span class="font-medium text-white">{{ customerCostsUnavailable ? '—' : '$' + (customerSnapshot?.total_cost ?? tooltipData?.total_cost ?? 0).toFixed(4) }}</span>
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.userBilled') }}</span>
-            <span class="font-semibold text-green-400">${{ tooltipData?.actual_cost?.toFixed(8) || '0.00000000' }}</span>
+            <span class="font-semibold text-green-400">${{ tooltipData?.actual_cost?.toFixed(4) || '0.0000' }}</span>
           </div>
           <!-- Account billing (separated from user billing) -->
           <template v-if="showAccountBilling">
@@ -582,7 +585,7 @@
                   total_cost: tooltipData?.total_cost,
                   account_stats_cost: tooltipData?.account_stats_cost,
                   account_rate_multiplier: tooltipData?.account_rate_multiplier,
-                }).toFixed(8) }}
+                }).toFixed(4) }}
               </span>
             </div>
             <!-- 本次消耗的上游积分（Kiro / Leonardo）及按账号单价估算的成本 -->
@@ -591,7 +594,7 @@
               <span class="font-semibold text-amber-300">
                 {{ formatUpstreamCredits(tooltipData?.upstream_credits) }}
                 <span v-if="(tooltipData?.upstream_credit_cost ?? 0) > 0" class="font-medium text-gray-300">
-                  ({{ t('usage.upstreamCreditCostApprox', { amount: '$' + (tooltipData?.upstream_credit_cost ?? 0).toFixed(6) }) }})
+                  ({{ t('usage.upstreamCreditCostApprox', { amount: '$' + (tooltipData?.upstream_credit_cost ?? 0).toFixed(4) }) }})
                 </span>
               </span>
             </div>
@@ -605,6 +608,7 @@
 import { computed, ref, inject, onUnmounted } from 'vue'
 import { useWindowSize } from '@vueuse/core'
 import UsageDetailPopover from './UsageDetailPopover.vue'
+import Icon from '@/components/icons/Icon.vue'
 import UsageApiKeyName from './UsageApiKeyName.vue'
 import { observerUsageContext } from './observerUsageContext'
 import { useI18n } from 'vue-i18n'
@@ -612,7 +616,7 @@ import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
-import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
+import { getUsageServiceTierLabel, normalizeUsageServiceTier } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
 import {
   LATENCY_BAR_FROM_CLASSES,
@@ -659,7 +663,7 @@ function accountBilled(row: { total_cost?: number | null; account_stats_cost?: n
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
-import Icon from '@/components/icons/Icon.vue'
+import UsageFastBadge from './UsageFastBadge.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import { userVisibleUpstreamResponseModel } from '@/utils/upstreamResponseModel'
 import type { AdminUsageLog, CustomerCacheCostKind } from '@/types'
@@ -806,7 +810,7 @@ function customerAmount(component: CostComponent): string {
   if (customerCostsUnavailable.value) return '—'
   const detail = customerSnapshot.value
   const amount = detail ? detail[component] : (tooltipData.value?.[component] ?? 0)
-  return '$' + amount.toFixed(8)
+  return '$' + amount.toFixed(4)
 }
 function customerUnitPrice(component: CostComponent, tokens: number): string {
   if (customerCostsUnavailable.value) return '—'

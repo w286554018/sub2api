@@ -383,8 +383,8 @@ const showBalance = computed(() => {
 })
 // Same "$12.34" style as the other cost cells in the account table.
 const formatBalanceAmount = (value: number, unit?: string) => {
-  const amount = Math.abs(value).toFixed(2)
-  const sign = value < 0 && amount !== '0.00' ? '-' : ''
+  const amount = Math.abs(value).toFixed(4)
+  const sign = value < 0 && amount !== '0.0000' ? '-' : ''
   const currency = unit || 'USD'
   return currency.toUpperCase() === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`
 }

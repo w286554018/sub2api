@@ -41,7 +41,7 @@ const failed = ref(false)
 const loading = ref(false)
 let visit = 0
 function usd(amount: number) {
-  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 })
 }
 const rows = computed(() => {
   const p = props.modelValue

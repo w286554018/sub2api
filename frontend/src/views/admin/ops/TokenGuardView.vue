@@ -6,7 +6,6 @@
         <div>
           <p class="eyebrow">{{ t('accountOps.smartTitle') }}</p>
           <h2>{{ t('tokenGuard.title') }}</h2>
-          <p class="subtitle">{{ t('tokenGuard.description') }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button class="btn btn-secondary inline-flex items-center gap-2" :disabled="loading" @click="load()">

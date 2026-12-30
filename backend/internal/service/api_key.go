@@ -28,6 +28,7 @@ func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
 }
 
 type APIKey struct {
+	studioBilling  bool
 	FundingLeaseID string `json:"-"` // Request-local asynchronous settlement handoff.
 	TeamID         *int64
 	Team           *Team

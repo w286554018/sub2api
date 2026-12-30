@@ -4,7 +4,6 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 class="text-2xl font-semibold text-gray-900 dark:text-gray-100">{{ t('admin.intelligentTests.title') }}</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t(`admin.intelligentTests.modes.${mode}.description`) }}</p>
         </div>
         <button type="button" class="btn btn-secondary" :disabled="loading || settingsLoading" @click="refresh">
           <Icon name="refresh" size="sm" :class="loading || settingsLoading ? 'animate-spin' : ''" />

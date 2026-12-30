@@ -16,7 +16,10 @@
           <div class="signal-request-model">
             <Icon name="beaker" size="md" />
             <div>
-              <p>{{ log.model }}</p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <p>{{ log.model }}</p>
+                <UsageFastBadge v-if="normalizeUsageServiceTier(log.service_tier) === 'priority'" :row="log" />
+              </div>
               <p v-if="visibleResponseModel(log)" class="signal-response-model">{{ t('usage.upstreamResponseModel') }}: {{ visibleResponseModel(log) }}</p>
               <time :datetime="log.created_at">{{ formatDateTime(log.created_at) }}</time>
             </div>
@@ -41,6 +44,8 @@ import './signal-dashboard.css'
 import { useI18n } from 'vue-i18n'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
+import UsageFastBadge from '@/components/admin/usage/UsageFastBadge.vue'
+import { normalizeUsageServiceTier } from '@/utils/usageServiceTier'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime } from '@/utils/format'
 import { userVisibleUpstreamResponseModel } from '@/utils/upstreamResponseModel'

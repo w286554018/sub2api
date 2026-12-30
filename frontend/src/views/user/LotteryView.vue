@@ -262,7 +262,7 @@ const page = ref(1),
   pendingKeys = ref<string[]>([])
 const storageKey = () => `sub2api.lottery.${auth.user?.id}.${selectedID.value}`
 const money = (n: number) =>
-  new Intl.NumberFormat(locale.value, { maximumFractionDigits: 8 }).format(n)
+  new Intl.NumberFormat(locale.value, { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(n)
 const prizeValue = (prize: ReelPrize) => prize.kind === 'balance' ? money(prize.amount)
   : prize.kind === 'subscription' ? t('lottery.days', { days: prize.validity_days }) : t('lottery.textPrize')
 const hasBalanceResult = computed(() => results.value.some(result => result.prize.kind === 'balance'))

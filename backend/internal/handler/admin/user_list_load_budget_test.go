@@ -30,10 +30,10 @@ func (s *userListBudgetCache) GetUsersLoadBatch(ctx context.Context, users []ser
 
 type userListBudgetDebt struct {
 	service.AutoCreditRepository
-	read func(context.Context, []int64) (map[int64]string, error)
+	read func(context.Context, []int64) (map[int64]service.AutoCreditSummary, error)
 }
 
-func (s *userListBudgetDebt) OutstandingByUsers(ctx context.Context, ids []int64) (map[int64]string, error) {
+func (s *userListBudgetDebt) SummariesByUsers(ctx context.Context, ids []int64) (map[int64]service.AutoCreditSummary, error) {
 	return s.read(ctx, ids)
 }
 
@@ -86,11 +86,11 @@ func TestUserListLoadBudgetCachedRecovery(t *testing.T) {
 	}}
 	h := NewUserHandler(admin, service.NewConcurrencyService(cache), nil, nil, nil, nil, nil)
 	debtCalls := 0
-	h.SetAutoCredit(&userListBudgetDebt{read: func(ctx context.Context, ids []int64) (map[int64]string, error) {
+	h.SetAutoCredit(&userListBudgetDebt{read: func(ctx context.Context, ids []int64) (map[int64]service.AutoCreditSummary, error) {
 		debtCalls++
 		require.NoError(t, ctx.Err(), "the metric deadline must not cancel the debt query")
 		require.Equal(t, []int64{42, 43}, ids)
-		return map[int64]string{42: "4.25", 43: "0"}, nil
+		return map[int64]service.AutoCreditSummary{42: {Enabled: true, Outstanding: "4.25"}, 43: {Outstanding: "0"}}, nil
 	}})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,6 +105,8 @@ func TestUserListLoadBudgetCachedRecovery(t *testing.T) {
 	require.Zero(t, first.Data.Items[0].CurrentConcurrency) // legacy field, availability is authoritative
 	require.Nil(t, first.Data.Items[0].CurrentRPM)
 	require.Equal(t, "4.25", first.Data.Items[0].AutoCreditOutstanding)
+	require.True(t, first.Data.Items[0].AutoCreditEnabled)
+	require.False(t, first.Data.Items[1].AutoCreditEnabled)
 	require.Equal(t, float64(12), first.Data.Items[0].Balance)
 	require.Equal(t, 0.85, first.Data.Items[0].GroupRates[9])
 	require.Len(t, first.Data.Items[0].Subscriptions, 1)
@@ -184,7 +186,7 @@ func TestUserListLoadBudgetErrorsAndRestrictedPermissions(t *testing.T) {
 				return nil, errors.New("metrics unavailable")
 			}}
 			h := NewUserHandler(admin, service.NewConcurrencyService(cache), nil, nil, nil, nil, nil)
-			h.SetAutoCredit(&userListBudgetDebt{read: func(context.Context, []int64) (map[int64]string, error) {
+			h.SetAutoCredit(&userListBudgetDebt{read: func(context.Context, []int64) (map[int64]service.AutoCreditSummary, error) {
 				debtCalls++
 				return nil, errors.New("debt unavailable")
 			}})

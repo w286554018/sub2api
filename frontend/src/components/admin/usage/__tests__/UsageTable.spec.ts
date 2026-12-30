@@ -214,7 +214,7 @@ describe('admin UsageTable tooltip', () => {
       expect(wrapper.find('[data-request-id="refused"]').text()).toContain(messages.imageSafetyRejected)
       expect(wrapper.find('[data-request-id="failed"]').text()).toContain(messages.imageGenerationFailed)
       expect(wrapper.find('[data-request-id="unknown"] [data-testid="image-failure-status"]').exists()).toBe(false)
-      expect(wrapper.find('[data-request-id="refused"]').text()).toContain('$0.000000')
+      expect(wrapper.find('[data-request-id="refused"]').text()).toContain('$0.0000')
     } finally {
       wrapper.unmount()
       locale = 'en'
@@ -500,13 +500,13 @@ describe('admin UsageTable tooltip', () => {
     expect(text).toContain('Account rate')
     expect(text).toContain('User billed')
     expect(text).toContain('Account billed')
-    expect(text).toContain('$0.092883')
+    expect(text).toContain('$0.0929')
     expect(text).toContain('$5.0000 / 1M tokens')
     expect(text).toContain('$30.0000 / 1M tokens')
-    expect(text).toContain('$0.069568')
+    expect(text).toContain('$0.0696')
   })
 
-  it.each(['token', 'image', 'per_request'])('keeps eight decimal places in %s cost details', async (billingMode) => {
+  it.each(['token', 'image', 'per_request'])('keeps four decimal places in %s cost details', async (billingMode) => {
     const row = {
       ...baseImageRow,
       billing_mode: billingMode,
@@ -529,15 +529,12 @@ describe('admin UsageTable tooltip', () => {
     const triggers = wrapper.findAll('.group.relative')
     await triggers[triggers.length - 1].trigger('mouseenter')
     const amounts = wrapper.get('.fixed').findAll('span').map(span => span.text())
-    expect(amounts).toEqual(expect.arrayContaining([
-      '$0.00000001', '$0.00000002', '$0.00000003', '$0.00000004',
-      '$0.00000005', '$0.00000006', '$0.00000022', '$0.00000042', '$0.00000018',
-    ]))
-    if (billingMode === 'image') expect(amounts).toContain('$0.00000011')
+    const displayedCosts = amounts.filter(text => text === '$0.0000')
+    expect(displayedCosts.length).toBeGreaterThanOrEqual(billingMode === 'image' ? 10 : 9)
     wrapper.unmount()
   })
 
-  it('uses eight decimal places for missing cost values', async () => {
+  it('uses four decimal places for missing cost values', async () => {
     const wrapper = mount(UsageTable, {
       props: {
         data: [{ ...baseImageRow, billing_mode: 'per_request', image_count: 0, total_cost: undefined, actual_cost: undefined }],
@@ -549,7 +546,7 @@ describe('admin UsageTable tooltip', () => {
     const triggers = wrapper.findAll('.group.relative')
     await triggers[triggers.length - 1].trigger('mouseenter')
     const amounts = wrapper.get('.fixed').findAll('span').map(span => span.text()).filter(text => text.startsWith('$'))
-    expect(amounts).toEqual(['$0.00000000', '$0.00000000', '$0.00000000', '$0.00000000'])
+    expect(amounts).toEqual(['$0.0000', '$0.0000', '$0.0000', '$0.0000'])
     wrapper.unmount()
   })
 
@@ -1599,7 +1596,7 @@ describe('Free Fast customer cost snapshot', () => {
       await wrapper.get('button[aria-label="Cost Breakdown"]').trigger('click')
       await nextTick()
       const text = wrapper.get('[role="tooltip"]').text()
-      for (const amount of ['$0.00071000', '$0.00095000', '$0.00166000', '$0.01000000']) expect(text).toContain(amount)
+      for (const amount of ['$0.0007', '$0.0009', '$0.0017', '$0.0100']) expect(text).toContain(amount)
       expect(row.total_cost).toBe(.00332)
     } finally { wrapper.unmount() }
   })
@@ -1624,15 +1621,15 @@ describe('Free Fast customer cost snapshot', () => {
       await wrapper.get('button[aria-label="Cost Breakdown"]').trigger('click')
       await nextTick()
       const text = wrapper.get('[role="tooltip"]').text()
-      expect(text).toContain('$10.00')
-      expect(text).toContain('$50.00')
-      expect(text).toContain('$0.00071000')
-      expect(text).toContain('$0.00095000')
-      expect(text).toContain('$0.00099600')
+      expect(text).toContain('$10.0000')
+      expect(text).toContain('$50.0000')
+      expect(text).toContain('$0.0007')
+      expect(text).toContain('$0.0009')
+      expect(text).toContain('$0.0010')
       expect(text).toContain('Fast')
       expect(text).not.toMatch(/Free Fast|Fast 加速免费|按 Standard 计费/)
-      expect(text).not.toContain('$20.00')
-      if (showAccountBilling) expect(text).toContain('$0.00166000')
+      expect(text).not.toContain('$20.0000')
+      if (showAccountBilling) expect(text).toContain('$0.0017')
       expect(row.input_cost).toBe(0.00142)
     } finally { wrapper.unmount() }
   })
@@ -1640,6 +1637,27 @@ describe('Free Fast customer cost snapshot', () => {
 
 
 describe('Free Fast screenshot arithmetic and history', () => {
+  it.each([true, false])('labels the saved Fast charge next to the model, admin=%s', async (showAccountBilling) => {
+    const wrapper = mount(UsageTable, {
+      props: { data: [freeFastCustomerCostFixture], loading: false, columns: [], showAccountBilling },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const badge = '[data-testid="fast-badge"]'
+      expect(wrapper.get(badge).text()).toContain('usage.fastWaived')
+      await wrapper.get(badge).trigger('mouseenter')
+      expect(wrapper.get('[role="tooltip"] s').text()).toBe('2×')
+      await wrapper.get(badge).trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+      await wrapper.setProps({ data: [{ ...freeFastCustomerCostFixture, service_tier: 'fast', customer_cost_details: null, actual_cost: 0.13520025 }] })
+      expect(wrapper.get(badge).text()).toBe('Fast')
+      await wrapper.get(badge).trigger('click')
+      expect(wrapper.get('[role="tooltip"]').text()).toContain('usage.fastPaidInfo')
+      await wrapper.setProps({ data: [{ ...freeFastCustomerCostFixture, service_tier: 'default' }] })
+      expect(wrapper.find(badge).exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
+
   async function openCost(row: Record<string, unknown>, showAccountBilling = true) {
     const wrapper = mount(UsageTable, {
       props: { data: [row], loading: false, columns: [], showAccountBilling },
@@ -1654,12 +1672,12 @@ describe('Free Fast screenshot arithmetic and history', () => {
     const wrapper = await openCost({ ...freeFastCustomerCostFixture }, admin)
     try {
       const text = wrapper.get('[role="tooltip"]').text()
-      for (const amount of ['0.08345000', '0.00680000', '0.01496250', '0.03746900', '0.14268150', '0.07134075']) expect(text).toContain('$' + amount)
+      for (const amount of ['0.0834', '0.0068', '0.0150', '0.0375', '0.1427', '0.0713']) expect(text).toContain('$' + amount)
       expect(text).toContain('$10.0000')
       expect(text).toContain('$50.0000')
       expect(text).toContain('0.50x')
       expect(text).toContain('Fast')
-      expect(text.includes('$0.27040050')).toBe(admin)
+      expect(text.includes('$0.2704')).toBe(admin)
       expect(text).not.toMatch(/Free Fast|Fast 加速免费|按 Standard 计费/)
     } finally { wrapper.unmount() }
   })
@@ -1670,8 +1688,8 @@ describe('Free Fast screenshot arithmetic and history', () => {
       const text = wrapper.get('[role="tooltip"]').text()
       expect(text).toContain('Input price—')
       expect(text).toContain('Input Cost—')
-      expect(text).toContain('$0.07134075')
-      expect(text).toContain('$0.27040050')
+      expect(text).toContain('$0.0713')
+      expect(text).toContain('$0.2704')
       expect(text).not.toContain('$10.0000')
       expect(text).not.toContain('$20.0000')
     } finally { wrapper.unmount() }
@@ -1683,8 +1701,8 @@ describe('Free Fast screenshot arithmetic and history', () => {
       const text = wrapper.get('[role="tooltip"]').text()
       expect(text).toContain('$20.0000')
       expect(text).toContain('$100.0000')
-      expect(text).toContain('$0.16690000')
-      expect(text).toContain('$0.27040050')
+      expect(text).toContain('$0.1669')
+      expect(text).toContain('$0.2704')
     } finally { wrapper.unmount() }
   })
 
@@ -1696,8 +1714,8 @@ describe('Free Fast screenshot arithmetic and history', () => {
     try {
       const text = wrapper.get('[role="tooltip"]').text()
       expect(text).toContain('1.80x')
-      expect(text).toContain('$0.08345000')
-      expect(text).toContain('$0.25682670')
+      expect(text).toContain('$0.0834')
+      expect(text).toContain('$0.2568')
     } finally { wrapper.unmount() }
   })
 
@@ -1741,7 +1759,7 @@ describe('Free Fast screenshot arithmetic and history', () => {
     const wrapper = await openCost({ ...freeFastCustomerCostFixture, customer_cost_details: null, ...fields })
     try {
       const text = wrapper.get('[role="tooltip"]').text()
-      expect(text).toContain('Input Cost$0.16690000')
+      expect(text).toContain('Input Cost$0.1669')
       expect(text).not.toContain('Input Cost—')
     } finally { wrapper.unmount() }
   })
@@ -1752,7 +1770,7 @@ describe('Free Fast screenshot arithmetic and history', () => {
       const text = wrapper.get('[role="tooltip"]').text()
       expect(text).toContain('Input price—')
       expect(text).toContain('Input Cost—')
-      expect(text).toContain('$0.07134075')
+      expect(text).toContain('$0.0713')
       expect(text).not.toContain('$20.0000')
     } finally { wrapper.unmount() }
   })
@@ -1774,7 +1792,7 @@ describe('Free Fast screenshot arithmetic and history', () => {
       expect(wrapper.get('[data-testid="cache-unit-read"]').text()).toContain('$1.0000')
       expect(wrapper.get('[data-testid="cache-unit-write_30m"]').text()).toContain('$12.5000')
       expect(wrapper.get('[data-testid="cache-unit-write_12h"]').text()).toContain('$25.0000')
-      expect(wrapper.get('[role="tooltip"]').text()).toContain('$0.00046250')
+      expect(wrapper.get('[role="tooltip"]').text()).toContain('$0.0005')
     } finally { wrapper.unmount() }
   })
   it('G1 preserves v1 known amounts but does not invent missing cache unit prices', async () => {
@@ -1782,7 +1800,7 @@ describe('Free Fast screenshot arithmetic and history', () => {
     try {
       expect(wrapper.get('[data-testid="cache-unit-read"]').text()).toContain('—')
       expect(wrapper.get('[data-testid="cache-unit-write_30m"]').text()).toContain('—')
-      expect(wrapper.get('[role="tooltip"]').text()).toContain('$0.01496250')
+      expect(wrapper.get('[role="tooltip"]').text()).toContain('$0.0150')
     } finally { wrapper.unmount() }
   })
 

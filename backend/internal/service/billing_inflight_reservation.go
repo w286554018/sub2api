@@ -353,6 +353,9 @@ func (s *BillingCacheService) reserveInflight(ctx context.Context, user *User, g
 		return nil, nil
 	}
 	if !allowed {
+		if postpaid, checkErr := s.isPostpaid(ctx, user); checkErr != nil || postpaid {
+			return nil, checkErr
+		}
 		logger.LegacyPrintf("service.billing_cache", "inflight reservation rejected: user=%d balance=%.6f inflight=%.6f estimate=%.6f", user.ID, balance, inflight, estimate)
 		return nil, ErrInsufficientBalance
 	}

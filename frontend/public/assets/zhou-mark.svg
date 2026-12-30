@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Zhou">
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="56%" r="64%">
+      <stop stop-color="#253655"/>
+      <stop offset="1" stop-color="#030711"/>
+    </radialGradient>
+    <path id="orbit" d="M60 18 106 98H14Z" pathLength="300"/>
+    <style>
+      .light { animation: orbit 5.4s linear infinite }
+      .core { transform-origin: 60px 71.33px; animation: pulse 3.6s ease-in-out infinite alternate }
+      @keyframes orbit { to { stroke-dashoffset: -100 } }
+      @keyframes pulse { to { transform: scale(.72); opacity: .55 } }
+      @media (prefers-reduced-motion: reduce) { .light, .core { animation: none } }
+    </style>
+  </defs>
+  <rect width="120" height="120" rx="25" fill="url(#sky)"/>
+  <path fill="white" fill-rule="evenodd" d="M60 18 106 98H14ZM60 38 31 88H89Z"/>
+  <path class="core" fill="white" d="M60 85 47 63H73Z"/>
+  <g fill="none" stroke-linecap="round" stroke-dasharray=".1 99.9" stroke="white">
+    <use href="#orbit" class="light" stroke="#84bfff" stroke-width="25" opacity=".16"/>
+    <use href="#orbit" class="light" stroke="#aacfff" stroke-width="17" opacity=".55"/>
+    <use href="#orbit" class="light" stroke-width="11"/>
+  </g>
+</svg>

@@ -66,7 +66,7 @@ function detail(item: TeamActivity) {
   if (d.kind) parts.push(t(`teams.access.${d.kind}`))
   if (d.role) parts.push(t(`teams.roles.${d.role}`))
   if (d.status) parts.push(t(`teams.${item.action === 'team_updated' ? 'status' : 'memberStatus'}.${d.status}`))
-  if (d.amount != null) parts.push(formatTeamUsd(d.amount, 6))
+  if (d.amount != null) parts.push(formatTeamUsd(d.amount))
   if (d.period) parts.push(t(`teams.members.${d.period}`))
   if (d.quota != null) parts.push(d.previous_quota != null && d.previous_quota !== d.quota
     ? `${quota(d.previous_quota)} → ${quota(d.quota)}` : quota(d.quota))

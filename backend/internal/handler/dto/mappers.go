@@ -845,6 +845,10 @@ func UsageLogFromServiceForUser(l *service.UsageLog, showUpstreamResponseModel b
 		return nil
 	}
 	u := usageLogFromServiceUser(l)
+	if l.APIKey != nil && l.APIKey.Status == "internal" {
+		u.APIKeyID = 0
+		u.APIKey = nil
+	}
 	if showUpstreamResponseModel {
 		u.UpstreamResponseModel = visibleUpstreamResponseModel(l.UpstreamResponseModel)
 	}

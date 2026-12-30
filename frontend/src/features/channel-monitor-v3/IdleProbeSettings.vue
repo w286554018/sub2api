@@ -203,7 +203,7 @@ function configIssue(stat: MonitorV3IdleProbeStat) {
 /** Probes cost fractions of a cent; keep enough digits to show them. */
 function formatCost(value: number) {
   if (!value) return '0'
-  return value < 0.01 ? value.toFixed(4) : value.toFixed(2)
+  return value.toFixed(4)
 }
 
 async function save() {

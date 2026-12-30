@@ -35,7 +35,7 @@ describe('CryptoPaymentView', () => {
   it('shows the exact crypto amount, selected network and receiving address', async () => {
     const page = render(); await flushPromises()
     expect(page.text()).toContain('4.01 USDC')
-    expect(page.text()).toContain('28.88 CNY')
+    expect(page.text()).toContain('28.8800 CNY')
     expect(page.text()).toContain('USDC (Base)')
     expect(page.get('[data-testid="receiving-address"]').text()).toBe(checkout.address)
     expect(page.find('img').exists()).toBe(true)

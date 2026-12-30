@@ -132,7 +132,7 @@ const limit = ref(50)
 let reqSeq = 0
 
 const fmtTokens = (v: number) => formatCompactNumber(v)
-const fmtCost = (v: number) => formatCostFixed(v, 4)
+const fmtCost = (v: number) => formatCostFixed(v)
 
 const setSort = (key: SortKey) => {
   if (sortBy.value === key) return

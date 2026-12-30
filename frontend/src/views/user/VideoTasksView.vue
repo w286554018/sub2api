@@ -2,7 +2,7 @@
   <AppLayout>
     <div class="space-y-5" data-testid="video-tasks-page">
       <header class="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('videoTasks.title') }}</h1><p class="mt-1 text-sm text-gray-500 dark:text-dark-300">{{ t('videoTasks.description') }}</p></div>
+        <div><h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('videoTasks.title') }}</h1></div>
         <button type="button" class="btn btn-secondary" :disabled="loading" @click="refresh">{{ t('videoTasks.refresh') }}</button>
       </header>
       <p class="text-sm text-gray-500 dark:text-dark-300">{{ t('videoTasks.historyHint') }}</p>
@@ -76,7 +76,7 @@ const columns = computed(() => ['task_id', 'model', 'status', 'api_key_name', 'p
 const formatDate = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'medium', timeZone: timezone }).format(new Date(value))
 const duration = (value: number | null) => value == null ? unknown.value : `${(value / 1000).toFixed(1)} s`
 const moneyState = (value: string) => ['precharged', 'review', 'settling', 'settled', 'released', 'pending', 'refunded'].includes(value) ? t(`videoTasks.${value}`) : unknown.value
-const cost = (value: string | null | undefined) => value == null ? unknown.value : `$${value} USD`
+const cost = (value: string | null | undefined) => value == null ? unknown.value : `$${Number(value).toFixed(4)} USD`
 const copied = ref(false)
 async function copyID(value: string) { copied.value = false; try { await navigator.clipboard.writeText(value); copied.value = true } catch { /* The selectable task ID remains available. */ } }
 const detailFields = computed(() => {

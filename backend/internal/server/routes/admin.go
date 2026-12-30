@@ -29,17 +29,7 @@ func RegisterAdminRoutes(
 		registerOpenAIOAuthReauthWorkerRoutes(v1, h)
 	}
 
-	admin := v1.Group("/admin")
-	admin.Use(gin.HandlerFunc(adminAuth))
-	// 面板全局按用户限流（默认管理员豁免，可在系统设置中关闭豁免）
-	admin.Use(panelRateLimiter.Global())
-	// 审计中间件挂在认证之后：所有管理面变更类操作 + 敏感读取入审计日志
-	admin.Use(gin.HandlerFunc(auditLog))
-	admin.Use(h.Admin.Account.AuthorizeObserver)
-	admin.Use(middleware.AdminComplianceGuard(settingService))
-	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
-	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
-	admin.Use(h.Admin.Account.InitialOAuthProxyGuard)
+	admin := adminGroup(v1, h, adminAuth, auditLog, settingService, panelRateLimiter)
 	registerQQBotAdminRoutes(admin, h)
 	if h.Subsite != nil {
 		admin.GET("/collaboration/settings", h.Subsite.Settings)
@@ -433,10 +423,33 @@ func registerDashboardRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	}
 }
 
+func adminGroup(v1 *gin.RouterGroup, h *handler.Handlers, auth middleware.AdminAuthMiddleware, audit middleware.AuditLogMiddleware, settings *service.SettingService, limiter *middleware.PanelRateLimiter) *gin.RouterGroup {
+	return v1.Group("/admin", gin.HandlerFunc(auth), limiter.Global(), gin.HandlerFunc(audit),
+		h.Admin.Account.AuthorizeObserver, middleware.AdminComplianceGuard(settings),
+		h.Admin.Account.ScopedAdminKeyAccounts, h.Admin.Account.InitialOAuthProxyGuard)
+}
+
+// 分组管理实例与主站共用管理员认证、限流和审计，只开放用户列表及垫付管理。
+func RegisterBillingGroupRoutes(v1 *gin.RouterGroup, h *handler.Handlers, auth middleware.AdminAuthMiddleware, audit middleware.AuditLogMiddleware, settings *service.SettingService, limiter *middleware.PanelRateLimiter) {
+	admin := adminGroup(v1, h, auth, audit, settings, limiter)
+	registerBillingUsers(admin.Group("/users"), h)
+}
+
+func RegisterAccountEditRoute(v1 *gin.RouterGroup, h *handler.Handlers, auth middleware.AdminAuthMiddleware, audit middleware.AuditLogMiddleware, settings *service.SettingService, limiter *middleware.PanelRateLimiter) {
+	adminGroup(v1, h, auth, audit, settings, limiter).PUT("/accounts/:id", h.Admin.Account.Update)
+}
+
+func registerBillingUsers(users *gin.RouterGroup, h *handler.Handlers) {
+	users.GET("", h.Admin.User.List)
+	users.GET("/:id/auto-credit", h.Admin.User.GetAutoCredit)
+	users.PUT("/:id/auto-credit", h.Admin.User.SaveAutoCredit)
+	users.POST("/:id/auto-credit/:entry_id/settle", h.Admin.User.SettleAutoCredit)
+}
+
 func registerUserManagementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	users := admin.Group("/users")
 	{
-		users.GET("", h.Admin.User.List)
+		registerBillingUsers(users, h)
 		users.GET("/live-usage", h.Admin.User.GetLiveUsage)
 		users.GET("/:id", h.Admin.User.GetByID)
 		users.POST("/:id/auth-identities", h.Admin.User.BindAuthIdentity)
@@ -447,9 +460,6 @@ func registerUserManagementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		users.GET("/:id/api-keys", h.Admin.User.GetUserAPIKeys)
 		users.GET("/:id/usage", h.Admin.User.GetUserUsage)
 		users.GET("/:id/balance-history", h.Admin.User.GetBalanceHistory)
-		users.GET("/:id/auto-credit", h.Admin.User.GetAutoCredit)
-		users.PUT("/:id/auto-credit", h.Admin.User.SaveAutoCredit)
-		users.POST("/:id/auto-credit/:entry_id/settle", h.Admin.User.SettleAutoCredit)
 		users.POST("/:id/replace-group", h.Admin.User.ReplaceGroup)
 		users.GET("/:id/rpm-status", h.Admin.User.GetUserRPMStatus)
 		users.POST("/batch-concurrency", h.Admin.User.BatchUpdateConcurrency)

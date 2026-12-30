@@ -32,7 +32,7 @@
                 <td class="min-w-64 p-4"><AdminKeySecret :api-key="item" /></td>
                 <td class="p-4">{{ item.group?.name || t('common.none') }}</td>
                 <td class="p-4">{{ statusLabel(item.status) }}</td>
-                <td class="whitespace-nowrap p-4">${{ Number(item.quota_used || 0).toFixed(2) }} / {{ item.quota > 0 ? `$${Number(item.quota).toFixed(2)}` : t('adminKeys.unlimited') }}</td>
+                <td class="whitespace-nowrap p-4">${{ Number(item.quota_used || 0).toFixed(4) }} / {{ item.quota > 0 ? `$${Number(item.quota).toFixed(4)}` : t('adminKeys.unlimited') }}</td>
               </tr>
               <tr v-if="items.length === 0"><td colspan="6" class="p-10 text-center text-gray-500">{{ t('common.noData') }}</td></tr>
             </tbody>

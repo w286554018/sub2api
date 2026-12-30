@@ -408,7 +408,7 @@ const dashboardRefreshToken = ref(0)
 // Countdown timer (drives auto refresh; updates every second)
 const { pause: pauseCountdown, resume: resumeCountdown } = useIntervalFn(
   () => {
-    if (!autoRefreshEnabled.value) return
+    if (document.hidden || !autoRefreshEnabled.value) return
     if (!opsEnabled.value) return
     if (loading.value) return
 
@@ -489,9 +489,7 @@ function onCustomTimeRangeChange(startTime: string, endTime: string) {
 }
 
 async function onSettingsSaved() {
-  await loadDashboardAdvancedSettings()
-  loadThresholds()
-  fetchData()
+  await Promise.all([loadDashboardAdvancedSettings(), loadThresholds(), fetchData()])
 }
 
 function onPlatformChange(v: string | number | boolean | null) {
@@ -751,7 +749,7 @@ async function fetchData() {
     lastUpdated.value = new Date()
 
     // Trigger child component refreshes using the same cadence as the header.
-    dashboardRefreshToken.value += 1
+    if (hasLoadedOnce.value) dashboardRefreshToken.value += 1
 
     // Reset auto refresh countdown after successful fetch
     if (autoRefreshEnabled.value) {
@@ -789,21 +787,10 @@ watch(
   () => {
     if (isSyncingRouteQuery.value) return
 
-    const prevTimeRange = timeRange.value
-    const prevPlatform = platform.value
-    const prevGroupId = groupId.value
-
+    // The batched filter watcher above owns the single refresh for route changes.
     isApplyingRouteQuery.value = true
     applyRouteQueryToState()
     isApplyingRouteQuery.value = false
-
-    const changed =
-      prevTimeRange !== timeRange.value || prevPlatform !== platform.value || prevGroupId !== groupId.value
-    if (changed) {
-      if (opsEnabled.value) {
-        fetchData()
-      }
-    }
   }
 )
 
@@ -817,15 +804,7 @@ onMounted(async () => {
     return
   }
 
-  // Load thresholds configuration
-  loadThresholds()
-
-  // Load auto refresh settings
-  await loadDashboardAdvancedSettings()
-
-  if (opsEnabled.value) {
-    await fetchData()
-  }
+  await Promise.all([loadThresholds(), loadDashboardAdvancedSettings(), fetchData()])
 
   // Start auto refresh if enabled
   if (autoRefreshEnabled.value) {
@@ -860,10 +839,4 @@ watch(autoRefreshEnabled, (enabled) => {
   }
 })
 
-// Reload auto refresh settings after settings dialog is closed
-watch(showSettingsDialog, async (show) => {
-  if (!show) {
-    await loadDashboardAdvancedSettings()
-  }
-})
 </script>

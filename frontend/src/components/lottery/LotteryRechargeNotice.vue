@@ -64,7 +64,7 @@ const lottery = useLotteryStore()
 const pools = computed(() => lottery.enabled
   ? lottery.pools.filter(pool => pool.grant_enabled && (pool.mode === 'single' || pool.mode === 'cumulative'))
   : [])
-const money = (amount: number) => amount.toLocaleString(locale.value, { maximumFractionDigits: 8 })
+const money = (amount: number) => amount.toLocaleString(locale.value, { minimumFractionDigits: 4, maximumFractionDigits: 4 })
 
 onMounted(() => { void lottery.refresh() })
 </script>

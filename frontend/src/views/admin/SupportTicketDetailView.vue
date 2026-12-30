@@ -83,7 +83,7 @@
               </div>
               <div class="flex justify-between gap-3">
                 <dt class="text-gray-500 dark:text-gray-400">{{ t('supportTickets.admin.balance') }}</dt>
-                <dd class="text-gray-900 dark:text-gray-100">${{ (user?.balance ?? 0).toFixed(2) }}</dd>
+                <dd class="text-gray-900 dark:text-gray-100">${{ (user?.balance ?? 0).toFixed(4) }}</dd>
               </div>
               <div class="flex justify-between gap-3">
                 <dt class="text-gray-500 dark:text-gray-400">{{ t('supportTickets.admin.accountStatus') }}</dt>

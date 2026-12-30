@@ -65,6 +65,8 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 		log.Printf("[Ops] ListJobHeartbeats failed: %v", err)
 	}
 
+	thresholds, _ := s.GetMetricThresholds(ctx)
+	overview.TTFTLimits = dashboardTTFTLimits(thresholds)
 	overview.HealthScore = computeDashboardHealthScore(time.Now().UTC(), overview)
 
 	return overview, nil

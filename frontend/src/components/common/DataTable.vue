@@ -1,21 +1,21 @@
 <template>
   <div v-if="!isDesktopViewport" class="mobile-data-table min-w-0 space-y-3">
     <template v-if="loading">
-      <div v-for="i in 5" :key="i" class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900">
+      <div v-for="i in 5" :key="i" class="rounded-xl border border-[#ebedf0] bg-white p-4 dark:border-white/[0.08] dark:bg-[#181b22]">
         <div class="space-y-3">
           <div v-for="column in dataColumns" :key="column.key" class="flex justify-between">
-            <div class="h-4 w-20 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
-            <div class="h-4 w-32 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+            <div class="h-4 w-20 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]"></div>
+            <div class="h-4 w-32 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]"></div>
           </div>
-          <div v-if="hasActionsColumn" class="border-t border-gray-200 pt-3 dark:border-dark-700">
-            <div class="h-8 w-full animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+          <div v-if="hasActionsColumn" class="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+            <div class="h-8 w-full animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]"></div>
           </div>
         </div>
       </div>
     </template>
 
     <template v-else-if="!data || data.length === 0">
-      <div class="rounded-lg border border-gray-200 bg-white p-12 text-center dark:border-dark-700 dark:bg-dark-900">
+      <div class="rounded-xl border border-[#ebedf0] bg-white p-12 text-center dark:border-white/[0.08] dark:bg-[#181b22]">
         <slot name="empty">
           <div class="flex flex-col items-center">
             <Icon
@@ -34,7 +34,7 @@
     <template v-else>
       <div
         v-if="serverSideSort && sortableColumns.length > 0"
-        class="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 dark:border-dark-700 dark:bg-dark-900"
+        class="flex items-center gap-2 rounded-xl border border-[#ebedf0] bg-white px-3 py-2 dark:border-white/[0.08] dark:bg-[#181b22]"
         data-test="mobile-sort-controls"
       >
         <label class="shrink-0 text-xs font-medium text-gray-500 dark:text-dark-400" :for="mobileSortId">
@@ -73,7 +73,7 @@
       <div
         v-for="(row, index) in sortedData"
         :key="resolveRowKey(row, index)"
-        class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
+        class="rounded-xl border border-[#ebedf0] bg-white p-4 dark:border-white/[0.08] dark:bg-[#181b22]"
         :class="{
           'cursor-pointer': clickableRows,
           'border-primary-300 bg-primary-50/40 dark:border-primary-700 dark:bg-primary-900/10': selectable && isRowSelected(row, index)
@@ -107,7 +107,7 @@
               </slot>
             </div>
           </div>
-          <div v-if="hasActionsColumn" class="border-t border-gray-200 pt-3 dark:border-dark-700">
+          <div v-if="hasActionsColumn" class="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
             <slot name="cell-actions" :row="row" :value="row['actions']" :expanded="actionsExpanded"></slot>
           </div>
         </div>
@@ -124,8 +124,8 @@
       'is-scrollable': isScrollable
     }"
   >
-    <table class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700">
-      <thead class="table-header bg-gray-50 dark:bg-dark-800">
+    <table class="w-full min-w-max divide-y divide-[#ebedf0] dark:divide-white/[0.08]">
+      <thead class="table-header bg-[#f7f8fa] dark:bg-[#1f232c]">
         <tr>
           <th
             v-if="selectable"
@@ -148,9 +148,9 @@
             scope="col"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
-              'sticky-header-cell py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400',
+              'sticky-header-cell py-3 text-left text-xs font-medium uppercase tracking-wider text-[#64748b] dark:text-[#94a3b8]',
               getAdaptivePaddingClass(),
-              { 'cursor-pointer hover:bg-gray-100 dark:hover:bg-dark-700': column.sortable },
+              { 'cursor-pointer hover:bg-[#eef2f7] dark:hover:bg-white/[0.06]': column.sortable },
               getStickyColumnClass(column, index),
               column.class
             ]"
@@ -191,15 +191,15 @@
           </th>
         </tr>
       </thead>
-      <tbody class="table-body divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900">
+      <tbody class="table-body divide-y divide-[#f0f2f5] bg-white dark:divide-white/[0.08] dark:bg-[#181b22]">
         <!-- Loading skeleton -->
         <tr v-if="loading" v-for="i in 5" :key="i">
           <td v-if="selectable" class="w-11 min-w-11 px-3 py-4">
-            <div class="mx-auto h-4 w-4 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+            <div class="mx-auto h-4 w-4 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]"></div>
           </td>
           <td v-for="column in columns" :key="column.key" :class="['whitespace-nowrap py-4', getAdaptivePaddingClass()]">
             <div class="animate-pulse">
-              <div class="h-4 w-3/4 rounded bg-gray-200 dark:bg-dark-700"></div>
+              <div class="h-4 w-3/4 rounded bg-black/[0.06] dark:bg-white/[0.08]"></div>
             </div>
           </td>
         </tr>
@@ -238,7 +238,7 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-gray-50 dark:hover:bg-dark-800"
+            class="hover:bg-[#f7f9fc] dark:hover:bg-white/[0.04]"
             :class="{
               'cursor-pointer': clickableRows,
               'bg-primary-50/40 dark:bg-primary-900/10': selectable && isRowSelected(item.row, item.index)
@@ -1007,11 +1007,11 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 200;
-  background-color: rgb(249 250 251);
+  background-color: #f7f8fa;
 }
 
 .dark .table-wrapper .table-header {
-  background-color: rgb(31 41 55);
+  background-color: #1f232c;
 }
 
 /* 表体保持在表头下方 */
@@ -1025,11 +1025,11 @@ defineExpose({
   position: sticky;
   top: 0;
   z-index: 210; /* 必须高于所有表体内容 */
-  background-color: rgb(249 250 251);
+  background-color: #f7f8fa;
 }
 
 .dark .sticky-header-cell {
-  background-color: rgb(31 41 55);
+  background-color: #1f232c;
 }
 
 /* Sticky 列基础样式 */
@@ -1065,20 +1065,20 @@ defineExpose({
 
 /* 表体 sticky 列背景 */
 tbody .sticky-col {
-  background-color: white;
+  background-color: #ffffff;
 }
 
 .dark tbody .sticky-col {
-  background-color: rgb(17 24 39);
+  background-color: #181b22;
 }
 
 /* hover 状态保持 */
 tbody tr:hover .sticky-col {
-  background-color: rgb(249 250 251);
+  background-color: #f7f9fc;
 }
 
 .dark tbody tr:hover .sticky-col {
-  background-color: rgb(31 41 55);
+  background-color: #1f232c;
 }
 
 /* 阴影只在可滚动时显示 */

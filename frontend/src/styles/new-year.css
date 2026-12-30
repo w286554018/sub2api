@@ -1,0 +1,58 @@
+/* Clean light SaaS console workspace shell refinements. */
+.apple-shell {
+  --apple-canvas: #f7f8fa;
+  --apple-surface: #ffffff;
+  --apple-hairline: #ebedf0;
+  --apple-ink: #1f2329;
+  --apple-muted: #64748b;
+  background-color: var(--apple-canvas);
+  color: var(--apple-ink);
+}
+
+.dark .apple-shell {
+  --apple-canvas: #0f1115;
+  --apple-surface: #181b22;
+  --apple-hairline: rgba(255, 255, 255, 0.08);
+  --apple-ink: #f1f5f9;
+  --apple-muted: #94a3b8;
+}
+
+.apple-shell .sidebar {
+  background-color: var(--apple-surface);
+  border-color: var(--apple-hairline);
+}
+
+.dark .apple-shell .sidebar {
+  background-color: #13161c;
+}
+
+.apple-shell .sidebar-section {
+  margin-bottom: 12px;
+}
+
+
+.apple-shell .card thead {
+  background-color: #f7f8fa;
+  color: var(--apple-muted);
+}
+
+.dark .apple-shell .card thead {
+  background-color: #1f232c;
+}
+
+.apple-shell .stage {
+  background-color: #f7f8fa;
+}
+
+.dark .apple-shell .stage {
+  background-color: #13161c;
+}
+
+@media (max-height: 740px) {
+  .apple-shell .sidebar-nav {
+    padding-top: 6px;
+  }
+  .apple-shell .sidebar .sidebar-link {
+    padding-block: 6px;
+  }
+}

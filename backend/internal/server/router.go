@@ -168,6 +168,8 @@ func registerRoutes(
 	if apiKeyService != nil {
 		routes.RegisterAppOAuth(v1, apiKeyService.AppOAuth, h, jwtAuth, adminAuth, auditLog, stepUpAuth, settingService, panelRateLimiter, redisClient)
 	}
+	studio := v1.Group("/image-studio/images", gin.HandlerFunc(jwtAuth), middleware2.BackendModeUserGuard(settingService), panelRateLimiter.Global(), panelRateLimiter.Heavy())
+	routes.RegisterImageStudioRoutes(studio, h, apiKeyAuth, apiKeyService, settingService, opsService, cfg)
 	routes.RegisterGatewayRoutes(r, h, apiKeyAuth, apiKeyService, subscriptionService, opsService, settingService, compositeResolver, cfg)
 	routes.RegisterPaymentRoutes(v1, h.Payment, h.PaymentWebhook, h.Admin.Payment, jwtAuth, adminAuth, auditLog, settingService, panelRateLimiter, redisClient)
 

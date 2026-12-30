@@ -39,6 +39,8 @@ export interface OpsDashboardOverview {
   group_id?: number | null
 
   health_score?: number
+  model_list_errors?: number
+  ttft_limits_ms?: Record<'p50' | 'p90' | 'p95' | 'p99', [number, number]>
 
   system_metrics?: OpsSystemMetricsSnapshot | null
   job_heartbeats?: OpsJobHeartbeat[] | null

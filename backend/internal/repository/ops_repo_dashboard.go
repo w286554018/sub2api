@@ -57,6 +57,26 @@ func (r *opsRepository) GetDashboardOverview(ctx context.Context, filter *servic
 	if err != nil && !isQueryTimeoutErr(err) {
 		return nil, err
 	}
+	// Discovery successes have no usage row. Count their failures separately,
+	// using the same final-outcome deduplication for raw and hourly data.
+	if overview.ErrorCountSLA > 0 && !filter.OpenAIOAuthOnly {
+		where, args, _ := buildErrorWhere(filter, filter.StartTime.UTC(), filter.EndTime.UTC(), 1)
+		where += " AND request_path IN ('/v1/models', '/models')"
+		query := `SELECT COUNT(*), COUNT(*) FILTER (WHERE error_owner='provider' AND COALESCE(upstream_status_code,status_code,0) NOT IN (429,529)) FROM ` + opsMetricErrorRowsSQL(where) + ` WHERE NOT effective_business_limited AND error_type <> 'client_canceled' AND (status_code>=400 OR error_type='transport_error')`
+		var providerErrors int64
+		if err := r.db.QueryRowContext(ctx, query, args...).Scan(&overview.ModelListErrors, &providerErrors); err != nil {
+			return nil, err
+		}
+		if overview.ModelListErrors > 0 {
+			overview.ErrorCountSLA = max(0, overview.ErrorCountSLA-overview.ModelListErrors)
+			overview.RequestCountSLA = overview.SuccessCount + overview.ErrorCountSLA
+			overview.UpstreamErrorCountExcl429529 = max(0, overview.UpstreamErrorCountExcl429529-providerErrors)
+			total := float64(overview.RequestCountSLA)
+			overview.SLA = roundTo4DP(safeDivideFloat64(float64(overview.SuccessCount), total))
+			overview.ErrorRate = roundTo4DP(safeDivideFloat64(float64(overview.ErrorCountSLA), total))
+			overview.UpstreamErrorRate = roundTo4DP(safeDivideFloat64(float64(overview.UpstreamErrorCountExcl429529), total))
+		}
+	}
 	return overview, nil
 }
 

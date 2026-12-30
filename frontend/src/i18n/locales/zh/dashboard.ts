@@ -82,6 +82,7 @@ export default {
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',
     endpoints: {
+      siteUrl: '当前站点 URL',
       title: 'API 端点',
       default: '默认',
       copied: '已复制',
@@ -571,6 +572,14 @@ export default {
     cacheWrite: '写入',
     serviceTier: '服务档位',
     serviceTierPriority: 'Fast',
+    fastWaived: '免费Fast',
+    fastTitle: 'Fast 加速',
+    fastWaivedTitle: '免费Fast',
+    fastWaivedInfo: '本次 Fast 加速免费，模型用量按标准档计费。',
+    fastPaidInfo: '本次请求使用 Fast 加速，按该模型的 Fast 价格计费。',
+    fastUnknownInfo: '本次请求使用 Fast 加速。历史记录缺少完整的计费明细，无法确认加价是否已免除。',
+    fastSurcharge: 'Fast 加价',
+    fastModelRate: '按模型定价',
     serviceTierUltrafast: 'Ultrafast',
     serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
@@ -747,7 +756,7 @@ export default {
 
   // Channel Status (user-facing read-only view)
   channelStatus: {
-    title: '渠道状态',
+    title: '模型监控',
     description: '查看渠道可用性、延迟和近期状态',
     searchPlaceholder: '搜索渠道...',
     allProviders: '全部供应商',

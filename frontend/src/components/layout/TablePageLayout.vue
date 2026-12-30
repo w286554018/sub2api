@@ -60,7 +60,7 @@ onUnmounted(() => {
 
 /* 表格滚动容器 - 增强版表体滚动方案 */
 .table-scroll-container {
-  @apply flex flex-col overflow-hidden h-full bg-white dark:bg-dark-800 rounded-2xl border border-gray-200 dark:border-dark-700 shadow-sm;
+  @apply flex flex-col overflow-hidden h-full bg-white dark:bg-[#181b22] rounded-xl border border-[#ebedf0] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(15,23,42,0.03)];
 }
 
 .table-scroll-container :deep(.table-wrapper) {
@@ -76,7 +76,7 @@ onUnmounted(() => {
 }
 
 .table-scroll-container :deep(thead) {
-  @apply bg-gray-50/80 dark:bg-dark-800/80 backdrop-blur-sm;
+  @apply bg-[#f7f8fa]/95 dark:bg-[#1f232c]/95 backdrop-blur-sm;
 }
 
 .table-scroll-container :deep(tbody) {
@@ -84,11 +84,11 @@ onUnmounted(() => {
 }
 
 .table-scroll-container :deep(th) {
-  @apply px-5 py-4 text-left text-sm font-medium text-gray-600 dark:text-dark-300 border-b border-gray-200 dark:border-dark-700;
+  @apply px-5 py-3.5 text-left text-xs font-medium text-[#64748b] dark:text-[#94a3b8] border-b border-[#ebedf0] dark:border-white/[0.08];
 }
 
 .table-scroll-container :deep(td) {
-  @apply px-5 py-4 text-sm text-gray-700 dark:text-gray-300 border-b border-gray-100 dark:border-dark-800;
+  @apply px-5 py-4 text-sm text-[#1f2329] dark:text-[#f1f5f9] border-b border-[#f0f2f5] dark:border-white/[0.06];
 }
 
 /* 移动端：恢复正常滚动 */

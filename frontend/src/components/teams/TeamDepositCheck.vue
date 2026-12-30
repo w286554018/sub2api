@@ -64,7 +64,7 @@ const loading = ref(false)
 const waiting = computed(() => (preview.value?.waiting_requests ?? 0) > 0)
 const blocked = computed(() => preview.value?.frozen_mismatch || (preview.value?.review_requests ?? 0) > 0)
 const limit = computed(() => (waiting.value ? preview.value?.waiting_limit : preview.value?.available) ?? 0)
-const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 })
 const usd = (value: number) => currency.format(value)
 const rows = computed(() => {
   const p = preview.value

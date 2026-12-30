@@ -7,17 +7,21 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	adminhandler "github.com/Wei-Shaw/sub2api/internal/handler/admin"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"net/http/httptest"
-	"os"
-	"strings"
-	"testing"
-	"time"
 )
 
 func adminCreditDB(t *testing.T) *sql.DB {
@@ -30,21 +34,27 @@ func adminCreditDB(t *testing.T) *sql.DB {
 	require.NoError(t, repository.ApplyMigrations(context.Background(), db))
 	return db
 }
-func adminCreditUser(t *testing.T, db *sql.DB) int64 {
+
+func adminCreditUser(t *testing.T, db *sql.DB, role string) int64 {
 	t.Helper()
 	var id int64
-	require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash,balance) VALUES($1,'test-only',0) RETURNING id`, fmt.Sprintf("vip-admin-%d@example.invalid", time.Now().UnixNano())).Scan(&id))
+	require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash,balance,role) VALUES($1,'test-only',0,$2) RETURNING id`, fmt.Sprintf("vip-admin-%d@example.invalid", time.Now().UnixNano()), role).Scan(&id))
 	return id
 }
+
 func TestVipCreditAdminAPIWithRealRepository(t *testing.T) {
 	db := adminCreditDB(t)
-	uid := adminCreditUser(t, db)
-	h := &adminhandler.UserHandler{}
+	uid := adminCreditUser(t, db, service.RoleUser)
+	adminID := adminCreditUser(t, db, service.RoleAdmin)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	users := repository.NewUserRepository(client, db)
+	admin := service.NewAdminService(nil, users, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := adminhandler.NewUserHandler(admin, nil, nil, nil, nil, nil, nil)
 	h.SetAutoCredit(repository.NewAutoCreditRepository(db))
-	role := service.RoleUser
+	actorID, role := uid, service.RoleUser
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
-		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: uid})
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: actorID})
 		c.Set(string(middleware.ContextKeyUserRole), role)
 		c.Next()
 	})
@@ -61,7 +71,9 @@ func TestVipCreditAdminAPIWithRealRepository(t *testing.T) {
 	path := fmt.Sprintf("/users/%d/auto-credit", uid)
 	require.Equal(t, 403, call("GET", path, "").Code)
 	require.Equal(t, 403, call("PUT", path, `{}`).Code)
-	role = service.RoleAdmin
+	actorID, role = adminID, service.RoleAdmin
+	adminPath := fmt.Sprintf("/users/%d/auto-credit", adminID)
+	require.Equal(t, 403, call("PUT", adminPath, `{"version":0,"enabled":true}`).Code)
 	for _, invalid := range []string{"null", `"true"`, "1", "{}"} {
 		require.Equal(t, 400, call("PUT", path, `{"version":0,"notify_email":`+invalid+`}`).Code)
 	}
@@ -79,13 +91,21 @@ func TestVipCreditAdminAPIWithRealRepository(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(got.Body.Bytes(), &envelope))
 	require.True(t, envelope.Data.Config.NotifyEmail)
+	require.True(t, envelope.Data.Config.Enabled)
+	require.False(t, envelope.Data.Config.Postpaid)
 	require.Equal(t, "5.00000001", envelope.Data.Outstanding)
 	require.Len(t, envelope.Data.Entries, 1)
 	settle := fmt.Sprintf("%s/%d/settle", path, envelope.Data.Entries[0].ID)
+	otherID := adminCreditUser(t, db, service.RoleUser)
+	wrongTarget := fmt.Sprintf("/users/%d/auto-credit/%d/settle", otherID, envelope.Data.Entries[0].ID)
+	require.Equal(t, 400, call("POST", wrongTarget, `{"confirm":true}`).Code)
 	require.Equal(t, 400, call("POST", settle, `{"confirm":false}`).Code)
 	require.Equal(t, 200, call("POST", settle, `{"confirm":true}`).Code)
 	require.Equal(t, 200, call("POST", settle, `{"confirm":true}`).Code)
 	var balance string
 	require.NoError(t, db.QueryRow(`SELECT balance::text FROM users WHERE id=$1`, uid).Scan(&balance))
 	require.Equal(t, "5.00000001", balance)
+	var settlements int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM auto_credit_audit WHERE user_id=$1 AND actor_id=$2 AND action='settle'`, uid, adminID).Scan(&settlements))
+	require.Equal(t, 1, settlements)
 }

@@ -1,6 +1,6 @@
 <template>
-  <header class="glass sticky top-0 z-30 border-b border-gray-200/50 dark:border-dark-700/50">
-    <div class="flex h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6">
+  <header class="glass sticky top-0 z-30 border-b border-[#ebedf0] dark:border-white/[0.08]">
+    <div class="relative flex h-16 items-center justify-between gap-3 px-3 sm:px-5 md:px-7">
       <!-- Left: Mobile Menu Toggle + Page Title -->
       <div class="flex min-w-0 items-center gap-2 sm:gap-4">
         <button
@@ -12,17 +12,24 @@
         </button>
 
         <div class="hidden min-w-0 lg:block">
-          <h1 class="truncate text-lg font-semibold text-gray-900 dark:text-white">
+          <h1 class="truncate text-[17px] font-semibold text-[#1f2329] dark:text-[#f1f5f9]">
             {{ pageTitle }}
           </h1>
-          <p v-if="pageDescription" class="truncate text-xs text-gray-500 dark:text-dark-400" :title="pageDescription">
-            {{ pageDescription }}
-          </p>
         </div>
       </div>
 
       <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
-      <div class="flex shrink-0 items-center gap-1 sm:gap-3">
+      <div class="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+        <router-link
+          v-if="user && appStore.backendModeEnabled && !authStore.isAdmin"
+          to="/image-studio"
+          aria-label="生图画布"
+          title="生图画布"
+          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#374151] transition-colors hover:bg-[#eaf3ff] hover:text-[#1677ff] dark:text-[#e2e8f0] dark:hover:bg-[#1677ff]/20 dark:hover:text-[#60a5fa]"
+        >
+          <Icon name="sparkles" size="md" />
+          <span class="hidden lg:inline">生图画布</span>
+        </router-link>
         <!-- Announcement Bell -->
         <AnnouncementBell v-if="user" />
 
@@ -61,10 +68,10 @@
         <!-- Balance Display -->
         <div
           v-if="user"
-          class="group relative hidden items-center gap-2 rounded-xl bg-primary-50 px-3 py-1.5 dark:bg-primary-900/20 sm:flex"
+          class="group relative hidden items-center gap-2 rounded-full border border-[#e5e7eb] bg-[#f7f8fa] px-3 py-1.5 dark:border-white/[0.08] dark:bg-white/[0.06] sm:flex"
         >
           <svg
-            class="h-4 w-4 text-primary-600 dark:text-primary-400"
+            class="h-4 w-4 text-[#1677ff] dark:text-[#60a5fa]"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -76,7 +83,7 @@
               d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z"
             />
           </svg>
-          <span class="text-sm font-semibold text-primary-700 dark:text-primary-300" data-testid="header-balance">
+          <span class="text-sm font-semibold tabular-nums text-[#1f2329] dark:text-[#f1f5f9]" data-testid="header-balance">
             {{ formatHeaderMoney(availableBalance) }}
           </span>
           <span
@@ -109,10 +116,10 @@
         <div v-if="user" class="relative" ref="dropdownRef">
           <button
             @click="toggleDropdown"
-            class="flex items-center gap-2 rounded-xl p-1.5 transition-colors hover:bg-gray-100 dark:hover:bg-dark-800"
+            class="flex items-center gap-2 rounded-full py-1 pl-1 pr-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.07]"
             :aria-label="t('common.userMenu')"
           >
-            <div class="flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 text-sm font-medium text-white shadow-sm">
+            <div class="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#eaf3ff] text-xs font-semibold text-[#1677ff] ring-1 ring-[#1677ff]/20 dark:bg-[#1677ff]/25 dark:text-[#93c5fd] dark:ring-[#60a5fa]/30">
               <img
                 v-if="avatarUrl"
                 :src="avatarUrl"
@@ -122,14 +129,14 @@
               <span v-else>{{ userInitials }}</span>
             </div>
             <div class="hidden text-left md:block">
-              <div class="text-sm font-medium text-gray-900 dark:text-white">
+              <div class="text-sm font-medium leading-tight text-[#1f2329] dark:text-[#f1f5f9]">
                 {{ displayName }}
               </div>
-              <div class="text-xs text-gray-500 dark:text-dark-400">
+              <div class="text-[11px] leading-tight text-[#64748b] dark:text-[#94a3b8]">
                 {{ t('admin.users.roles.' + user.role) }}
               </div>
             </div>
-            <Icon name="chevronDown" size="sm" class="hidden text-gray-400 md:block" />
+            <Icon name="chevronDown" size="sm" class="hidden text-[#94a3b8] md:block" />
           </button>
 
           <!-- Dropdown Menu -->
@@ -291,6 +298,7 @@ import { useCustomerSummary } from '@/composables/useCustomerSummary'
 import { useClipboard } from '@/composables/useClipboard'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import { sanitizeUrl } from '@/utils/url'
+import { formatWalletBalance as formatHeaderMoney } from '@/utils/format'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
@@ -378,14 +386,6 @@ const pageTitle = computed(() => {
   return (route.meta.title as string) || ''
 })
 
-const pageDescription = computed(() => {
-  const descKey = routeMetaKeys.value.descriptionKey
-  if (descKey) {
-    return t(descKey)
-  }
-  return (route.meta.description as string) || ''
-})
-
 function toggleMobileSidebar() {
   appStore.toggleMobileSidebar()
 }
@@ -414,10 +414,6 @@ function handleReplayGuide() {
   onboardingStore.replay()
 }
 
-function formatHeaderMoney(value: number) {
-  if (!Number.isFinite(value)) return '$0.00'
-  return `$${value.toFixed(2)}`
-}
 
 function handleClickOutside(event: MouseEvent) {
   if (dropdownRef.value && !dropdownRef.value.contains(event.target as Node)) {

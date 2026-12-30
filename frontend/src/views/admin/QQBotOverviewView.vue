@@ -57,7 +57,7 @@ const stats = computed(() => overview.value ? [
  { label: 'qqbot.workspace.imageRemaining', value: `${overview.value.image_remaining} / ${config.value?.total_daily_image_limit}` },
  { label: 'qqbot.workspace.todayFailures', value: overview.value.failed },
  { label: 'qqbot.workspace.pendingRewards', value: overview.value.pending_rewards },
- { label: 'qqbot.workspace.todayRewards', value: `$${overview.value.reward_amount.toFixed(2)}` },
+ { label: 'qqbot.workspace.todayRewards', value: `$${overview.value.reward_amount.toFixed(4)}` },
  { label: 'qqbot.workspace.queue', value: `${overview.value.queued} / ${overview.value.running}` },
  { label: 'qqbot.workspace.chatUsed', value: overview.value.chat_used },
  { label: 'qqbot.workspace.imageUsed', value: overview.value.image_used }

@@ -68,7 +68,7 @@
             class="h-4 w-4 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
           ></span>
           <span v-else class="font-semibold text-gray-900 dark:text-white" data-test="withdraw-available-quota">
-            ${{ formatPreciseAmount(availableQuota) }}
+            ${{ formatAmount(availableQuota) }}
           </span>
         </div>
         <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ t('admin.affiliates.withdraw.frozenHint') }}</p>
@@ -199,9 +199,8 @@ const canSubmit = computed(() => {
   return !overviewLoading.value && amountText.value !== '' && amountError.value === ''
 })
 
-function formatPreciseAmount(value: number): string {
-  const [intPart, fraction = ''] = Number(value || 0).toFixed(8).replace(/0+$/, '').split('.')
-  return `${intPart}.${fraction.padEnd(2, '0')}`
+function formatAmount(value: number): string {
+  return Number(value || 0).toFixed(4)
 }
 
 function showError(error: unknown) {
@@ -323,8 +322,8 @@ async function submit() {
     pendingOperation.value = null
     appStore.showSuccess(
       t(replayed ? 'admin.affiliates.withdraw.replayed' : 'admin.affiliates.withdraw.success', {
-        amount: `$${formatPreciseAmount(result.amount)}`,
-        remaining: `$${formatPreciseAmount(result.available_quota_after)}`,
+        amount: `$${formatAmount(result.amount)}`,
+        remaining: `$${formatAmount(result.available_quota_after)}`,
       }),
     )
     emit('success', result)

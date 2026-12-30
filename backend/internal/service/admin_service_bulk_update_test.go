@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -59,7 +60,37 @@ func (s *accountRepoStubForBulkUpdate) BulkUpdate(_ context.Context, ids []int64
 	if s.bulkUpdateErr != nil {
 		return 0, s.bulkUpdateErr
 	}
+	if updates.Priority != nil {
+		for _, id := range ids {
+			if account := s.getByIDAccounts[id]; account != nil {
+				account.Priority = *updates.Priority
+			}
+		}
+	}
 	return int64(len(ids)), nil
+}
+
+func TestUpdateAccountPriorityOnlyPreservesScheduling(t *testing.T) {
+	reset := time.Now().Add(time.Hour)
+	for _, account := range []*Account{
+		{ID: 1, Status: StatusActive, Schedulable: true},
+		{ID: 2, Status: StatusActive, Schedulable: false},
+		{ID: 3, Status: StatusError, ErrorMessage: "upstream failure", Schedulable: true},
+		{ID: 4, Status: StatusActive, Schedulable: true, RateLimitResetAt: &reset},
+	} {
+		account.Priority = 50
+		want := *account
+		want.Priority = 0
+		repo := &accountRepoStubForBulkUpdate{getByIDAccounts: map[int64]*Account{account.ID: account}}
+		svc := &adminServiceImpl{accountRepo: repo}
+		priority := 0
+		updated, err := svc.UpdateAccount(context.Background(), account.ID, &UpdateAccountInput{Priority: &priority})
+		require.NoError(t, err)
+		require.Empty(t, repo.updatedAccounts)
+		require.Equal(t, []int64{account.ID}, repo.bulkUpdateIDs)
+		require.Equal(t, AccountBulkUpdate{Priority: &priority}, repo.lastBulkUpdate)
+		require.Equal(t, want, *updated)
+	}
 }
 
 func requireApplicationErrorReason(t *testing.T, err error, reason string) {

@@ -248,21 +248,25 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			c.Set(string(ContextKeySubscription), subscription)
 		} else {
 			if apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
+				allowPostpaid := false
 				if !c.GetBool("auto_credit.attempted") {
 					c.Set("auto_credit.attempted", true)
-					recovered, recoveryErr := apiKeyService.RecoverAutoCreditAdmission(c.Request.Context(), apiKey)
+					decision, recoveryErr := apiKeyService.RecoverAutoCreditAdmission(c.Request.Context(), apiKey)
 					if recoveryErr != nil {
 						abortWithGoogleError(c, 503, "Credit authorization unavailable")
 						return
 					}
-					if recovered {
+					if decision == service.BalanceReload {
 						authenticate(c)
 						return
 					}
+					allowPostpaid = decision == service.BalancePostpaid
 				}
-				apiKeyService.NotifyBalanceRejected(apiKey.User)
-				abortWithGoogleError(c, 403, service.InsufficientUserBalanceMessage)
-				return
+				if !allowPostpaid {
+					apiKeyService.NotifyBalanceRejected(apiKey.User)
+					abortWithGoogleError(c, 403, service.InsufficientUserBalanceMessage)
+					return
+				}
 			}
 		}
 

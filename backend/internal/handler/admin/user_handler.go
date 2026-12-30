@@ -23,6 +23,7 @@ import (
 // UserWithConcurrency wraps AdminUser with current concurrency info
 type UserWithConcurrency struct {
 	dto.AdminUser
+	AutoCreditEnabled     bool                        `json:"auto_credit_enabled"`
 	AutoCreditOutstanding string                      `json:"auto_credit_outstanding"`
 	CurrentConcurrency    int                         `json:"current_concurrency"`
 	ConcurrencyAvailable  bool                        `json:"concurrency_available"`
@@ -177,6 +178,13 @@ func (h *UserHandler) List(c *gin.Context) {
 	if principal != nil {
 		includeSubscriptions := false
 		filters.IncludeSubscriptions = &includeSubscriptions
+	} else if group := c.Query("billing_group"); group != "" {
+		if group != "default" && group != "vip" {
+			response.BadRequest(c, "Invalid billing group")
+			return
+		}
+		vip := group == "vip"
+		filters.AutoCredit = &vip
 	}
 
 	users, total, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, filters, sortBy, sortOrder)
@@ -201,13 +209,9 @@ func (h *UserHandler) List(c *gin.Context) {
 	snapshots := h.displayCache.Read(ids, false)
 
 	// Build response with concurrency info
-	debt := map[int64]string{}
+	var credit map[int64]service.AutoCreditSummary
 	if h.autoCredit != nil {
-		ids := make([]int64, len(users))
-		for i := range users {
-			ids[i] = users[i].ID
-		}
-		debt, err = h.autoCredit.OutstandingByUsers(c.Request.Context(), ids)
+		credit, err = h.autoCredit.SummariesByUsers(c.Request.Context(), ids)
 		if err != nil {
 			response.ErrorFrom(c, err)
 			return
@@ -217,7 +221,8 @@ func (h *UserHandler) List(c *gin.Context) {
 	for i := range users {
 		out[i] = UserWithConcurrency{
 			AdminUser:             *dto.UserFromServiceAdmin(&users[i]),
-			AutoCreditOutstanding: debt[users[i].ID],
+			AutoCreditEnabled:     credit[users[i].ID].Enabled,
+			AutoCreditOutstanding: credit[users[i].ID].Outstanding,
 			CurrentRPM:            snapshots[users[i].ID].RPM.Value,
 			LiveUsage:             snapshots[users[i].ID],
 		}

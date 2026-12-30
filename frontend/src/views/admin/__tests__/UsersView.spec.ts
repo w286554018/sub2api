@@ -195,7 +195,8 @@ const mountUsersView = (stubs: Record<string, unknown> = {}) => mount(UsersView,
   }
 })
 
-const mountBulkDeleteView = (realLiveTable = false) => mountUsersView({
+const mountBulkDeleteView = (realLiveTable = false, realBalance = false) => mountUsersView({
+  ...(realBalance ? { UserBalanceModal: false, BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' } } : {}),
   ...(realLiveTable ? { DataTable: false, UserConcurrencyCell: false, NewFeatureBadge: false } : {}),
   Pagination: PaginationStub,
   ConfirmDialog: {
@@ -454,10 +455,10 @@ describe('admin UsersView', () => {
     expect(updateBalance).toHaveBeenCalledOnce()
     expect(updateBalance).toHaveBeenCalledWith(42, 10, 'add', '')
     expect(oldSignal.aborted).toBe(true)
-    expect(wrapper.findAll('button').some(button => button.text() === '$9.75')).toBe(true)
+    expect(wrapper.findAll('button').some(button => button.text() === '$9.7500')).toBe(true)
     finishOld({ items: [createAdminUser({ balance: 0 })], total: 1, pages: 1 })
     await flushPromises()
-    expect(wrapper.findAll('button').some(button => button.text() === '$9.75')).toBe(true)
+    expect(wrapper.findAll('button').some(button => button.text() === '$9.7500')).toBe(true)
     expect(wrapper.find('form#balance-form').exists()).toBe(false)
     expect(wrapper.find('.animate-pulse').exists()).toBe(false)
   })
@@ -946,7 +947,7 @@ describe('admin UsersView', () => {
   it('opens the same credit dialog from actions and visible outstanding debt with a shared notice', async () => {
     listUsers.mockResolvedValue({ items: [createAdminUser({ auto_credit_outstanding: '5.00000001' })], total: 1, page: 1, page_size: 20, pages: 1 })
     const wrapper = mountBulkDeleteView(); await flushPromises()
-    const action = wrapper.get('[data-test="actions-42"]').findAll('button').find(b => b.text() === 'autoCredit.title')
+    const action = wrapper.get('[data-test="actions-42"]').findAll('button').find(b => b.text().includes('autoCredit.group'))
     expect(action).toBeTruthy(); await action!.trigger('click')
     expect(wrapper.get('[data-test="credit-dialog"]').text()).toBe('42')
     const debt = wrapper.get('[data-test="balance-42"]').findAll('button').find(b => b.text() === 'autoCredit.debt')

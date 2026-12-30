@@ -4,7 +4,7 @@
       <UserPageHeader
         flush
         :title="t('teams.title')"
-        :description="destination ? t('teams.workspace.selectTeam') : t('teams.description')"
+        :description="destination ? t('teams.workspace.selectTeam') : undefined"
       >
         <template #badge>
           <NewFeatureBadge v-if="authStore.isAdmin" :notice-id="NEW_FEATURE_NOTICES.teamWorkspace" :user-id="authStore.user?.id" />
@@ -243,12 +243,12 @@
                   </p>
                   <p class="mt-1 text-base font-semibold tabular-nums text-highlighted">
                     <template v-if="team.balance !== undefined && team.balance !== null">
-                      {{ formatTeamUsd(team.balance, 2) }}
+                      {{ formatTeamUsd(team.balance) }}
                     </template>
                     <template v-else>
-                      {{ formatTeamUsd(team.my_quota_used, 2) }}
+                      {{ formatTeamUsd(team.my_quota_used) }}
                       <span class="text-xs font-normal text-muted">
-                        / {{ team.my_quota_limit > 0 ? formatTeamUsd(team.my_quota_limit, 2) : t('teams.common.unlimited') }}
+                        / {{ team.my_quota_limit > 0 ? formatTeamUsd(team.my_quota_limit) : t('teams.common.unlimited') }}
                       </span>
                     </template>
                   </p>
@@ -267,7 +267,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <span>
                   {{ t('teams.cards.mySpend') }}:
-                  <strong class="tabular-nums text-default">{{ formatTeamUsd(team.my_quota_used, 4) }}</strong>
+                  <strong class="tabular-nums text-default">{{ formatTeamUsd(team.my_quota_used) }}</strong>
                 </span>
                 <span>
                   {{

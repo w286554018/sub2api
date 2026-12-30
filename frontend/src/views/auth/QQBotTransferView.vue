@@ -10,9 +10,9 @@
         <dl class="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-dark-700">
           <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferFrom') }}</dt><dd class="break-all font-medium">{{ preview.from_email }}</dd></div>
           <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferTo') }}</dt><dd class="break-all font-medium">{{ preview.to_email }}</dd></div>
-          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferAmount') }}</dt><dd class="font-mono">USD {{ preview.amount }}</dd></div>
-          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferFee') }}</dt><dd class="font-mono">USD {{ preview.fee }}</dd></div>
-          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferNetAmount') }}</dt><dd class="font-mono font-semibold">USD {{ preview.net_amount }}</dd></div>
+          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferAmount') }}</dt><dd class="font-mono">USD {{ Number(preview.amount).toFixed(4) }}</dd></div>
+          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferFee') }}</dt><dd class="font-mono">USD {{ Number(preview.fee).toFixed(4) }}</dd></div>
+          <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferNetAmount') }}</dt><dd class="font-mono font-semibold">USD {{ Number(preview.net_amount).toFixed(4) }}</dd></div>
           <div><dt class="text-sm text-gray-500">{{ t('qqbot.transferExpires') }}</dt><dd>{{ formatDate(preview.expires_at) }}</dd></div>
         </dl>
         <p class="text-sm text-amber-700 dark:text-amber-300">{{ t('qqbot.transferConfirmWarning') }}</p>

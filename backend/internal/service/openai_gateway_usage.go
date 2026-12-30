@@ -152,6 +152,10 @@ func openAIUsagePricingAt(input *OpenAIRecordUsageInput) time.Time {
 }
 
 func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTier string) bool {
+	tier := normalizeBillingServiceTier(serviceTier)
+	if enabled, eligible := proAccountFast(account); eligible && (tier == "priority" || tier == "fast") {
+		return enabled
+	}
 	if apiKey == nil || apiKey.Group == nil {
 		return false
 	}
@@ -161,7 +165,7 @@ func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTie
 	if !groupSupportsOpenAIFast(apiKey.Group.Platform) {
 		return false
 	}
-	switch normalizeBillingServiceTier(serviceTier) {
+	switch tier {
 	case "priority", "fast":
 		return apiKey.Group.FreeOpenAIFast
 	case "ultrafast":

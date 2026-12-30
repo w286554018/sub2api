@@ -234,12 +234,15 @@ function getSLAThresholdLevel(slaPercent: number | null): ThresholdLevel {
   return 'normal'
 }
 
-function getTTFTThresholdLevel(ttftMs: number | null): ThresholdLevel {
-  if (ttftMs == null) return 'normal'
-  const threshold = props.thresholds?.ttft_p99_ms_max
-  if (threshold == null) return 'normal'
-  if (ttftMs >= threshold) return 'critical'
-  if (ttftMs >= threshold * 0.8) return 'warning'
+type Percentile = 'p50' | 'p90' | 'p95' | 'p99'
+const percentiles: Percentile[] = ['p99', 'p95', 'p90', 'p50']
+
+function getTTFTThresholdLevel(key: Percentile): ThresholdLevel {
+  const value = overview.value?.ttft?.[`${key}_ms`]
+  const limits = overview.value?.ttft_limits_ms?.[key]
+  if (value == null || !limits) return 'normal'
+  if (value >= limits[1]) return 'critical'
+  if (value >= limits[0]) return 'warning'
   return 'normal'
 }
 
@@ -333,7 +336,7 @@ watch(
     if (!enabled) return
     if (loading) return
     // Treat countdown reset (or reaching 0) as a refresh boundary.
-    if (countdown === 0) {
+    if (countdown === 0 && !document.hidden) {
       loadRealtimeTrafficSummary()
     }
   }
@@ -418,9 +421,7 @@ const ttftMaxMs = computed(() => overview.value?.ttft?.max_ms ?? null)
 const isSystemIdle = computed(() => {
   const ov = overview.value
   if (!ov) return true
-  const qps = ov.qps?.current
-  const errorRate = ov.error_rate ?? 0
-  return (qps ?? 0) === 0 && errorRate === 0
+  return (ov.request_count_sla ?? 0) === 0 && (ov.error_count_total ?? 0) === 0
 })
 
 const healthScoreValue = computed<number | null>(() => {
@@ -470,6 +471,13 @@ const diagnosisReport = computed<DiagnosisItem[]>(() => {
 
   const report: DiagnosisItem[] = []
 
+  if (ov.model_list_errors) {
+    report.push({
+      type: 'warning',
+      message: t('admin.ops.modelListErrors') + ' · ' + formatNumber(ov.model_list_errors),
+      impact: t('admin.ops.modelListImpact')
+    })
+  }
   if (isSystemIdle.value) {
     report.push({
       type: 'info',
@@ -534,11 +542,14 @@ const diagnosisReport = computed<DiagnosisItem[]>(() => {
     }
   }
 
-  const ttftP99 = ov.ttft?.p99_ms ?? 0
-  if (ttftP99 > 500) {
+  const slowest = percentiles.find(key => getTTFTThresholdLevel(key) === 'critical')
+    ?? percentiles.find(key => getTTFTThresholdLevel(key) === 'warning')
+  if (slowest) {
     report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.ttftHigh', { ttft: ttftP99.toFixed(0) }),
+      type: getTTFTThresholdLevel(slowest) === 'critical' ? 'critical' : 'warning',
+      message: t('admin.ops.diagnosis.ttftHigh', {
+        ttft: ov.ttft?.[`${slowest}_ms`], percentile: slowest.toUpperCase()
+      }),
       impact: t('admin.ops.diagnosis.ttftHighImpact'),
       action: t('admin.ops.diagnosis.ttftHighAction')
     })
@@ -546,14 +557,15 @@ const diagnosisReport = computed<DiagnosisItem[]>(() => {
 
   // Error rate diagnostics (adjusted thresholds)
   const upstreamRatePct = (ov.upstream_error_rate ?? 0) * 100
-  if (upstreamRatePct > 5) {
+  const upstreamLimit = props.thresholds?.upstream_error_rate_percent_max
+  if (upstreamLimit != null && upstreamRatePct >= upstreamLimit) {
     report.push({
       type: 'critical',
       message: t('admin.ops.diagnosis.upstreamCritical', { rate: upstreamRatePct.toFixed(2) }),
       impact: t('admin.ops.diagnosis.upstreamCriticalImpact'),
       action: t('admin.ops.diagnosis.upstreamCriticalAction')
     })
-  } else if (upstreamRatePct > 2) {
+  } else if (upstreamLimit != null && upstreamRatePct >= upstreamLimit * 0.8) {
     report.push({
       type: 'warning',
       message: t('admin.ops.diagnosis.upstreamHigh', { rate: upstreamRatePct.toFixed(2) }),
@@ -563,14 +575,14 @@ const diagnosisReport = computed<DiagnosisItem[]>(() => {
   }
 
   const errorPct = (ov.error_rate ?? 0) * 100
-  if (errorPct > 3) {
+  if (getRequestErrorRateThresholdLevel(errorPct) === 'critical') {
     report.push({
       type: 'critical',
       message: t('admin.ops.diagnosis.errorHigh', { rate: errorPct.toFixed(2) }),
       impact: t('admin.ops.diagnosis.errorHighImpact'),
       action: t('admin.ops.diagnosis.errorHighAction')
     })
-  } else if (errorPct > 0.5) {
+  } else if (getRequestErrorRateThresholdLevel(errorPct) === 'warning') {
     report.push({
       type: 'warning',
       message: t('admin.ops.diagnosis.errorElevated', { rate: errorPct.toFixed(2) }),
@@ -581,14 +593,14 @@ const diagnosisReport = computed<DiagnosisItem[]>(() => {
 
   // SLA diagnostics
   const slaPct = (ov.sla ?? 0) * 100
-  if (slaPct < 90) {
+  if (getSLAThresholdLevel(slaPercent.value) === 'critical') {
     report.push({
       type: 'critical',
       message: t('admin.ops.diagnosis.slaCritical', { sla: slaPct.toFixed(2) }),
       impact: t('admin.ops.diagnosis.slaCriticalImpact'),
       action: t('admin.ops.diagnosis.slaCriticalAction')
     })
-  } else if (slaPct < 98) {
+  } else if (getSLAThresholdLevel(slaPercent.value) === 'warning') {
     report.push({
       type: 'warning',
       message: t('admin.ops.diagnosis.slaLow', { sla: slaPct.toFixed(2) }),
@@ -1335,7 +1347,7 @@ function handleToolbarRefresh() {
             </button>
           </div>
           <div class="mt-2 flex items-baseline gap-2">
-            <div class="text-3xl font-black" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftP99Ms))">
+            <div class="text-3xl font-black" :class="getThresholdColorClass(getTTFTThresholdLevel('p99'))">
               {{ ttftP99Ms ?? '-' }}
             </div>
             <span class="text-xs font-bold text-gray-400">ms (P99)</span>
@@ -1343,27 +1355,27 @@ function handleToolbarRefresh() {
           <div class="mt-3 grid grid-cols-1 gap-x-3 gap-y-1 text-xs 2xl:grid-cols-2">
             <div class="flex items-baseline gap-1 whitespace-nowrap">
               <span class="text-gray-500">P95:</span>
-              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftP95Ms))">{{ ttftP95Ms ?? '-' }}</span>
+              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel('p95'))">{{ ttftP95Ms ?? '-' }}</span>
               <span class="text-gray-400">ms</span>
             </div>
             <div class="flex items-baseline gap-1 whitespace-nowrap">
               <span class="text-gray-500">P90:</span>
-              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftP90Ms))">{{ ttftP90Ms ?? '-' }}</span>
+              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel('p90'))">{{ ttftP90Ms ?? '-' }}</span>
               <span class="text-gray-400">ms</span>
             </div>
             <div class="flex items-baseline gap-1 whitespace-nowrap">
               <span class="text-gray-500">P50:</span>
-              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftP50Ms))">{{ ttftP50Ms ?? '-' }}</span>
+              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel('p50'))">{{ ttftP50Ms ?? '-' }}</span>
               <span class="text-gray-400">ms</span>
             </div>
             <div class="flex items-baseline gap-1 whitespace-nowrap">
               <span class="text-gray-500">Avg:</span>
-              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftAvgMs))">{{ ttftAvgMs ?? '-' }}</span>
+              <span class="font-bold">{{ ttftAvgMs ?? '-' }}</span>
               <span class="text-gray-400">ms</span>
             </div>
             <div class="flex items-baseline gap-1 whitespace-nowrap">
               <span class="text-gray-500">Max:</span>
-              <span class="font-bold" :class="getThresholdColorClass(getTTFTThresholdLevel(ttftMaxMs))">{{ ttftMaxMs ?? '-' }}</span>
+              <span class="font-bold">{{ ttftMaxMs ?? '-' }}</span>
               <span class="text-gray-400">ms</span>
             </div>
           </div>
@@ -1385,8 +1397,12 @@ function handleToolbarRefresh() {
           </div>
           <div class="mt-3 space-y-1 text-xs">
             <div class="flex justify-between">
-              <span class="text-gray-500">{{ t('admin.ops.errorCount') }}:</span>
+              <span class="text-gray-500">{{ t('admin.ops.inferenceErrors') }}:</span>
               <span class="font-bold text-gray-900 dark:text-white">{{ formatNumber(overview.error_count_sla ?? 0) }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500">{{ t('admin.ops.modelListErrors') }}:</span>
+              <span class="font-bold" :class="{ 'text-amber-600': overview.model_list_errors }">{{ formatNumber(overview.model_list_errors ?? 0) }}</span>
             </div>
             <div class="flex justify-between">
               <span class="text-gray-500">{{ t('admin.ops.businessLimited') }}:</span>

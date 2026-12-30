@@ -5,6 +5,7 @@ import type { AdminUser } from '@/types'
 const mocks = vi.hoisted(() => ({ updateBalance: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: { users: mocks } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => mocks }))
+vi.mock('@/i18n', () => ({ getLocale: () => 'en-US' }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
@@ -16,6 +17,7 @@ describe('balance operation error feedback', () => {
     mocks.updateBalance.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     const w = mount(UserBalanceModal, { props: { show: true, operation: 'add', user: { ...committed, balance: 5 } },
       global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' } } } })
+    expect(w.text()).toContain('$5.0000')
     await w.get('input[type="number"]').setValue('1')
     await w.get('form').trigger('submit')
     await w.get('form').trigger('submit')

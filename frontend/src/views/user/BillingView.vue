@@ -6,9 +6,6 @@
           <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">
             {{ t('billing.title') }}
           </h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('billing.description') }}
-          </p>
         </div>
         <label class="w-full sm:w-48">
           <span class="input-label">{{ t('billing.statementMonth') }}</span>
@@ -142,7 +139,7 @@ const timezone = (): string => {
 }
 
 const formatNumber = (value: number): string => new Intl.NumberFormat().format(value)
-const formatMoney = (value: number): string => `$${value.toFixed(6)}`
+const formatMoney = (value: number): string => `$${value.toFixed(4)}`
 
 const overviewCards = computed(() => [
   { key: 'requests', label: t('billing.requests'), value: formatNumber(totalRequests.value) },

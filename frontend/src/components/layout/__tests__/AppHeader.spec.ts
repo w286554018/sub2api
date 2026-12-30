@@ -100,7 +100,7 @@ describe('AppHeader user ID', () => {
   it('keeps the personal balance and primes the rank once without a sidebar or menu request', async () => {
     authStore.user!.balance = 12.5
     const wrapper = mountHeader()
-    expect(wrapper.get('[data-testid="header-balance"]').text()).toContain('12.50')
+    expect(wrapper.get('[data-testid="header-balance"]').text()).toContain('12.5000')
     expect(refreshSummary).toHaveBeenCalledTimes(1)
     await wrapper.get('button[aria-label="用户菜单"]').trigger('click')
     expect(refreshSummary).toHaveBeenCalledTimes(1)

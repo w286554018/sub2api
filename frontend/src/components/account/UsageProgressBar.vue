@@ -28,7 +28,7 @@
           class="rounded bg-gray-100 px-1.5 py-0.5 dark:bg-gray-800"
           :title="t('admin.accounts.usageWindow.estimatedTotalCostTooltip')"
         >
-          {{ t('admin.accounts.usageWindow.estimatedTotalCost', { cost: estimatedTotalCost.toFixed(2) }) }}
+          {{ t('admin.accounts.usageWindow.estimatedTotalCost', { cost: estimatedTotalCost.toFixed(4) }) }}
         </span>
       </div>
     </div>
@@ -239,13 +239,13 @@ const formatTokens = computed(() => {
 })
 
 const formatAccountCost = computed(() => {
-  if (!props.windowStats) return '0.00'
-  return props.windowStats.cost.toFixed(2)
+  if (!props.windowStats) return '0.0000'
+  return props.windowStats.cost.toFixed(4)
 })
 
 const formatUserCost = computed(() => {
-  if (!props.windowStats || props.windowStats.user_cost == null) return '0.00'
-  return props.windowStats.user_cost.toFixed(2)
+  if (!props.windowStats || props.windowStats.user_cost == null) return '0.0000'
+  return props.windowStats.user_cost.toFixed(4)
 })
 
 </script>

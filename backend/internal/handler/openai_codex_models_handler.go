@@ -89,6 +89,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			c.Request.Context(),
 			apiKey.Group,
 			ifNoneMatch,
+			apiKey.DeniedModelsInGroup()...,
 		)
 		if err != nil {
 			if c.Request.Context().Err() != nil {

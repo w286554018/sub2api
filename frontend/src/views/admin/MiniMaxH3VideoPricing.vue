@@ -43,7 +43,7 @@ const enabled = computed(() => tariffKey.value !== undefined)
 const mode = computed(() => tariffKey.value?.startsWith('request_') ? 'per_request' : 'per_second')
 const seconds = computed(() => Number(tariffKey.value?.match(/^request_(\d+)s$/)?.[1] ?? 1))
 const price = computed(() => tariffKey.value ? tariff.value[tariffKey.value] : null)
-const finalPrice = computed(() => price.value === null || price.value === '' ? t('admin.groups.videoPricing.notConfigured') : `$${(Number(price.value) * props.multiplier).toFixed(6)}`)
+const finalPrice = computed(() => price.value === null || price.value === '' ? t('admin.groups.videoPricing.notConfigured') : `$${(Number(price.value) * props.multiplier).toFixed(4)}`)
 const modeOptions = computed<SelectOption[]>(() => [
   { value: 'per_second', label: t('admin.groups.videoPricing.h3PerSecond') },
   { value: 'per_request', label: t('admin.groups.videoPricing.h3PerRequest') }

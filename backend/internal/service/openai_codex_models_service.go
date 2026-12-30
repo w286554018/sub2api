@@ -129,6 +129,7 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 	ctx context.Context,
 	group *Group,
 	ifNoneMatch string,
+	denied ...string,
 ) (*OpenAIModelsResponse, bool, error) {
 	if s == nil || s.accountRepo == nil || group == nil || group.Platform != PlatformOpenAI {
 		return nil, false, nil
@@ -139,9 +140,20 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 		return nil, false, fmt.Errorf("load group configured Codex models: %w", err)
 	}
 	configuredModels := openAIConfiguredCodexModelIDsForGroup(visible, group)
+	// Gateway 账号按协议单独准入，普通 OpenAI 调度池不会返回这些账号。
+	gateway, gatewayErr := readGatewayCatalog(ctx, s.accountRepo, s.schedulerSnapshot, &group.ID, PlatformOpenAI)
+	if gatewayErr == nil {
+		models := FilterCodexModelIDsForGroup(gateway.directModels(PlatformOpenAI), group)
+		if len(models) > 0 {
+			configuredModels = append(configuredModels, models...)
+			slices.Sort(configuredModels)
+			configuredModels = slices.Compact(configuredModels)
+		}
+	}
 	if len(configuredModels) == 0 {
 		return nil, false, nil
 	}
+	configuredModels = FilterUserGroupDeniedModelIDs(configuredModels, denied)
 
 	body, err := buildCodexModelsManifestForAccounts(
 		PlatformOpenAI,

@@ -33,8 +33,12 @@ func (catalog gatewayModelCatalog) allows(public, upstream string) bool {
 }
 
 func (s *GatewayService) readGatewayModelCatalog(ctx context.Context, groupID *int64, target string) (gatewayModelCatalog, error) {
+	return readGatewayCatalog(ctx, s.accountRepo, s.schedulerSnapshot, groupID, target)
+}
+
+func readGatewayCatalog(ctx context.Context, repo AccountRepository, snapshot *SchedulerSnapshotService, groupID *int64, target string) (gatewayModelCatalog, error) {
 	spec, concrete := domain.LookupPlatform(target)
-	reader, _ := s.accountRepo.(GatewayRequestCandidateReader)
+	reader, _ := repo.(GatewayRequestCandidateReader)
 	if groupID == nil || *groupID <= 0 || !concrete {
 		return gatewayModelCatalog{}, nil
 	}
@@ -42,7 +46,7 @@ func (s *GatewayService) readGatewayModelCatalog(ctx context.Context, groupID *i
 	if target == PlatformAntigravity {
 		family = domain.PlatformGatewayAnthropic
 	}
-	if snap := s.schedulerSnapshot; snap != nil && snap.localSnapshotReader != nil {
+	if snap := snapshot; snap != nil && snap.localSnapshotReader != nil {
 		reader, _ = snap.localSnapshotReader.(GatewayRequestCandidateReader)
 		group, err := snap.GetGroupByIDLite(ctx, *groupID)
 		if err != nil {

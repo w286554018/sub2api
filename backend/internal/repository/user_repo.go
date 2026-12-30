@@ -618,6 +618,19 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 		)
 	}
 
+	if filters.AutoCredit != nil {
+		q.Where(func(s *entsql.Selector) {
+			vip := entsql.Or(
+				entsql.In(s.C(dbuser.FieldID), entsql.Select("user_id").From(entsql.Table("auto_credit_config")).Where(entsql.EQ("enabled", true))),
+				entsql.ExprP(`EXISTS (SELECT 1 FROM settings WHERE key='`+postpaidPrefix+`'||`+s.C(dbuser.FieldID)+`::text AND value='true')`),
+			)
+			if *filters.AutoCredit {
+				s.Where(vip)
+			} else {
+				s.Where(entsql.Not(vip))
+			}
+		})
+	}
 	if filters.GroupName != "" {
 		q = q.Where(dbuser.HasAllowedGroupsWith(
 			dbgroup.NameContainsFold(filters.GroupName),
@@ -1119,14 +1132,14 @@ func (r *userRepository) DeductRefundBalance(ctx context.Context, id int64, amou
 	return deducted, nil
 }
 
-// AdjustBalance 原子地把 delta 累加到余额上，结果为负时整条语句不生效。
+// AdjustBalance 允许欠款分次偿还，管理员扣款仍须有足够余额。
 // 相比"读余额 → 算新值 → 整行写回"，这里把读与写压进同一条 UPDATE，
 // 并发的计费扣款不会被旧快照覆盖。
 func (r *userRepository) AdjustBalance(ctx context.Context, id int64, delta float64) (service.BalanceChange, error) {
 	const updateSQL = `
 		UPDATE users
 		SET balance = balance + $1, updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL AND balance + $1 >= 0
+		WHERE id = $2 AND deleted_at IS NULL AND ($1::numeric > 0 OR balance + $1 >= 0)
 		RETURNING balance - $1, balance
 	`
 	change, ok, err := scanBalanceChange(ctx, clientFromContext(ctx, r.client), updateSQL, delta, id)

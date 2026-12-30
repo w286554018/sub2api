@@ -52,6 +52,19 @@ export function formatNumber(num: number | null | undefined): string {
   return formatter.format(num)
 }
 
+const walletFormat = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  useGrouping: false,
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4
+})
+
+export function formatWalletBalance(value: number): string {
+  if (!Number.isFinite(value)) return '$0.0000'
+  return walletFormat.format(Math.abs(value) < 0.00005 ? 0 : value)
+}
+
 /**
  * 格式化货币金额
  * @param amount 金额
@@ -59,19 +72,16 @@ export function formatNumber(num: number | null | undefined): string {
  * @returns 格式化后的字符串，如 "$1.25"
  */
 export function formatCurrency(amount: number | null | undefined, currency: string = 'USD'): string {
-  if (amount === null || amount === undefined) return '$0.00'
+  if (amount === null || amount === undefined) return '$0.0000'
 
   const locale = getLocale()
-
-  // For very small amounts, show more decimals
-  const fractionDigits = amount > 0 && amount < 0.01 ? 6 : 2
 
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: currency,
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits
-  }).format(amount)
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4
+  }).format(Math.abs(amount) < 0.00005 ? 0 : amount)
 }
 
 /**
@@ -346,11 +356,10 @@ export function formatNumberLocaleString(num: number): string {
 /**
  * 格式化金额（固定小数位，不带货币符号）
  * @param amount 金额
- * @param fractionDigits 小数位数，默认 4
- * @returns 格式化后的字符串，如 "1.2345"
+ * @returns 格式化后的字符串，如 "1.2300"
  */
-export function formatCostFixed(amount: number, fractionDigits: number = 4): string {
-  return amount.toFixed(fractionDigits)
+export function formatCostFixed(amount: number): string {
+  return Math.abs(amount) < 0.00005 ? '0.0000' : amount.toFixed(4)
 }
 
 /**

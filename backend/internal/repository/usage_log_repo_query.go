@@ -49,6 +49,15 @@ func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *servic
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	if log.ImageCount > 0 && r.client != nil {
+		internal, err := r.client.APIKey.Query().Where(dbapikey.IDEQ(log.APIKeyID), dbapikey.StatusEQ("internal")).Exist(mixins.SkipSoftDelete(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if internal {
+			log.APIKey = &service.APIKey{Status: "internal"}
+		}
+	}
 	return log, nil
 }
 
@@ -389,11 +398,18 @@ func (r *usageLogRepository) loadAPIKeys(ctx context.Context, ids []int64) (map[
 	if len(ids) == 0 {
 		return out, nil
 	}
-	models, err := r.client.APIKey.Query().Where(dbapikey.IDIn(ids...)).All(ctx)
+	// Studio ledger rows are soft-deleted and must never hydrate a credential.
+	models, err := r.client.APIKey.Query().Where(dbapikey.IDIn(ids...),
+		dbapikey.Or(dbapikey.DeletedAtIsNil(), dbapikey.StatusEQ("internal")),
+	).All(mixins.SkipSoftDelete(ctx))
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range models {
+		if m.Status == "internal" {
+			out[m.ID] = &service.APIKey{Status: m.Status, Name: m.Name}
+			continue
+		}
 		out[m.ID] = apiKeyEntityToService(m)
 	}
 	return out, nil

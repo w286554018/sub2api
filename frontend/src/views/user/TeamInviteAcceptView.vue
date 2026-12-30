@@ -11,9 +11,6 @@
             <h1 class="text-lg font-semibold text-highlighted">
               {{ t('teams.invitePage.title') }}
             </h1>
-            <p class="text-sm text-muted">
-              {{ t('teams.invitePage.description') }}
-            </p>
           </div>
         </div>
 

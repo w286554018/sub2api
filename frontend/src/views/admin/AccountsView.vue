@@ -266,49 +266,61 @@
             <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ value }}</span>
           </template>
           <template #cell-name="{ row, value }">
-            <UpstreamCostGuardStatus :extra="row.extra" :user-id="authStore.user?.id" />
-            <a v-if="row.upstream_channel_binding" href="/admin/upstream-channels" class="block text-xs text-primary-600" data-testid="account-current-upstream">{{ row.upstream_channel_binding.channel ? `${row.upstream_channel_binding.channel.name} · ${row.upstream_channel_binding.channel.code}` : t('upstreamEntities.unbound') }}</a>
-            <div class="flex flex-col">
-              <div class="flex items-center gap-1">
-                <HelpTooltip
-                  v-if="accountHomepageUrl(row)"
-                  :content="accountHomepageUrl(row)"
-                  width-class="w-max max-w-sm break-all"
-                  class="-ml-1 self-start"
+            <button
+              type="button"
+              :popovertarget="`account-details-${row.id}`"
+              :title="value"
+              class="block max-w-[9rem] truncate text-left font-medium text-gray-900 hover:text-primary-600 dark:text-white dark:hover:text-primary-400"
+            >{{ value }}</button>
+            <div
+              :id="`account-details-${row.id}`"
+              popover="auto"
+              class="account-details w-64 max-w-[90vw] space-y-2 whitespace-normal break-words rounded-xl border border-gray-200 bg-white p-4 text-sm shadow-lg dark:border-dark-600 dark:bg-dark-800 dark:text-white"
+            >
+              <UpstreamCostGuardStatus :extra="row.extra" :user-id="authStore.user?.id" />
+              <a v-if="row.upstream_channel_binding" href="/admin/upstream-channels" class="block text-xs text-primary-600" data-testid="account-current-upstream">{{ row.upstream_channel_binding.channel ? `${row.upstream_channel_binding.channel.name} · ${row.upstream_channel_binding.channel.code}` : t('upstreamEntities.unbound') }}</a>
+              <div class="flex flex-col">
+                <div class="flex items-center gap-1">
+                  <HelpTooltip
+                    v-if="accountHomepageUrl(row)"
+                    :content="accountHomepageUrl(row)"
+                    width-class="w-max max-w-sm break-all"
+                    class="-ml-1 self-start"
+                  >
+                    <template #trigger>
+                      <a
+                        :href="accountHomepageUrl(row)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="break-all border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
+                      >
+                        {{ value }}
+                      </a>
+                    </template>
+                  </HelpTooltip>
+                  <span v-else class="break-all font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                  <button
+                    v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
+                    type="button"
+                    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+                    :title="t('admin.accounts.upstreamBilling.saveGroup')"
+                    :aria-label="t('admin.accounts.upstreamBilling.saveGroup')"
+                    :disabled="syncingUpstreamGroup.has(row.id)"
+                    @click.stop="syncUpstreamGroup(row)"
+                  >
+                    <Icon name="refresh" size="xs" :class="{ 'animate-spin': syncingUpstreamGroup.has(row.id) }" />
+                  </button>
+                  <NewFeatureBadge v-if="authStore.user?.id != null && (row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream'))" :notice-id="NEW_FEATURE_NOTICES.upstreamBillingGroupSync" :user-id="authStore.user.id" compact />
+                </div>
+                <span
+                  v-if="accountDisplayEmail(row)"
+                  class="break-all text-xs text-gray-500 dark:text-gray-400"
+                  :title="accountDisplayEmail(row) + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')"
                 >
-                  <template #trigger>
-                    <a
-                      :href="accountHomepageUrl(row)"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
-                    >
-                      {{ value }}
-                    </a>
-                  </template>
-                </HelpTooltip>
-                <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
-                <button
-                  v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
-                  type="button"
-                  class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
-                  :title="t('admin.accounts.upstreamBilling.saveGroup')"
-                  :aria-label="t('admin.accounts.upstreamBilling.saveGroup')"
-                  :disabled="syncingUpstreamGroup.has(row.id)"
-                  @click.stop="syncUpstreamGroup(row)"
-                >
-                  <Icon name="refresh" size="xs" :class="{ 'animate-spin': syncingUpstreamGroup.has(row.id) }" />
-                </button>
-                <NewFeatureBadge v-if="authStore.user?.id != null && (row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream'))" :notice-id="NEW_FEATURE_NOTICES.upstreamBillingGroupSync" :user-id="authStore.user.id" compact />
+                  {{ accountDisplayEmail(row) }}
+                </span>
+                <ExcelBPS403Badge :account="row" :groups="accountGroupsForRow(row)" :global-bps-enabled="appStore.cachedPublicSettings?.excel_bps_enabled !== false" />
               </div>
-              <span
-                v-if="accountDisplayEmail(row)"
-                class="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]"
-                :title="accountDisplayEmail(row) + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')"
-              >
-                {{ accountDisplayEmail(row) }}
-              </span>
-              <ExcelBPS403Badge :account="row" :groups="accountGroupsForRow(row)" :global-bps-enabled="appStore.cachedPublicSettings?.excel_bps_enabled !== false" />
             </div>
           </template>
           <template #cell-notes="{ value }">
@@ -369,6 +381,26 @@
                 <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out" :class="[row.schedulable ? 'translate-x-4' : 'translate-x-0']" />
               </button>
             </div>
+          </template>
+          <template #cell-force_fast="{ row }">
+            <button
+              v-if="canForceFast(row)"
+              type="button"
+              role="switch"
+              :aria-checked="row.extra?.openai_force_fast === true"
+              :aria-label="t('admin.accounts.forceFast') + ' · ' + row.name"
+              :title="t('admin.accounts.forceFastHint')"
+              :disabled="togglingFastIds.has(row.id)"
+              class="inline-flex flex-col items-center gap-1 rounded-md text-xs focus-visible:ring-2 focus-visible:ring-amber-500 disabled:cursor-wait disabled:opacity-50"
+              @click.stop="handleToggleFast(row)"
+            >
+              <span class="flex h-5 w-9 rounded-full p-0.5 transition-colors" :class="row.extra?.openai_force_fast === true ? 'bg-amber-500' : 'bg-gray-200 dark:bg-dark-600'">
+                <span class="h-4 w-4 rounded-full bg-white shadow transition-transform" :class="{ 'translate-x-4': row.extra?.openai_force_fast === true }" />
+              </span>
+              <span v-if="row.extra?.openai_force_fast === true" class="font-medium text-amber-700 dark:text-amber-400">Fast</span>
+              <span v-else class="text-gray-500 dark:text-gray-400">{{ t('admin.accounts.fastDefault') }}</span>
+            </button>
+            <span v-else class="text-gray-400">—</span>
           </template>
           <template #cell-performance="{ row }">
             <AccountPerformanceCell :metrics="performanceMetrics[row.id]" :unavailable="performanceUnavailable" :can-configure="authStore.isAdmin" :notice-user-id="authStore.isAdmin ? authStore.user?.id : null" :upstream-error-threshold="performanceErrorThreshold" @configure="performanceAccount = row" />
@@ -479,7 +511,7 @@
           <template #cell-priority="{ row }">
             <AccountPriorityCell
               :account="row"
-              @updated="handleAccountUpdated"
+              @updated="handlePriorityUpdated"
               @error="(message: string) => appStore.showError(message)"
             />
           </template>
@@ -688,6 +720,7 @@ import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfil
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildGrokUsageRefreshKey, buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { isKiroRelayAccount } from '@/utils/kiroAccount'
+import { openAIPlanTypeKey } from '@/utils/planType'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { proxyExpiryBadgeClass, proxyExpiryLabelKey } from '@/utils/proxyExpiry'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -854,6 +887,7 @@ const showSchedulePanel = ref(false)
 const scheduleAcc = ref<Account | null>(null)
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulableIds = reactive(new Set<number>())
+const togglingFastIds = reactive(new Set<number>())
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
@@ -2376,12 +2410,13 @@ function getAntigravityTierClass(row: any): string {
 const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
-    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
+    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true, class: 'w-px' },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: true },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
     { key: 'schedulable', label: t('admin.accounts.columns.schedulable'), sortable: true },
+    ...(authStore.isAdmin ? [{ key: 'force_fast', label: t('admin.accounts.forceFast'), sortable: false }] : []),
     { key: 'performance', label: t('accountPerformance.column', { minutes: performanceMinutes.value }), sortable: false },
     { key: 'iq_check', label: t('admin.accounts.columns.iqCheck'), sortable: false },
     { key: 'today_stats', label: t('admin.accounts.columns.todayStats'), sortable: false }
@@ -2920,6 +2955,10 @@ const handleProbeUpstreamBilling = async (account: Account) => {
     probingUpstreamBilling.delete(account.id)
   }
 }
+const handlePriorityUpdated = ({ id, priority }: Account) => {
+  accounts.value = accounts.value.map(row => row.id === id ? { ...row, priority } : row)
+  enterAutoRefreshSilentWindow()
+}
 const handleAccountUpdated = (updatedAccount: Account) => {
   patchAccountInList(updatedAccount)
   enterAutoRefreshSilentWindow()
@@ -3183,6 +3222,33 @@ const confirmCreateSparkShadow = async () => {
 }
 const handleDelete = (a: Account) => { deletingAcc.value = a; showDeleteDialog.value = true }
 const confirmDelete = async () => { if(!deletingAcc.value) return; try { await adminAPI.accounts.delete(deletingAcc.value.id); showDeleteDialog.value = false; deletingAcc.value = null; reload() } catch (error) { console.error('Failed to delete account:', error) } }
+function canForceFast(account: AccountListItem) {
+  return authStore.isAdmin && account.platform === 'openai' &&
+    (account.type === 'oauth' || account.type === 'setup-token') &&
+    ['prolite', 'pro', 'promax'].includes(openAIPlanTypeKey(firstNonBlankString(account.credentials?.plan_type)))
+}
+
+async function handleToggleFast(account: AccountListItem) {
+  const { id } = account
+  if (!canForceFast(account) || togglingFastIds.has(id)) return
+  const extra = { openai_force_fast: account.extra?.openai_force_fast !== true }
+  togglingFastIds.add(id)
+  try {
+    // 只合并当前账号的 Fast 设置，避免覆盖并发更新的用量和调度信息。
+    const result = await adminAPI.accounts.bulkUpdate([id], { extra })
+    if (result.success !== 1 || result.failed !== 0) {
+      appStore.showError(t('admin.accounts.fastUpdateFailed'))
+      return
+    }
+    enterAutoRefreshSilentWindow()
+    accounts.value = accounts.value.map(row => row.id === id ? { ...row, extra: { ...row.extra, ...extra } } : row)
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.fastUpdateFailed')))
+  } finally {
+    togglingFastIds.delete(id)
+  }
+}
+
 const handleToggleSchedulable = async (a: Account) => {
   if (togglingSchedulableIds.has(a.id)) return
   const nextSchedulable = !a.schedulable
@@ -3331,6 +3397,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+@supports (position-area: bottom) {
+  .account-details {
+    position-area: bottom span-right;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    margin: 0.375rem 0;
+  }
+}
+
 .account-tools-menu-item {
   @apply flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700;
 }

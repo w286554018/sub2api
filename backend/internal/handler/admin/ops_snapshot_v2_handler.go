@@ -50,6 +50,12 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 		return
 	}
 
+	// Reuse rolling snapshots across nearby refreshes. Keep explicit ranges exact.
+	if c.Query("start_time") == "" && c.Query("end_time") == "" {
+		span := endTime.Sub(startTime)
+		endTime = endTime.Truncate(5 * time.Second)
+		startTime = endTime.Add(-span)
+	}
 	filter := &service.OpsDashboardFilter{
 		StartTime: startTime,
 		EndTime:   endTime,

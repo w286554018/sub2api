@@ -3,7 +3,6 @@
     <div class="space-y-5 p-4 lg:p-6">
       <div>
         <h1 class="text-xl font-semibold text-gray-900 dark:text-white">{{ t('agentReseller.admin.title') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.agentReseller" :user-id="auth.user?.id" /></h1>
-        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('agentReseller.admin.description') }}</p>
       </div>
 
       <div class="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
@@ -99,7 +98,7 @@ const now = new Date()
 const periodStart = ref(asLocal(new Date(now.getFullYear(), now.getMonth(), 1)))
 const periodEnd = ref(asLocal(now))
 const availableGroups = computed(() => groups.value.filter(g => g.subscription_type === 'standard' && !rates.value.some(r => r.group_id === g.id)))
-const money = (n: number) => `$${n.toFixed(8)}`
+const money = (n: number) => `$${n.toFixed(4)}`
 const date = (value: string) => formatDateTime(value)
 let searchGeneration = 0
 let selectionGeneration = 0

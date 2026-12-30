@@ -41,6 +41,52 @@ async function setup(hubs = false, video = false, appGrants = false) {
 const paths = () => wrapper!.findAll('nav a').map(link => link.attributes('href'))
 
 describe('customer navigation rendered behavior', () => {
+  it.each([false, true])('keeps privileged menu and plugin gates in sync (simple=%s)', async simple => {
+    Object.assign(fixture.auth, { isAdmin: true, isSuperAdmin: false, isSimpleMode: simple })
+    fixture.app.cachedPublicSettings.plugin_management_enabled = true
+    const router = await setup(true)
+    await wrapper!.get('button[aria-controls="admin-more"]').trigger('click')
+    for (const path of ['/admin/account-health', '/admin/intelligent-tests', '/admin/api-keys', '/admin/prompt-rules']) {
+      expect(wrapper!.get(`#admin-more a[href="${path}"]`).isVisible()).toBe(true)
+    }
+    expect(paths()).not.toContain('/admin/plugins')
+    expect(paths()).not.toContain('/admin/settings')
+    fixture.auth.isSuperAdmin = true
+    await flushPromises()
+    expect(paths()).toContain('/admin/plugins')
+    expect(paths()).toContain('/admin/settings')
+    fixture.app.cachedPublicSettings.plugin_management_enabled = false
+    await flushPromises()
+    expect(paths()).not.toContain('/admin/plugins')
+    expect(paths()).toContain('/admin/settings')
+    await router.push('/admin/token-guard')
+    await flushPromises()
+    for (const path of ['/admin/token-guard', '/admin/token-guard-v2', '/admin/harvest-flow', '/image-studio', '/site-usage']) {
+      expect(paths().filter(link => link === path)).toHaveLength(1)
+    }
+    expect(wrapper!.get('#admin-more a[href="/admin/token-guard"]').isVisible()).toBe(true)
+    await router.push('/admin/channels/global-pricing')
+    await flushPromises()
+    expect(paths().includes('/admin/channels/global-pricing')).toBe(!simple)
+  })
+
+  it('keeps management order fixed and personal usage outside the collapsed menu', async () => {
+    fixture.auth.isAdmin = true
+    fixture.admin.opsMonitoringEnabled = true
+    localStorage.setItem('sidebar.visits.1177', JSON.stringify(['/keys', '/admin/settings']))
+    const router = await setup()
+    await router.push('/usage')
+    await flushPromises()
+    const links = (selector: string) => wrapper!.findAll(selector).map(link => link.attributes('href'))
+    expect(links('#admin-frequent a')).toEqual([
+      '/admin/dashboard', '/admin/usage', '/admin/groups', '/admin/accounts', '/admin/users', '/site-usage', '/monitor', '/admin/ops'
+    ])
+    expect(links('#admin-more a')).not.toContain('/admin/ops')
+    expect(links('#admin-personal a')).toEqual(['/keys', '/usage', '/image-studio'])
+    expect(wrapper!.get('#admin-personal a[href="/usage"]').attributes('aria-current')).toBe('page')
+    expect(wrapper!.get('#admin-more').isVisible()).toBe(false)
+    expect(wrapper!.get('#admin-personal a[href="/image-studio"]').classes()).toContain('sidebar-link')
+  })
   it('keeps billing, purchase and usage in navigation without a duplicate account card', async () => {
     fixture.app.cachedPublicSettings.teams_enabled = true
     const router = await setup(true)
@@ -108,7 +154,6 @@ describe('customer navigation rendered behavior', () => {
   it('reveals the active nested route after search/deep navigation and supports icon mode', async () => {
     const router = await setup(true)
     const toggle = wrapper!.get('[data-customer-section="support"] button')
-    await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     await router.push('/support-tickets/42')
     await flushPromises()
@@ -210,7 +255,7 @@ describe('customer navigation rendered behavior', () => {
     await wrapper!.get('[aria-haspopup="dialog"]').trigger('click')
     await flushPromises()
     const options = document.querySelector('[role=listbox]')!.textContent!
-    for (const label of ['账号管理', 'API 密钥', '使用记录', '个人资料']) expect(options).toContain(label)
+    for (const label of ['账户管理', 'API 密钥', '使用记录', '个人资料']) expect(options).toContain(label)
     for (const label of ['我的订单', '我的订阅', '工单', '系统设置', '用户管理']) expect(options).not.toContain(label)
   })
   it('keeps observer usage reachable in simple icon mode and closes mobile navigation on selection', async () => {

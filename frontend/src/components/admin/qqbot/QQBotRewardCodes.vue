@@ -52,7 +52,7 @@ const items = ref<QQRewardCode[]>([]), selected = ref<QQRewardCode | null>(null)
 const total = ref(0), page = ref(1), search = ref(''), status = ref('')
 let loadVersion = 0
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : '—'
-const balanceAmount = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8, useGrouping: false })
+const balanceAmount = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4, useGrouping: false })
 const message = (e: unknown) => (e as Error)?.message || t('common.error')
 
 async function load() {

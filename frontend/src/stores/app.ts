@@ -293,9 +293,9 @@ export const useAppStore = defineStore('app', () => {
     if (typeof window !== 'undefined') {
       window.__APP_CONFIG__ = { ...config }
     }
+    siteLogo.value = config.site_logo || '/assets/zhou-mark.svg'
     cachedPublicSettings.value = config
     siteName.value = config.site_name || 'Sub2API'
-    siteLogo.value = config.site_logo || ''
     siteVersion.value = config.version || ''
     contactInfo.value = config.contact_info || ''
     apiBaseUrl.value = config.api_base_url || ''

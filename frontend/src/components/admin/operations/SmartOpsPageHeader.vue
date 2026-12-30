@@ -8,7 +8,6 @@
           </h1>
           <slot name="badges" />
         </div>
-        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ description }}</p>
       </div>
       <div v-if="$slots.actions" class="flex min-w-0 flex-wrap items-center gap-2">
         <slot name="actions" />

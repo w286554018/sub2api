@@ -14,7 +14,9 @@ import (
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -195,7 +197,6 @@ func TestVipCreditValidationVersionClearAndIsolation(t *testing.T) {
 func TestVipCreditActualBalanceAdmission(t *testing.T) {
 	db := creditDB(t)
 	uid := creditUser(t, db, "0")
-	configureCredit(t, db, uid, "1", "5", "10")
 	var keyid int64
 	credential := fmt.Sprintf("sk-vip-admission-test-%d", uid)
 	require.NoError(t, db.QueryRow(`INSERT INTO api_keys(user_id,key,name) VALUES($1,$2,'credit-fixture') RETURNING id`, uid, credential).Scan(&keyid))
@@ -214,6 +215,8 @@ func TestVipCreditActualBalanceAdmission(t *testing.T) {
 		engine.ServeHTTP(w, r)
 		return w.Code
 	}
+	require.Equal(t, 403, request(), "new users require a positive balance")
+	configureCredit(t, db, uid, "1", "5", "10")
 	require.Equal(t, 200, request(), "real middleware+repository must recover zero balance")
 	state, err := NewAutoCreditRepository(db).Get(context.Background(), uid, "all")
 	require.NoError(t, err)
@@ -224,6 +227,187 @@ func TestVipCreditActualBalanceAdmission(t *testing.T) {
 	state, err = NewAutoCreditRepository(db).Get(context.Background(), uid, "all")
 	require.NoError(t, err)
 	require.Len(t, state.Entries, 1)
+}
+
+func TestVipCreditGroupMembership(t *testing.T) {
+	ctx := context.Background()
+	db := creditDB(t)
+	uid := creditUser(t, db, "0")
+	repo := NewAutoCreditRepository(db)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	users := NewUserRepository(client, db)
+	check := func(vip bool, outstanding string) {
+		t.Helper()
+		group, err := repo.SummariesByUsers(ctx, []int64{uid})
+		require.NoError(t, err)
+		require.Equal(t, service.AutoCreditSummary{Enabled: vip, Outstanding: outstanding}, group[uid])
+		for _, filter := range []bool{false, true} {
+			items, _, err := users.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, service.UserListFilters{UserIDs: []int64{uid}, AutoCredit: &filter})
+			require.NoError(t, err)
+			require.Equal(t, filter == vip, len(items) == 1)
+		}
+	}
+	check(false, "0.00000000")
+	_, err := db.Exec(`INSERT INTO settings(key,value,updated_at) VALUES($1,'true',NOW())`, fmt.Sprintf("billing.postpaid.%d", uid))
+	require.NoError(t, err)
+	state, err := repo.Get(ctx, uid, "all")
+	require.NoError(t, err)
+	require.True(t, state.Config.Postpaid)
+	check(true, "0.00000000")
+	_, err = repo.Save(ctx, uid, uid, service.AutoCreditPatch{Postpaid: boolPtr(true)})
+	require.NoError(t, err)
+	check(true, "0.00000000")
+	_, err = repo.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 1, Postpaid: boolPtr(false)})
+	require.NoError(t, err)
+	check(false, "0.00000000")
+}
+
+func TestVipCreditPostpaid(t *testing.T) {
+	ctx := context.Background()
+	db := creditDB(t)
+	uid := creditUser(t, db, "0")
+	var keyID int64
+	credential := fmt.Sprintf("sk-postpaid-test-%d", uid)
+	require.NoError(t, db.QueryRow("INSERT INTO api_keys(user_id,key,name) VALUES($1,$2,'test') RETURNING id", uid, credential).Scan(&keyID))
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	users := NewUserRepository(client, db)
+	keys := NewAPIKeyRepository(client, db)
+	credit := NewAutoCreditRepository(db)
+	cfg := &config.Config{}
+	billing := service.NewBillingCacheService(nil, users, nil, keys, nil, nil, cfg, nil)
+	t.Cleanup(billing.Stop)
+	auth := service.NewAPIKeyService(keys, users, NewGroupRepository(client, db), nil, NewUserGroupRateRepository(db), nil, cfg)
+	auth.SetAutoCredit(credit, billing)
+	router := gin.New()
+	router.Use(gin.HandlerFunc(middleware.NewAPIKeyAuthMiddleware(auth, nil, cfg)))
+	router.POST("/v1/images/generations", func(c *gin.Context) {
+		key, ok := middleware.GetAPIKeyFromContext(c)
+		require.True(t, ok)
+		require.NoError(t, billing.CheckBillingEligibility(ctx, key.User, key, nil, nil, ""))
+		_, err := billing.ReserveFixedCharge(ctx, key.User, key, nil, nil, 25)
+		require.NoError(t, err)
+		c.Status(200)
+	})
+	request := func(want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/images/generations", nil)
+		req.Header.Set("Authorization", "Bearer "+credential)
+		router.ServeHTTP(w, req)
+		require.Equal(t, want, w.Code, w.Body.String())
+	}
+	request(403)
+	state, err := credit.Save(ctx, uid, uid, service.AutoCreditPatch{Postpaid: boolPtr(true)})
+	require.NoError(t, err)
+	require.True(t, state.Config.Postpaid)
+	require.False(t, state.Config.Enabled)
+	other := creditUser(t, db, "0")
+	allowedOther, err := credit.IsPostpaid(ctx, other)
+	require.NoError(t, err)
+	require.False(t, allowedOther)
+	_, err = credit.EvaluateAdmission(ctx, other, keyID)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	request(200)
+	for i := range 2 {
+		cmd := &service.UsageBillingCommand{RequestID: fmt.Sprintf("postpaid-%d-%d", uid, i), APIKeyID: keyID, UserID: uid, BalanceCost: 25.125}
+		result, err := NewUsageBillingRepository(nil, db).Apply(ctx, cmd)
+		require.NoError(t, err)
+		require.True(t, result.Applied)
+		require.False(t, result.AutoCreditIssued)
+		request(200)
+	}
+	allowed, err := credit.CanRecover(ctx, uid, "0.01")
+	require.NoError(t, err)
+	require.True(t, allowed)
+	google := gin.New()
+	google.Use(middleware.APIKeyAuthGoogle(auth, cfg))
+	google.POST("/v1beta/models/gemini:generateContent", func(c *gin.Context) { c.Status(200) })
+	req := httptest.NewRequest("POST", "/v1beta/models/gemini:generateContent", nil)
+	req.Header.Set("x-goog-api-key", credential)
+	w := httptest.NewRecorder()
+	google.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	checkHold := func(vip bool) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		hold, err := reserveUsageBillingBatchImageBalance(ctx, tx, &service.BatchImageBalanceHoldCommand{UserID: uid, HoldAmount: 5})
+		if !vip {
+			require.ErrorIs(t, err, service.ErrBatchImageInsufficientBalance)
+			return
+		}
+		require.NoError(t, err)
+		require.Equal(t, -55.25, *hold.NewBalance)
+	}
+	checkHold(true)
+	change, err := users.AdjustBalance(ctx, uid, 10)
+	require.NoError(t, err)
+	require.Equal(t, -50.25, change.Old)
+	require.Equal(t, -40.25, change.New)
+	state, err = credit.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 1, Postpaid: boolPtr(false)})
+	require.NoError(t, err)
+	require.Empty(t, state.Entries)
+	request(403)
+	checkHold(false)
+	change, err = users.AdjustBalance(ctx, uid, 41)
+	require.NoError(t, err)
+	require.Equal(t, 0.75, change.New)
+}
+
+func TestVipCreditModeSwitchPreservesDebitEpoch(t *testing.T) {
+	ctx := context.Background()
+	db := creditDB(t)
+	uid := creditUser(t, db, "0")
+	repo := NewAutoCreditRepository(db)
+	configureCredit(t, db, uid, "100", "2.00000001", "10")
+	first, err := repo.Evaluate(ctx, uid)
+	require.NoError(t, err)
+	require.True(t, first.Issued)
+	state, err := repo.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 1, Postpaid: boolPtr(true)})
+	require.NoError(t, err)
+	require.False(t, state.Config.Enabled)
+	require.True(t, state.Config.Postpaid)
+	require.Equal(t, "2.00000001", *state.Config.Amount)
+	postpaid, err := repo.Evaluate(ctx, uid)
+	require.NoError(t, err)
+	require.True(t, postpaid.Postpaid)
+	require.False(t, postpaid.Issued)
+	_, err = repo.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 2, Enabled: boolPtr(true), Cap: creditJSON(`"1"`)})
+	require.ErrorIs(t, err, service.ErrAutoCreditInvalid)
+	stillPostpaid, err := repo.IsPostpaid(ctx, uid)
+	require.NoError(t, err)
+	require.True(t, stillPostpaid)
+	state, err = repo.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 2, Enabled: boolPtr(true), NotifyEmail: boolPtr(true)})
+	require.NoError(t, err)
+	require.True(t, state.Config.Enabled)
+	require.False(t, state.Config.Postpaid)
+	require.Len(t, state.Entries, 1)
+	again, err := repo.Evaluate(ctx, uid)
+	require.NoError(t, err)
+	require.False(t, again.Issued)
+	require.Equal(t, first.Balance, again.Balance)
+}
+
+func TestVipCreditLegacyDebtSurvivesDowngrade(t *testing.T) {
+	ctx := context.Background()
+	db := creditDB(t)
+	uid := creditUser(t, db, "0")
+	repo := NewAutoCreditRepository(db)
+	configureCredit(t, db, uid, "0.01", "1", "10")
+	result, err := repo.Evaluate(ctx, uid)
+	require.NoError(t, err)
+	require.True(t, result.Issued)
+	_, err = repo.Save(ctx, uid, uid, service.AutoCreditPatch{Version: 1, Enabled: boolPtr(false)})
+	require.NoError(t, err)
+	group, err := repo.SummariesByUsers(ctx, []int64{uid})
+	require.NoError(t, err)
+	require.Equal(t, service.AutoCreditSummary{Outstanding: "1.00000000"}, group[uid])
+	_, err = db.Exec("UPDATE users SET balance=0 WHERE id=$1", uid)
+	require.NoError(t, err)
+	result, err = repo.Evaluate(ctx, uid)
+	require.NoError(t, err)
+	require.False(t, result.Issued)
 }
 
 func TestVipCreditRollbackAndCacheOutbox(t *testing.T) {
@@ -362,7 +546,7 @@ func TestVipCreditGoogleRecoveryAndRegionalNoAuthority(t *testing.T) {
 		if regional {
 			ok, err := keys.RecoverAutoCreditAdmission(ctx, &service.APIKey{ID: key, UserID: uid, Status: service.StatusActive, User: &service.User{ID: uid, Status: service.StatusActive}})
 			require.NoError(t, err)
-			require.False(t, ok)
+			require.Equal(t, service.BalanceDenied, ok)
 		} else {
 			r := gin.New()
 			r.Use(middleware.APIKeyAuthGoogle(keys, cfg))

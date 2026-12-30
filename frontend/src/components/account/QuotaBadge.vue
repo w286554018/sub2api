@@ -27,7 +27,7 @@ const tooltip = computed(() => {
   return t('admin.accounts.capacity.quota.normal')
 })
 
-const fmt = (v: number) => v.toFixed(2)
+const fmt = (v: number) => v.toFixed(4)
 </script>
 
 <template>

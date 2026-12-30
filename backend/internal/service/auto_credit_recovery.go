@@ -54,40 +54,66 @@ func (s *BillingCacheService) RecoverAutoCreditInvalidations(ctx context.Context
 	return nil
 }
 
-func (s *APIKeyService) RecoverAutoCreditAdmission(ctx context.Context, key *APIKey) (bool, error) {
-	if s == nil || s.autoCredit == nil || key == nil || key.User == nil || !key.User.IsActive() || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
-		return false, nil
+type BalanceAdmission int
+
+const (
+	BalanceDenied BalanceAdmission = iota
+	BalanceReload
+	BalancePostpaid
+)
+
+func (s *APIKeyService) RecoverAutoCreditAdmission(ctx context.Context, key *APIKey) (BalanceAdmission, error) {
+	if s == nil || s.autoCredit == nil || key == nil || key.User == nil || key.TeamID != nil || key.User.Team != nil || !key.User.IsActive() || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
+		return BalanceDenied, nil
 	}
 	// Regional replicas are permission snapshots, never a monetary authority.
 	// Do not use the primary pool or mutate replica balances behind that boundary.
 	if s.localAuth != nil || s.cfg != nil && s.cfg.Runtime.Role == config.RuntimeRoleGateway && s.cfg.Runtime.RegionalAuthFile != "" {
-		return false, nil
+		return BalanceDenied, nil
+	}
+	// Studio ledger rows are deliberately soft-deleted. They can identify a charge,
+	// but cannot authorize an advance or act as a normal API credential.
+	if key.IsStudioBilling() {
+		if key.UserID != key.User.ID {
+			return BalanceDenied, nil
+		}
+		allowed, err := s.autoCredit.IsPostpaid(ctx, key.UserID)
+		if err != nil || !allowed {
+			return BalanceDenied, err
+		}
+		return BalancePostpaid, nil
 	}
 	result, err := s.autoCredit.EvaluateAdmission(ctx, key.UserID, key.ID)
 	if err != nil {
-		return false, err
+		return BalanceDenied, err
+	}
+	if result.Postpaid {
+		return BalancePostpaid, nil
 	}
 	if result.Issued {
 		if s.autoCreditBilling != nil {
 			if err = s.autoCreditBilling.InvalidateUserBalance(ctx, key.UserID); err != nil {
-				return false, err
+				return BalanceDenied, err
 			}
 		}
 		if err = s.InvalidateAuthCacheByUserIDChecked(ctx, key.UserID); err != nil {
-			return false, err
+			return BalanceDenied, err
 		}
 	}
 	balance, err := decimal.NewFromString(result.Balance)
 	if err != nil {
-		return false, err
+		return BalanceDenied, err
 	}
-	return result.Issued || balance.IsPositive(), nil
+	if result.Issued || balance.IsPositive() {
+		return BalanceReload, nil
+	}
+	return BalanceDenied, nil
 }
 
 // Read-only selection predicate: preserve subscription fallback for non-VIPs,
 // spent epochs and cap-blocked users. Mutation only follows full group selection.
 func (s *APIKeyService) CanRecoverAutoCreditAdmission(ctx context.Context, key *APIKey) (bool, error) {
-	if s == nil || s.autoCredit == nil || key == nil || key.User == nil || !key.User.IsActive() || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
+	if s == nil || s.autoCredit == nil || key == nil || key.User == nil || key.TeamID != nil || key.User.Team != nil || !key.User.IsActive() || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
 		return false, nil
 	}
 	if s.localAuth != nil || s.cfg != nil && s.cfg.Runtime.Role == config.RuntimeRoleGateway {

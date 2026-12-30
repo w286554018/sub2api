@@ -54,7 +54,7 @@ export function hasPaymentAmountPrecision(amount: number, currency?: string | nu
 
 export function formatPaymentAmount(amount: number, currency?: string | null, locale?: string): string {
   const normalized = normalizePaymentCurrency(currency)
-  const fractionDigits = paymentCurrencyFractionDigits(normalized)
+  const fractionDigits = 4
   try {
     return new Intl.NumberFormat(locale || undefined, {
       style: 'currency',

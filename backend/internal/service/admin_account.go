@@ -849,6 +849,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	if input.Priority != nil && reflect.DeepEqual(*input, UpdateAccountInput{Priority: input.Priority}) {
+		if _, err := s.accountRepo.BulkUpdate(ctx, []int64{id}, AccountBulkUpdate{Priority: input.Priority}); err != nil {
+			return nil, err
+		}
+		return s.accountRepo.GetByID(ctx, id)
+	}
 	var expectedUpdatedAt *time.Time
 	if input.UpstreamGroupGuard != nil {
 		current, err := NewUpstreamGroupSyncGuard(account)

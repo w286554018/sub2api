@@ -175,8 +175,8 @@ describe('AccountUsageCell', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('56 req')
-    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.63')
-    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.00')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.6253')
+    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.0034')
     wrapper.unmount()
   })
 
@@ -191,7 +191,7 @@ describe('AccountUsageCell', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('0 req')
-    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.00')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.0000')
     expect(wrapper.find('[title="usage.userBilled"]').exists()).toBe(false)
   })
 
@@ -210,7 +210,7 @@ describe('AccountUsageCell', () => {
       todayStats: { requests: 1200, tokens: 75_100_000, cost: 67.83, standard_cost: 67.83, user_cost: 15.63 }
     })
     expect(wrapper.findAll('span').map(badge => badge.text())).toEqual([
-      '1.2K req', '75.1M', 'A $67.83', 'U $15.63'
+      '1.2K req', '75.1M', 'A $67.8300', 'U $15.6300'
     ])
     expect(wrapper.find('[data-test="cn-balance-cell"]').exists()).toBe(false)
     wrapper.unmount()
@@ -344,8 +344,8 @@ describe('AccountUsageCell', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('56 req')
-    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.63')
-    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.00')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.6253')
+    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.0034')
     wrapper.unmount()
   })
 
@@ -360,7 +360,7 @@ describe('AccountUsageCell', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('0 req')
-    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.00')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $0.0000')
     expect(wrapper.find('[title="usage.userBilled"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -1859,7 +1859,7 @@ describe('AccountUsageCell', () => {
       }
     ])
     expect(wrapper.text()).toContain('admin.accounts.usageWindow.kiroOverage')
-    expect(wrapper.text()).toContain('2 ($0.08)')
+    expect(wrapper.text()).toContain('2 ($0.0800)')
   })
 
   it('Kiro OAuth 会展示 overage active 与 exhausted 状态', async () => {
@@ -2171,8 +2171,8 @@ describe('AccountUsageCell', () => {
     await flushPromises()
     expect(wrapper.find('.animate-pulse').exists()).toBe(false)
     expect(wrapper.text()).toContain('100')
-    expect(wrapper.text()).toContain('A $2.00')
-    expect(wrapper.text()).toContain('U $3.00')
+    expect(wrapper.text()).toContain('A $2.0000')
+    expect(wrapper.text()).toContain('U $3.0000')
     expect(getUsage).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -2205,8 +2205,8 @@ describe('AccountUsageCell', () => {
 
 		expect(wrapper.text()).toContain('1.0M req')
 		expect(wrapper.text()).toContain('1.0B')
-		expect(wrapper.text()).toContain('A $12.35')
-		expect(wrapper.text()).toContain('U $6.79')
+		expect(wrapper.text()).toContain('A $12.3450')
+		expect(wrapper.text()).toContain('U $6.7890')
 
 		const badges = wrapper.findAll('span[title]')
 		expect(badges.some(node => node.attributes('title') === 'usage.accountBilled')).toBe(true)
@@ -2780,7 +2780,7 @@ describe('AccountUsageCell', () => {
     await flushPromises()
     expect(usedOnly.text()).not.toContain('admin.accounts.usageWindow.grokPrepaid')
     expect(usedOnly.text()).toContain('admin.accounts.usageWindow.grokUsed')
-    expect(usedOnly.text()).toContain('3.50/25.0')
+    expect(usedOnly.text()).toContain('3.5000/25.0000')
 
     getUsage.mockResolvedValueOnce({
       subscription_tier: 'SuperGrok Heavy',
@@ -2897,8 +2897,8 @@ describe('AccountUsageCell', () => {
 
 		expect(wrapper.text()).toContain('0 req')
 		expect(wrapper.text()).toContain('0')
-		expect(wrapper.text()).toContain('A $0.00')
-		expect(wrapper.text()).toContain('U $0.00')
+		expect(wrapper.text()).toContain('A $0.0000')
+		expect(wrapper.text()).toContain('U $0.0000')
 		expect(wrapper.text()).toContain('vertex')
 		expect(wrapper.text()).not.toContain('admin.accounts.gemini.quotaPolicy.title')
 		expect(wrapper.text()).not.toContain('admin.accounts.gemini.rateLimit.unlimited')
@@ -2933,7 +2933,7 @@ describe('AccountUsageCell', () => {
 
     await flushPromises()
 
-    expect(wrapper.text()).toContain('A $0.42')
+    expect(wrapper.text()).toContain('A $0.4200')
     expect(wrapper.findAll('usage-progress-bar-stub')).toHaveLength(0)
     expect(getUsage).not.toHaveBeenCalled()
   })
@@ -3011,8 +3011,8 @@ describe('AccountUsageCell', () => {
     expect(text).not.toContain('relay.example.com')
     expect(wrapper.find('account-quota-info-stub').exists()).toBe(false)
     expect(text).toContain('123 req')
-    expect(text).toContain('A $1.79')
-    expect(text).toContain('U $0.00')
+    expect(text).toContain('A $1.7900')
+    expect(text).toContain('U $0.0000')
     const bars = wrapper.findAll('usage-progress-bar-stub')
     expect(bars.map((bar) => bar.attributes('label'))).toEqual(['1d'])
     expect(text).not.toContain('admin.accounts.gemini.quotaPolicy.title')

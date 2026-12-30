@@ -1,15 +1,10 @@
 import { i18n } from '@/i18n'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatWalletBalance } from '@/utils/format'
 
 export type TeamBadgeColor = 'primary' | 'info' | 'success' | 'warning' | 'error' | 'neutral'
 
-export function formatTeamUsd(value: number | null | undefined, digits = 2): string {
-  const num = Number(value ?? 0)
-  if (!Number.isFinite(num)) return `$${(0).toFixed(digits)}`
-  const sign = num < 0 ? '-' : ''
-  const abs = Math.abs(num)
-  const resolvedDigits = abs > 0 && abs < 0.01 && digits < 4 ? 4 : digits
-  return `${sign}$${abs.toFixed(resolvedDigits)}`
+export function formatTeamUsd(value: number | null | undefined): string {
+  return formatWalletBalance(Number(value ?? 0))
 }
 
 export function formatTeamDateTime(value: string | null | undefined): string {

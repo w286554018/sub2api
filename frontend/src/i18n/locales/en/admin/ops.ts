@@ -109,6 +109,9 @@ export default {
       avgTtft: 'Avg TTFT',
       exceptions: 'Exceptions',
       requestErrors: 'Request Errors',
+      inferenceErrors: 'Inference errors',
+      modelListErrors: 'Model list errors',
+      modelListImpact: 'Check group configuration and eligible accounts for /v1/models.',
       errorCount: 'Error Count',
       upstreamErrors: 'Upstream Errors',
       errorCountExcl429529: 'Error Count (excl 429/529)',
@@ -220,7 +223,7 @@ export default {
         memoryHigh: 'Memory usage elevated ({usage}%)',
         memoryHighImpact: 'Memory pressure is high, needs attention',
         memoryHighAction: 'Monitor memory trends, check for memory leaks',
-        ttftHigh: 'Time to first token elevated ({ttft}ms)',
+        ttftHigh: '{percentile} · Time to first token elevated ({ttft}ms)',
         ttftHighImpact: 'User perceived latency increased',
         ttftHighAction: 'Optimize request processing flow, reduce pre-processing time',
         // Error rate diagnostics

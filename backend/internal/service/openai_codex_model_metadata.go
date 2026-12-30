@@ -57,21 +57,24 @@ func applyCodexToolCapabilities(dst, src map[string]json.RawMessage, overwrite b
 	return changed
 }
 
-// On ChatGPT subscriptions, Pro 200 includes GPT-6.2 Sol Ultrafast and
-// Pro 500 includes both GPT-6.2 models. Workspace grants come from discovery.
-func gpt62PlanIncludesUltrafast(account *Account, base string) bool {
-	if !account.IsOpenAIOAuthLike() || (base != "gpt-6.2-sol" && base != "gpt-6.2-astra") {
-		return false
-	}
-	// Use the same subscription SKU aliases as the account plan picker.
-	plan := strings.Map(func(r rune) rune {
+// Use the same subscription SKU aliases as the account plan picker.
+func openAISubscriptionPlanKey(account *Account) string {
+	return strings.Map(func(r rune) rune {
 		switch r {
 		case ' ', '-', '_':
 			return -1
 		}
 		return r
 	}, strings.ToLower(strings.TrimSpace(account.GetCredential("plan_type"))))
-	switch plan {
+}
+
+// On ChatGPT subscriptions, Pro 200 includes GPT-6.2 Sol Ultrafast and
+// Pro 500 includes both GPT-6.2 models. Workspace grants come from discovery.
+func gpt62PlanIncludesUltrafast(account *Account, base string) bool {
+	if !account.IsOpenAIOAuthLike() || (base != "gpt-6.2-sol" && base != "gpt-6.2-astra") {
+		return false
+	}
+	switch openAISubscriptionPlanKey(account) {
 	case "pro", "chatgptpro":
 		return base == "gpt-6.2-sol"
 	case "promax":

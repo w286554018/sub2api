@@ -275,7 +275,6 @@ const mountView = async (realTable = false, realDatePicker = false) => {
     global: {
       plugins: [createPinia()],
       stubs: {
-        UserKeyRiskNotices: true,
         AppLayout: AppLayoutStub,
         TablePageLayout: TablePageLayoutStub,
         DataTable: realTable ? false : DataTableStub,
@@ -295,6 +294,7 @@ const mountView = async (realTable = false, realDatePicker = false) => {
         BulkEditKeysModal: true,
         ApiKeyModelPolicyDialog: true,
         EndpointPopover: true,
+        PlumBranch: true,
         GroupBadge: realTable ? false : {
           name: 'GroupBadge',
           props: ['name', 'rateMultiplier', 'userRateMultiplier'],
@@ -465,9 +465,16 @@ describe('user KeysView column settings', () => {
     expect(showError).toHaveBeenCalledWith('keys.magpieImport.unsupportedGroup')
   })
 
-  it('keeps usage available alongside risk notices', async () => {
+  it('shows and copies the current site origin above the key list', async () => {
     const wrapper = await mountView()
-    expect(wrapper.find('user-key-risk-notices-stub').exists()).toBe(true)
+    const button = wrapper.get('[data-test="copy-site-url"]')
+    expect(button.text()).toContain(window.location.origin)
+    await button.trigger('click')
+    expect(copyToClipboard).toHaveBeenCalledWith(window.location.origin, 'keys.endpoints.copied')
+    const codex = wrapper.get('[data-test="copy-codex-url"]')
+    expect(codex.text()).toContain(window.location.origin + '/v1')
+    await codex.trigger('click')
+    expect(copyToClipboard).toHaveBeenLastCalledWith(window.location.origin + '/v1', 'keys.endpoints.copied')
     expect(wrapper.get('[data-test="columns"]').text()).toContain('usage')
   })
 
@@ -511,8 +518,8 @@ describe('user KeysView column settings', () => {
     const usage = wrapper.get('[data-field="usage"]').text().replace(/\s+/g, '')
     expect(usage).toContain('Today:$1.2345')
     expect(usage).toContain('Last30days:$31.5678')
-    expect(usage).toContain('Quota:$42.00/$100.00')
-    expect(wrapper.get('.key-quota-values').findAll('.key-usage-amount').map(amount => amount.text())).toEqual(['$42.00', '$100.00'])
+    expect(usage).toContain('Quota:$42.0000/$100.0000')
+    expect(wrapper.get('.key-quota-values').findAll('.key-usage-amount').map(amount => amount.text())).toEqual(['$42.0000', '$100.0000'])
     expect(getDashboardApiKeysUsage).toHaveBeenCalledWith([key.id], expect.objectContaining({ signal: expect.any(AbortSignal) }))
 
     await groupField.get('.key-group-control').trigger('click')
@@ -534,8 +541,8 @@ describe('user KeysView column settings', () => {
     setKeys({ ...createApiKey(), quota: 999999999999.99, quota_used: 888888888888.88 })
     const wrapper = await mountView(true)
     const quota = wrapper.get('[data-field="usage"] .key-quota-values')
-    expect(quota.findAll('.key-usage-amount').map(amount => amount.text())).toEqual(['$888888888888.88', '$999999999999.99'])
-    expect(quota.text().replace(/\s+/g, '')).toBe('$888888888888.88/$999999999999.99')
+    expect(quota.findAll('.key-usage-amount').map(amount => amount.text())).toEqual(['$888888888888.8800', '$999999999999.9900'])
+    expect(quota.text().replace(/\s+/g, '')).toBe('$888888888888.8800/$999999999999.9900')
     expect(quota.classes()).toContain('text-yellow-500')
   })
 

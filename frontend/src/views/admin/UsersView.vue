@@ -22,6 +22,19 @@
               />
             </div>
 
+            <div v-if="creditAuth.isAdmin" class="w-full sm:w-40">
+              <Select
+                v-model="filters.billingGroup"
+                :aria-label="t('autoCredit.group')"
+                :options="[
+                  { value: '', label: t('autoCredit.allGroups') },
+                  { value: 'default', label: t('autoCredit.defaultGroup') },
+                  { value: 'vip', label: t('autoCredit.vipGroup') }
+                ]"
+                @change="applyFilter"
+              />
+            </div>
+
             <!-- Role Filter (visible when enabled) -->
             <div v-if="visibleFilters.has('role')" class="w-full sm:w-32">
               <Select
@@ -286,7 +299,7 @@
         <DataTable
           :columns="columns"
           :data="users"
-          :loading="loading"
+          :loading="loading && users.length === 0"
           row-key="id"
           selectable
           :selected-keys="selectedIds"
@@ -448,7 +461,7 @@
                   class="font-medium text-gray-900 underline decoration-dashed decoration-gray-300 underline-offset-4 transition-colors hover:text-primary-600 dark:text-white dark:decoration-dark-500 dark:hover:text-primary-400"
                   @click="handleBalanceHistory(row)"
                 >
-                  ${{ value.toFixed(2) }}
+                  {{ formatWalletBalance(value) }}
                 </button>
                 <!-- Instant tooltip -->
                 <div class="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:opacity-100 dark:bg-dark-600">
@@ -465,7 +478,7 @@
               </button>
             </div>
             <div v-if="creditAuth.isAdmin && row.auto_credit_outstanding && !/^0(?:\.0+)?$/.test(row.auto_credit_outstanding)" class="mt-1 flex items-center gap-1">
-              <button type="button" class="text-left text-xs font-semibold text-amber-700 dark:text-amber-300" @click="autoCreditUser = row">{{ t('autoCredit.debt', { amount: Number(row.auto_credit_outstanding).toFixed(2) }) }}</button>
+              <button type="button" class="text-left text-xs font-semibold text-amber-700 dark:text-amber-300" @click="autoCreditUser = row">{{ t('autoCredit.debt', { amount: Number(row.auto_credit_outstanding).toFixed(4) }) }}</button>
               <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.vipAutoCredit" :user-id="creditAuth.user?.id" compact />
             </div>
           </template>
@@ -650,8 +663,13 @@
 
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
-              <div v-if="creditAuth.isAdmin" class="flex items-center gap-1">
-                <button type="button" class="rounded-lg p-1.5 text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-300" @click="autoCreditUser = row">{{ t('autoCredit.title') }}</button>
+              <div v-if="creditAuth.isAdmin && canManageUser(row)" class="flex items-center gap-1">
+                <button type="button" class="flex flex-col items-center gap-0.5 whitespace-nowrap rounded-lg p-1.5 text-xs hover:bg-gray-100 dark:hover:bg-dark-700" @click="autoCreditUser = row">
+                  <span class="font-semibold" :class="row.auto_credit_enabled ? 'text-amber-600 dark:text-amber-300' : 'text-gray-600 dark:text-gray-300'">
+                    {{ row.auto_credit_enabled == null ? '—' : t(row.auto_credit_enabled ? 'autoCredit.vipGroup' : 'autoCredit.defaultGroup') }}
+                  </span>
+                  <span>{{ t('autoCredit.group') }}</span>
+                </button>
                 <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.vipAutoCredit" :user-id="creditAuth.user?.id" compact />
               </div>
               <!-- Edit Button -->
@@ -847,7 +865,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useTableSelection } from '@/composables/useTableSelection'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatWalletBalance } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
 
 const { t } = useI18n()
@@ -1194,6 +1212,7 @@ const apiKeyGroupFilterOptions = computed(() =>
 
 // Filter values (role, status, and custom attributes)
 const filters = reactive({
+  billingGroup: '' as '' | 'default' | 'vip',
   role: '',
   status: '',
   group: '',  // group name for fuzzy match, '' = all
@@ -1244,6 +1263,7 @@ const loadSavedFilters = () => {
     if (savedValues) {
       const parsed = JSON.parse(savedValues)
       if (parsed.role) filters.role = parsed.role
+      if (parsed.billingGroup === 'vip' || parsed.billingGroup === 'default') filters.billingGroup = parsed.billingGroup
       if (parsed.status) filters.status = parsed.status
       if (parsed.group) filters.group = parsed.group
       if (typeof parsed.apiKeyGroup === 'number') filters.apiKeyGroup = parsed.apiKeyGroup
@@ -1264,6 +1284,7 @@ const saveFiltersToStorage = () => {
     // Save filter values
     const values = {
       role: filters.role,
+      billingGroup: filters.billingGroup,
       status: filters.status,
       group: filters.group,
       apiKeyGroup: filters.apiKeyGroup,
@@ -1693,6 +1714,7 @@ const loadUsers = async () => {
       pagination.page_size,
       {
         role: filters.role as any,
+        billing_group: filters.billingGroup || undefined,
         status: filters.status as any,
         search: searchQuery.value || undefined,
         group_name: filters.group || undefined,
@@ -1828,6 +1850,7 @@ const updateAttributeFilter = (attrId: number, value: string) => {
 
 // Apply filter and save to localStorage
 const applyFilter = () => {
+  pagination.page = 1
   saveFiltersToStorage()
   loadUsers()
 }

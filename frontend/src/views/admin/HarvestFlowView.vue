@@ -5,7 +5,6 @@
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-xl font-semibold text-gray-900 dark:text-white">{{ t('admin.harvestFlow.title') }}</h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.harvestFlow.description') }}</p>
         </div>
         <div class="flex items-center gap-3">
           <label class="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">

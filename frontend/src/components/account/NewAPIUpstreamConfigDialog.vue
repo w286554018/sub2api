@@ -274,7 +274,7 @@ const tokenOptions = (row: NewAPIUpstreamPreview['accounts'][number]): SelectOpt
 ]
 const formatWallet = (amount: number, unit = 'USD') => {
   if (!Number.isFinite(amount)) return '-'
-  return unit === 'USD' ? `$${amount.toFixed(2)} USD` : `${amount.toFixed(2)} ${unit}`
+  return unit === 'USD' ? `$${amount.toFixed(4)} USD` : `${amount.toFixed(4)} ${unit}`
 }
 const rowError = (value: string) => {
   switch (value) {

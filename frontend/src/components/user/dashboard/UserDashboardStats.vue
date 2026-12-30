@@ -252,11 +252,11 @@ function quotaBarClass(p: number): string {
 // 与 formatBalance 一致使用 Intl.NumberFormat 做半偶舍入，避免 toFixed 在不同 JS 引擎
 // 下偶发截断而非四舍五入（与后端展示精度不一致）。
 const usdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
 })
 function formatUsd(n: number): string {
-  if (!Number.isFinite(n)) return '0.00'
+  if (!Number.isFinite(n)) return '0.0000'
   return usdFormatter.format(n)
 }
 
@@ -275,8 +275,8 @@ function formatResetTime(iso: string | null | undefined): string {
 
 const formatBalance = (b: number) =>
   new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4
   }).format(b)
 
 const formatNumber = (n: number) => n.toLocaleString()

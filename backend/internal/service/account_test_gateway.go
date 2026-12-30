@@ -137,7 +137,9 @@ func resolveGatewayAccountTestRoute(ctx context.Context, selected, current *Acco
 			family = detectedSpec.Gateway
 		}
 	}
-	if known {
+	// 兼容网关可通过 OpenAI 协议提供其他厂商的模型，按已选定的请求协议探测。
+	selection, routed := requestGatewaySelection(ctx, &group.ID, target)
+	if known && !(routed && selection.family == family && selection.model == model) {
 		detectedSpec, _ := domain.LookupPlatform(detected)
 		if detectedSpec.Gateway != family || detected == PlatformTypeSafe {
 			return nil, nil

@@ -434,9 +434,10 @@ func reserveUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 		SET balance = balance - $1,
 			frozen_balance = COALESCE(frozen_balance, 0) + $1,
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL AND balance >= $1 +
+		WHERE id = $2 AND deleted_at IS NULL AND (balance >= $1 +
             (SELECT COALESCE(sum(amount_usd),0) FROM billing_balance_pending WHERE user_id=$2) +
             (SELECT COALESCE(sum(reserved_amount),0) FROM personal_transfer_leases WHERE user_id=$2)
+			OR (status='active' AND EXISTS (SELECT 1 FROM settings WHERE key='`+postpaidPrefix+`'||users.id::text AND value='true')))
 		RETURNING balance, frozen_balance
 	`, cmd.HoldAmount, cmd.UserID).Scan(&balance, &frozen)
 	if err == nil {

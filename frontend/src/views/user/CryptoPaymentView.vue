@@ -18,7 +18,7 @@
           <div class="text-center">
             <p class="text-sm text-gray-500">{{ t('payment.cryptoCheckout.exactAmount') }}</p>
             <p class="mt-1 break-all text-3xl font-semibold tabular-nums">{{ checkout.crypto_amount }} {{ coinName }}</p>
-            <p class="mt-1 text-xs text-gray-500">{{ checkout.fiat_amount }} {{ checkout.currency }}</p>
+            <p class="mt-1 text-xs text-gray-500">{{ Number(checkout.fiat_amount).toFixed(4) }} {{ checkout.currency }}</p>
             <button type="button" class="mt-2 text-sm text-primary-600" @click="copy(checkout.crypto_amount)">{{ t('payment.cryptoCheckout.copyAmount') }}</button>
           </div>
           <img v-if="qr" :src="qr" :alt="t('payment.cryptoCheckout.addressQR')" class="mx-auto h-52 w-52 rounded-lg bg-white p-2" />

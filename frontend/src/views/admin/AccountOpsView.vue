@@ -54,9 +54,9 @@
                 <td class="px-4 py-4"><span class="rounded px-2 py-1 text-xs"
                     :class="event.phase === 'recovery' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400'">{{ t(event.phase ? `accountOps.phases.${event.phase}` : 'accountOps.failureSignal') }}</span>
                 </td>
-                <td class="px-4 py-4 text-xs"><template v-if="event.kind === 'balance_threshold'">{{ event.details?.balance }}
+                <td class="px-4 py-4 text-xs"><template v-if="event.kind === 'balance_threshold'">{{ event.details?.balance == null ? '-' : Number(event.details.balance).toFixed(4) }}
                     {{ event.details?.unit }}<span class="mt-1 block text-gray-500">{{ t('accountOps.thresholdValue') }}
-                      {{ event.details?.threshold }} {{ event.details?.unit }}</span></template><template
+                      {{ event.details?.threshold == null ? '-' : Number(event.details.threshold).toFixed(4) }} {{ event.details?.unit }}</span></template><template
                     v-else-if="event.kind === 'quota_threshold'">{{ event.details?.used_percent }}% · {{ event.details?.window }}<span
                       class="mt-1 block text-gray-500">{{ t('accountOps.thresholdValue') }}
                       {{ event.details?.threshold_percent }}%</span></template><template v-else>HTTP {{ event.http_status }}<span

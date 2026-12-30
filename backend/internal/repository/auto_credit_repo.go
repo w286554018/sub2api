@@ -16,6 +16,18 @@ import (
 
 type autoCreditRepository struct{ db *sql.DB }
 
+// Postpaid wallets never enable the fixed-advance worker. Keep the mode and
+// the versioned credit configuration in the same administrator transaction.
+const postpaidPrefix = "billing.postpaid."
+
+func (r *autoCreditRepository) IsPostpaid(ctx context.Context, uid int64) (bool, error) {
+	var allowed bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users u
+		JOIN settings s ON s.key='`+postpaidPrefix+`'||u.id::text AND s.value='true'
+		WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL)`, uid).Scan(&allowed)
+	return allowed, err
+}
+
 func NewAutoCreditRepository(db *sql.DB) service.AutoCreditRepository {
 	return &autoCreditRepository{db: db}
 }
@@ -76,7 +88,10 @@ func readAutoCredit(ctx context.Context, q creditQuerier, uid int64, status stri
 		return nil, service.ErrAutoCreditInvalid
 	}
 	s := &service.AutoCreditState{Entries: []service.AutoCreditEntry{}}
-	err := q.QueryRowContext(ctx, `SELECT enabled,threshold::text,amount::text,cap::text,version,notify_email FROM auto_credit_config WHERE user_id=$1`, uid).Scan(&s.Config.Enabled, &s.Config.Threshold, &s.Config.Amount, &s.Config.Cap, &s.Config.Version, &s.Config.NotifyEmail)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(c.enabled,false),c.threshold::text,c.amount::text,c.cap::text,COALESCE(c.version,0),COALESCE(c.notify_email,false),COALESCE(p.value='true',false)
+		FROM users u LEFT JOIN auto_credit_config c ON c.user_id=u.id
+		LEFT JOIN settings p ON p.key='`+postpaidPrefix+`'||u.id::text
+		WHERE u.id=$1`, uid).Scan(&s.Config.Enabled, &s.Config.Threshold, &s.Config.Amount, &s.Config.Cap, &s.Config.Version, &s.Config.NotifyEmail, &s.Config.Postpaid)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -183,7 +198,21 @@ func (r *autoCreditRepository) Save(ctx context.Context, uid, actor int64, p ser
 	if c.Cap, err = patchCreditMoney(p.Cap, c.Cap); err != nil {
 		return nil, err
 	}
-	if c.Enabled && (c.Threshold == nil || c.Amount == nil || c.Cap == nil || decimal.RequireFromString(*c.Amount).GreaterThan(decimal.RequireFromString(*c.Cap))) {
+	if p.Postpaid != nil {
+		c.Postpaid = *p.Postpaid
+		c.Enabled = false
+	} else if p.Enabled != nil {
+		c.Postpaid = false
+	}
+	if c.Postpaid != s.Config.Postpaid {
+		_, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,$2,NOW())
+			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=EXCLUDED.updated_at`,
+			postpaidPrefix+strconv.FormatInt(uid, 10), strconv.FormatBool(c.Postpaid))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.Enabled && (c.Postpaid || c.Threshold == nil || c.Amount == nil || c.Cap == nil || decimal.RequireFromString(*c.Amount).GreaterThan(decimal.RequireFromString(*c.Cap))) {
 		return nil, service.ErrAutoCreditInvalid
 	}
 	c.Version++
@@ -217,7 +246,11 @@ func evaluateAutoCredit(ctx context.Context, tx *sql.Tx, uid int64, balance, sta
 	}
 	var epoch int64
 	var amount, trigger string
-	err := tx.QueryRowContext(ctx, `SELECT c.debit_epoch,c.amount::text,c.trigger_identity FROM auto_credit_config c WHERE c.user_id=$1 AND c.enabled AND $2::numeric<c.threshold AND NOT EXISTS(SELECT 1 FROM auto_credit_ledger l WHERE l.user_id=c.user_id AND l.epoch=c.debit_epoch) AND COALESCE((SELECT SUM(l.amount) FROM auto_credit_ledger l WHERE l.user_id=c.user_id AND l.status='pending'),0)+c.amount<=c.cap`, uid, balance).Scan(&epoch, &amount, &trigger)
+	err := tx.QueryRowContext(ctx, `SELECT c.debit_epoch,c.amount::text,c.trigger_identity FROM auto_credit_config c
+		WHERE c.user_id=$1 AND c.enabled AND $2::numeric<c.threshold
+		AND NOT EXISTS(SELECT 1 FROM settings WHERE key='`+postpaidPrefix+`'||c.user_id::text AND value='true')
+		AND NOT EXISTS(SELECT 1 FROM auto_credit_ledger l WHERE l.user_id=c.user_id AND l.epoch=c.debit_epoch)
+		AND COALESCE((SELECT SUM(l.amount) FROM auto_credit_ledger l WHERE l.user_id=c.user_id AND l.status='pending'),0)+c.amount<=c.cap`, uid, balance).Scan(&epoch, &amount, &trigger)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
@@ -267,13 +300,14 @@ func (r *autoCreditRepository) evaluate(ctx context.Context, uid, keyID int64) (
 	// queue behind (or contend with) recharge. Preserve missing-user/key errors
 	// and the current balance returned for inactive or otherwise invalid keys.
 	var balance, status string
-	var enabled, keyAllowed bool
+	var enabled, keyAllowed, postpaid bool
 	var foundKey sql.NullInt64
-	err := r.db.QueryRowContext(ctx, `SELECT u.balance::text,u.status,COALESCE(c.enabled,false),k.id,
+	err := r.db.QueryRowContext(ctx, `SELECT u.balance::text,u.status,COALESCE(c.enabled,false),COALESCE(p.value='true',false),k.id,
 		COALESCE(k.status='active' AND (k.expires_at IS NULL OR k.expires_at>NOW()) AND (k.quota<=0 OR k.quota_used<k.quota),false)
 		FROM users u LEFT JOIN auto_credit_config c ON c.user_id=u.id
+		LEFT JOIN settings p ON p.key='`+postpaidPrefix+`'||u.id::text
 		LEFT JOIN api_keys k ON k.id=$2 AND k.user_id=u.id AND k.deleted_at IS NULL
-		WHERE u.id=$1 AND u.deleted_at IS NULL`, uid, keyID).Scan(&balance, &status, &enabled, &foundKey, &keyAllowed)
+		WHERE u.id=$1 AND u.deleted_at IS NULL`, uid, keyID).Scan(&balance, &status, &enabled, &postpaid, &foundKey, &keyAllowed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrUserNotFound
 	}
@@ -282,6 +316,9 @@ func (r *autoCreditRepository) evaluate(ctx context.Context, uid, keyID int64) (
 	}
 	if keyID > 0 && !foundKey.Valid {
 		return nil, service.ErrAPIKeyNotFound
+	}
+	if postpaid && status == "active" && (keyID == 0 || keyAllowed) {
+		return &service.AutoCreditResult{Balance: balance, Postpaid: true}, nil
 	}
 	if !enabled || status != "active" || keyID > 0 && !keyAllowed {
 		return &service.AutoCreditResult{Balance: balance}, nil
@@ -377,23 +414,28 @@ func (r *autoCreditRepository) Settle(ctx context.Context, uid, lid, actor int64
 	return s, tx.Commit()
 }
 
-func (r *autoCreditRepository) OutstandingByUsers(ctx context.Context, ids []int64) (map[int64]string, error) {
-	result := map[int64]string{}
+func (r *autoCreditRepository) SummariesByUsers(ctx context.Context, ids []int64) (map[int64]service.AutoCreditSummary, error) {
+	result := map[int64]service.AutoCreditSummary{}
 	if len(ids) == 0 {
 		return result, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT user_id,SUM(amount)::numeric(20,8)::text FROM auto_credit_ledger WHERE user_id=ANY($1::bigint[]) AND status='pending' GROUP BY user_id`, pq.Array(ids))
+	rows, err := r.db.QueryContext(ctx, `SELECT u.id, COALESCE(c.enabled, false) OR COALESCE(p.value='true',false),
+		COALESCE(SUM(l.amount), 0)::numeric(20,8)::text
+		FROM users u LEFT JOIN auto_credit_config c ON c.user_id=u.id
+		LEFT JOIN settings p ON p.key='`+postpaidPrefix+`'||u.id::text
+		LEFT JOIN auto_credit_ledger l ON l.user_id=u.id AND l.status='pending'
+		WHERE u.id=ANY($1::bigint[]) GROUP BY u.id,c.enabled,p.value`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var uid int64
-		var amount string
-		if err = rows.Scan(&uid, &amount); err != nil {
+		var summary service.AutoCreditSummary
+		if err = rows.Scan(&uid, &summary.Enabled, &summary.Outstanding); err != nil {
 			return nil, err
 		}
-		result[uid] = amount
+		result[uid] = summary
 	}
 	return result, rows.Err()
 }
@@ -406,6 +448,7 @@ func (r *autoCreditRepository) CanRecover(ctx context.Context, uid int64, minimu
         WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL
     ) SELECT EXISTS (SELECT 1 FROM wallet w LEFT JOIN auto_credit_config c ON c.user_id=w.id
         WHERE (w.available>0 AND w.available >= $2::numeric)
+        OR EXISTS (SELECT 1 FROM settings WHERE key='`+postpaidPrefix+`'||w.id::text AND value='true')
         OR (c.enabled AND w.available+c.amount>0 AND w.available+c.amount >= $2::numeric
             AND w.available<c.threshold AND (w.pending>0 OR NOT EXISTS(
                 SELECT 1 FROM auto_credit_ledger l WHERE l.user_id=w.id AND l.epoch=c.debit_epoch))

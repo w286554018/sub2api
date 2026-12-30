@@ -42,7 +42,7 @@ describe('video task page', () => {
       expect(document.querySelectorAll('[data-testid="real-output-slot"]')).toHaveLength(2)
       const detail = document.querySelector('[data-testid="video-task-detail"]')!.textContent!
       expect(detail).toContain('/v1/videos')
-      expect(detail).toContain('$2.50000000 USD')
+      expect(detail).toContain('$2.5000 USD')
       expect(detail).toContain(locale === 'en' ? 'Refunded' : '已退款')
       const fields = [...document.querySelectorAll('[data-testid="video-task-detail"] dl > div')]
       const generation = fields.find(field => field.querySelector('dt')?.textContent === (locale === 'en' ? 'Total generation time' : '总生成耗时'))!

@@ -40,7 +40,7 @@ describe('UserBalanceHistoryModal request ordering', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('History 20')
     expect(wrapper.text()).not.toContain('History 10')
-    expect(wrapper.text()).toContain('$20.00')
+    expect(wrapper.text()).toContain('$20.0000')
   })
 
   it('does not end the current filter loading state when an old request finishes', async () => {
@@ -82,7 +82,7 @@ describe('UserBalanceHistoryModal request ordering', () => {
 })
 
 describe('VIP auto credit reconciliation', () => {
-  it('shows pending/settled advances with two decimal places alongside paid recharges and filters them', async () => {
+  it('shows pending/settled advances with four decimal places alongside paid recharges and filters them', async () => {
     const credit = (id: number, status: 'pending' | 'settled') => ({
       id, type: 'auto_credit', value: 1000.12645678, code: `VIP-${id}`,
       notes: '自动充值需索取费用', created_at: '2026-11-11T12:00:00Z',
@@ -96,13 +96,13 @@ describe('VIP auto credit reconciliation', () => {
     const wrapper = await openDialog()
     await flushPromises()
     expect(wrapper.text()).toContain('History 1')
-    expect(wrapper.text().match(/\+\$1000\.13(?!\d)/g)).toHaveLength(2)
+    expect(wrapper.text().match(/\+\$1000\.1265(?!\d)/g)).toHaveLength(2)
     expect(wrapper.text()).toContain('#1 · autoCredit.pending')
     expect(wrapper.text()).toContain('#2 · autoCredit.settled')
-    expect(wrapper.text()).toContain('autoCredit.beforeAfter 999.12 → 1999.25')
+    expect(wrapper.text()).toContain('autoCredit.beforeAfter 999.1235 → 1999.2499')
     expect(wrapper.text()).not.toContain('1000.12645678')
     expect(wrapper.text()).toContain('autoCredit.collectedBy')
-    expect(wrapper.text()).toContain('$8000.00')
+    expect(wrapper.text()).toContain('$8000.0000')
     const select = wrapper.findComponent({ name: 'Select' })
     select.vm.$emit('update:modelValue', 'auto_credit')
     await wrapper.vm.$nextTick()

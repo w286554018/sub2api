@@ -1,7 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-5 min-w-0">
-      <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ t('channelOps.title') }}</h1><p class="mt-2 text-sm text-gray-500">{{ t('channelOps.description') }}</p></div><button class="btn btn-secondary" :disabled="loading || busy" @click="refresh">{{ t('channelOps.refresh') }}</button></header>
+      <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ t('channelOps.title') }}</h1></div><button class="btn btn-secondary" :disabled="loading || busy" @click="refresh">{{ t('channelOps.refresh') }}</button></header>
       <SmartOpsNav />
       <p class="rounded-xl bg-primary-50 p-4 text-sm leading-6 dark:bg-dark-800">{{ t('channelOps.scope') }}</p>
       <p v-if="error" role="alert" class="text-red-600">{{ error }}</p>

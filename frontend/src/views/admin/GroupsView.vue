@@ -5927,7 +5927,7 @@ const formatImagePricePreview = (value: number | string | null | undefined) => {
   if (!Number.isFinite(price) || price < 0) {
     return t("admin.groups.imagePricing.notConfigured");
   }
-  return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
+  return `$${price.toFixed(4)}`;
 };
 
 const formatVideoPricePreview = (value: number | string | null | undefined) => {
@@ -5938,7 +5938,7 @@ const formatVideoPricePreview = (value: number | string | null | undefined) => {
   if (!Number.isFinite(price) || price < 0) {
     return t("admin.groups.videoPricing.notConfigured");
   }
-  return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
+  return `$${price.toFixed(4)}`;
 };
 
 const buildImageFinalPricePreview = (form: ImagePricingFormState) => {
@@ -6141,9 +6141,7 @@ const loadGroups = async () => {
 };
 
 const formatCost = (cost: number): string => {
-  if (cost >= 1000) return cost.toFixed(0);
-  if (cost >= 100) return cost.toFixed(1);
-  return cost.toFixed(2);
+  return cost.toFixed(4);
 };
 
 const formatUsd = (cost: number | null | undefined): string =>

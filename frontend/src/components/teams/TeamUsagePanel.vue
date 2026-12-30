@@ -60,7 +60,7 @@
             </button>
           </template>
           <template #cell-tokens="{ row }">{{ tokenCount(row) }}</template>
-          <template #cell-actual_cost="{ row }">{{ formatTeamUsd(row.actual_cost, 6) }}</template>
+          <template #cell-actual_cost="{ row }">{{ formatTeamUsd(row.actual_cost) }}</template>
         </DataTable>
       </div>
       <div class="card overflow-hidden">
@@ -79,7 +79,7 @@
           </template>
           <template #cell-model="{ row }"><span class="break-all font-mono text-xs">{{ row.model }}</span></template>
           <template #cell-tokens="{ row }">{{ tokenCount(row) }}</template>
-          <template #cell-actual_cost="{ row }">{{ formatTeamUsd(row.actual_cost, 6) }}</template>
+          <template #cell-actual_cost="{ row }">{{ formatTeamUsd(row.actual_cost) }}</template>
           <template #empty><p class="p-6 text-center text-gray-500">{{ t('teams.usage.noLogs') }}</p></template>
         </DataTable>
         <Pagination v-if="result.total > 0" :page="page" :total="result.total" :page-size="size"
@@ -132,8 +132,8 @@ const metrics = computed(() => {
   return r ? [
     { name: t('teams.usage.totalRequests'), value: r.requests.toLocaleString() },
     { name: t('teams.usage.totalTokens'), value: tokenCount(r) },
-    { name: t('teams.usage.standardCost'), value: formatTeamUsd(r.total_cost, 6) },
-    { name: t('teams.usage.actualCost'), value: formatTeamUsd(r.actual_cost, 6) },
+    { name: t('teams.usage.standardCost'), value: formatTeamUsd(r.total_cost) },
+    { name: t('teams.usage.actualCost'), value: formatTeamUsd(r.actual_cost) },
   ] : []
 })
 const memberColumns = computed(() => [

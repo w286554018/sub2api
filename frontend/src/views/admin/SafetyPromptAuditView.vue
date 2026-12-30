@@ -6,7 +6,6 @@
         <div>
           <p class="text-xs font-semibold uppercase tracking-[0.16em] text-primary-600 dark:text-primary-400">{{ t('nav.securityAudit') }}</p>
           <h1 class="mt-1 text-2xl font-semibold tracking-tight text-gray-950 dark:text-white">{{ t('admin.safetyPromptAudit.title') }}</h1>
-          <p class="mt-2 max-w-3xl text-sm text-gray-500 dark:text-dark-300">{{ t('admin.safetyPromptAudit.description') }}</p>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">{{ t('admin.safetyPromptAudit.refresh') }}</button>
       </header>

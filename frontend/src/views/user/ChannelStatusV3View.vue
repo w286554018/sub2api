@@ -1,10 +1,12 @@
 <template>
   <AppLayout>
-    <div class="w-full min-w-0 pb-10">
+    <div class="w-full min-w-0">
       <p v-if="error" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-200" role="alert">
         {{ error }}
       </p>
+      <ProbeOverview v-if="status && status.categories.some(group => group.components.some(item => item.samples))" :status="status" :loading="loading" @refresh="load(null)" />
       <StatusPage
+        v-else
         :status="status"
         :loading="loading"
         @refresh="load(end)"
@@ -21,11 +23,12 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import StatusPage from '@/features/channel-monitor-v3/StatusPage.vue'
+import ProbeOverview from '@/features/channel-monitor-v3/ProbeOverview.vue'
 import IncidentsDialog from '@/features/channel-monitor-v3/IncidentsDialog.vue'
 import { getStatus, type MonitorV3StatusPage } from '@/api/channelMonitorV3'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
-const REFRESH_MS = 60_000
+const REFRESH_MS = 30_000
 const { t } = useI18n()
 const status = ref<MonitorV3StatusPage | null>(null)
 const loading = ref(false)
@@ -67,9 +70,11 @@ function tick() {
 onMounted(() => {
   void load(null)
   timer = setInterval(tick, REFRESH_MS)
+  document.addEventListener('visibilitychange', tick)
 })
 onBeforeUnmount(() => {
   controller?.abort()
   if (timer) clearInterval(timer)
+  document.removeEventListener('visibilitychange', tick)
 })
 </script>

@@ -16,6 +16,7 @@ var (
 // RawMessage distinguishes omitted fields from explicit null. Money is always
 // decimal text on this API; float64 is never authoritative for new ledger math.
 type AutoCreditPatch struct {
+	Postpaid    *bool           `json:"postpaid"`
 	Version     int64           `json:"version"`
 	Enabled     *bool           `json:"enabled"`
 	NotifyEmail *bool           `json:"notify_email"`
@@ -24,6 +25,7 @@ type AutoCreditPatch struct {
 	Cap         json.RawMessage `json:"cap"`
 }
 type AutoCreditConfig struct {
+	Postpaid    bool    `json:"postpaid"`
 	Enabled     bool    `json:"enabled"`
 	NotifyEmail bool    `json:"notify_email"`
 	Threshold   *string `json:"threshold"`
@@ -55,17 +57,24 @@ type AutoCreditState struct {
 	Entries      []AutoCreditEntry `json:"entries"`
 }
 type AutoCreditResult struct {
-	Issued  bool   `json:"issued"`
-	Balance string `json:"balance"`
+	Postpaid bool   `json:"postpaid"`
+	Issued   bool   `json:"issued"`
+	Balance  string `json:"balance"`
 }
+type AutoCreditSummary struct {
+	Enabled     bool
+	Outstanding string
+}
+
 type AutoCreditRepository interface {
 	Get(context.Context, int64, string) (*AutoCreditState, error)
 	GetPage(context.Context, int64, string, int64) (*AutoCreditState, error)
-	OutstandingByUsers(context.Context, []int64) (map[int64]string, error)
+	SummariesByUsers(context.Context, []int64) (map[int64]AutoCreditSummary, error)
 	Save(context.Context, int64, int64, AutoCreditPatch) (*AutoCreditState, error)
 	Evaluate(context.Context, int64) (*AutoCreditResult, error)
 	EvaluateAdmission(context.Context, int64, int64) (*AutoCreditResult, error)
 	CanRecover(context.Context, int64, string) (bool, error)
+	IsPostpaid(context.Context, int64) (bool, error)
 	CreditUserBalance(context.Context, int64) (*string, error)
 	Settle(context.Context, int64, int64, int64) (*AutoCreditState, error)
 	PendingInvalidations(context.Context) ([]AutoCreditInvalidation, error)

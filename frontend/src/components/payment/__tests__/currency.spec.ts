@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { currencySymbol, formatPaymentAmount, hasPaymentAmountPrecision } from '../currency'
 
 describe('formatPaymentAmount', () => {
-  it('uses the currency default fraction digits', () => {
-    expect(formatPaymentAmount(100, 'JPY', 'en-US')).not.toContain('.00')
-    expect(formatPaymentAmount(100, 'KRW', 'en-US')).not.toContain('.00')
-    expect(formatPaymentAmount(100, 'HKD', 'en-US')).toContain('.00')
+  it('displays four decimals for all currencies', () => {
+    expect(formatPaymentAmount(100, 'JPY', 'en-US')).toContain('.0000')
+    expect(formatPaymentAmount(100, 'KRW', 'en-US')).toContain('.0000')
+    expect(formatPaymentAmount(100, 'HKD', 'en-US')).toContain('.0000')
   })
 })
 

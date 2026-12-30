@@ -146,7 +146,7 @@ export default {
         "OPENAI_EXCEL_AUTH_REQUIRED": "Excel 授权等待后台自动处理，可在凭据运维查看进度。",
         "OPENAI_EXCEL_AUTH_UNAVAILABLE": "暂时无法读取 Excel 授权状态，请稍后重试。"
       },
-      title: '账号管理',
+      title: '账户管理',
       description: '管理 AI 平台账号和 Cookie',
       createAccount: '添加账号',
       autoRefresh: '自动刷新',
@@ -249,6 +249,10 @@ export default {
       schedulableEnabled: '调度已开启',
       schedulableDisabled: '调度已关闭',
       failedToToggleSchedulable: '切换调度状态失败',
+      forceFast: '强制 FAST',
+      fastDefault: '默认',
+      fastUpdateFailed: '切换强制 Fast 失败',
+      forceFastHint: '开启后统一走 Fast，用户按标准价计费。关闭后跟随客户端，主动选择 Fast 按模型 Fast 价格计费。',
       priorityQuick: {
         raise: '提高优先级（数值 -1）',
         lower: '降低优先级（数值 +1）',

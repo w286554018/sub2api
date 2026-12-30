@@ -56,7 +56,7 @@ describe('Catfk top-up', () => {
     api.check.mockResolvedValueOnce({ status: 'paid' }).mockResolvedValueOnce({ status: 'redeemed', amount: 15 })
     await vi.advanceTimersByTimeAsync(3000)
     expect(api.check.mock.calls).toEqual([['trade', false], ['trade', false], ['trade', true]])
-    expect(view.text()).toContain('$15.0000')
+    expect(view.text()).toContain('$15.00')
     expect(view.find('a').exists()).toBe(false)
     expect(sessionStorage.getItem('catfk:trade:42')).toBeNull()
     await vi.advanceTimersByTimeAsync(60000)
@@ -76,7 +76,7 @@ describe('Catfk top-up', () => {
     expect(api.check).toHaveBeenLastCalledWith('restored', true)
     expect(sessionStorage.getItem('catfk:trade:43')).toBe('other')
     expect(api.create).not.toHaveBeenCalled()
-    expect(view.text()).toContain('$10.0000')
+    expect(view.text()).toContain('$10.00')
   })
 
   it('supports manual lookup, pause and resume, and cancels timers on unmount', async () => {

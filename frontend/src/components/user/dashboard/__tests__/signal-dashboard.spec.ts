@@ -93,7 +93,7 @@ describe('SIGNAL dashboard accounting and access contracts', () => {
 
   it('keeps balance rounding, actual/standard costs and both cache sums', () => {
     const wrapper = mount(Stats, { props: { stats, balance: 1234.567, isSimple: false } })
-    expect(wrapper.find('.signal-metric--balance').text()).toContain('$1,234.57')
+    expect(wrapper.find('.signal-metric--balance').text()).toContain('$1,234.5670')
     const cost = wrapper.find('.signal-metric--cost').text()
     for (const value of ['$1.2345', '$2.3456', '$5.0000', '$10.0000']) expect(cost).toContain(value)
     const readings = wrapper.findAll('.signal-reading')
@@ -112,7 +112,7 @@ describe('SIGNAL dashboard accounting and access contracts', () => {
     expect(platforms[1].text()).toContain('Gemini')
     expect(platforms[1].text()).toContain('dashboard.platformQuota.disabled')
     expect(platforms[1].text()).not.toContain('dashboard.platformQuota.weekly')
-    expect(platforms[1].text()).toContain('$76.00 / $100.00')
+    expect(platforms[1].text()).toContain('$76.0000 / $100.0000')
     expect(platforms[1].find('.bg-amber-500').attributes('style')).toContain('76%')
     expect(platforms[1].text()).toContain('dashboard.platformQuota.resetsAt')
     expect(platforms[2].text()).toContain('$2.0000')
@@ -128,7 +128,7 @@ describe('SIGNAL dashboard accounting and access contracts', () => {
     const platform = wrapper.findAll('.signal-platform')[1]
     expect(platform.find('.bg-green-500').attributes('style')).toContain('74%')
     expect(platform.findAll('.bg-red-500').map(bar => bar.attributes('style'))).toEqual(['width: 95%;', 'width: 100%;'])
-    expect(platform.text()).toContain('$120.00 / $100.00')
+    expect(platform.text()).toContain('$120.0000 / $100.0000')
     wrapper.unmount()
   })
 

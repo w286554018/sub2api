@@ -695,7 +695,7 @@ let writeKey = '',
   writePayload = ''
 let historyGeneration = 0
 const money = (n: number) =>
-  new Intl.NumberFormat(locale.value, { maximumFractionDigits: 8 }).format(n)
+  new Intl.NumberFormat(locale.value, { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(n)
 const percent = (n: number) =>
   new Intl.NumberFormat(locale.value, {
     style: 'percent',

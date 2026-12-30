@@ -48,7 +48,8 @@ vi.mock('@/api/admin', () => ({
       batchDelete
     },
     proxies: {
-      getAll: getAllProxies
+      getAll: getAllProxies,
+      getAllWithCount: getAllProxies
     },
     groups: {
       getAll: getAllGroups
@@ -88,6 +89,8 @@ const DataTableStub = {
       <div v-for="row in data" :key="row.id" :data-test="'scheduling-' + row.id">
         <slot name="cell-select" :row="row" />
         <slot name="cell-schedulable" :row="row" />
+        <slot name="cell-priority" :row="row" />
+        <slot name="cell-force_fast" :row="row" />
       </div>
     </div>
   `
@@ -197,6 +200,47 @@ function schedulingButton(id: number) {
 function selectedIds() {
   return wrapper.findComponent({ name: 'AccountBulkActionsBar' }).props('selectedIds')
 }
+
+describe('account priority quick edit', () => {
+  it.each([true, false])('keeps the latest scheduling switch when a stale priority response arrives (initial: %s)', async (schedulable) => {
+    const account = { ...baseAccount, id: 7, name: 'priority', schedulable, priority: 10 }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    setSchedulable.mockResolvedValueOnce({ ...account, schedulable: !schedulable })
+    wrapper = mountView()
+    await flushPromises()
+    await schedulingButton(7).trigger('click')
+    await flushPromises()
+    wrapper.getComponent({ name: 'AccountPriorityCell' }).vm.$emit('updated', { ...account, priority: 5 })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="account-priority-value"]').text()).toBe('5')
+    expect(schedulingButton(7).attributes('aria-checked')).toBe(String(!schedulable))
+    expect(setSchedulable).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('account Fast switch', () => {
+  it('saves only the selected Pro account and keeps the saved state after a failed change', async () => {
+    const items = ['pro_lite', 'chatgpt_pro', 'promax', 'plus', 'self_serve_business_prolite', 'edu_pro'].map((plan, i) => ({
+      ...baseAccount, id: i + 1, type: 'oauth', name: plan, credentials: { plan_type: plan }
+    }))
+    listAccounts.mockResolvedValue({ items, total: items.length, page: 1, page_size: 20, pages: 1 })
+    wrapper = mountView()
+    await flushPromises()
+    const buttons = wrapper.findAll('button[aria-label^="admin.accounts.forceFast"]')
+    expect(buttons).toHaveLength(3)
+    bulkUpdate.mockResolvedValueOnce({ success: 1, failed: 0, success_ids: [2] })
+    await buttons[1].trigger('click')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenCalledWith([2], { extra: { openai_force_fast: true } })
+    expect(buttons.map(button => button.attributes('aria-checked'))).toEqual(['false', 'true', 'false'])
+    bulkUpdate.mockResolvedValueOnce({ success: 0, failed: 1 })
+    await buttons[1].trigger('click')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenLastCalledWith([2], { extra: { openai_force_fast: false } })
+    expect(buttons[1].attributes('aria-checked')).toBe('true')
+    expect(showError).toHaveBeenCalledWith('admin.accounts.fastUpdateFailed')
+  })
+})
 
 describe('account immediate scheduling switch and timer control', () => {
   it('keeps the timer control above an independent scheduling switch', async () => {

@@ -91,7 +91,7 @@ it.each(['deepseek', 'kimi'])('enables %s explicitly, refreshes, then displays o
   expect(wrapper.emitted('updated')).toHaveLength(1)
   expect(wrapper.text()).toContain('accountOps.lastKnownBalance')
   await wrapper.setProps({ accounts: [{ ...cn, probe_enabled: true, balance_status: 'ok', balance: 0, last_known_balance: undefined }] })
-  expect(wrapper.text()).toContain('0.00 CNY')
+  expect(wrapper.text()).toContain('0.0000 CNY')
   expect(wrapper.text()).not.toContain('accountOps.lastKnownBalance')
   expect(wrapper.text()).not.toContain('accountOps.collectionDisabled')
   expect(refreshAccountOpsBalance).toHaveBeenCalledTimes(1)

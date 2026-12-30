@@ -52,11 +52,11 @@ describe.each([
   }
 
   it.each([
-    { name: 'base price', tiers: false, props: {}, prices: ['$0.27'], rate: '0.5x' },
-    { name: 'user discount', tiers: false, props: { userRateMultiplier: 0.25 }, prices: ['$0.135'], rate: '0.25x' },
-    { name: 'independent video rate', tiers: false, props: { userRateMultiplier: 0.25, videoRateIndependent: true, videoRateMultiplier: 2 }, prices: ['$1.08'], rate: '2x' },
-    { name: 'resolution prices with user discount', tiers: true, props: { userRateMultiplier: 0.25 }, prices: ['$0.135', '$0.27'], rate: '0.25x' },
-    { name: 'resolution prices with independent rate', tiers: true, props: { userRateMultiplier: 0.25, videoRateIndependent: true, videoRateMultiplier: 2 }, prices: ['$1.08', '$2.16'], rate: '2x' }
+    { name: 'base price', tiers: false, props: {}, prices: ['$0.2700'], rate: '0.5x' },
+    { name: 'user discount', tiers: false, props: { userRateMultiplier: 0.25 }, prices: ['$0.1350'], rate: '0.25x' },
+    { name: 'independent video rate', tiers: false, props: { userRateMultiplier: 0.25, videoRateIndependent: true, videoRateMultiplier: 2 }, prices: ['$1.0800'], rate: '2x' },
+    { name: 'resolution prices with user discount', tiers: true, props: { userRateMultiplier: 0.25 }, prices: ['$0.1350', '$0.2700'], rate: '0.25x' },
+    { name: 'resolution prices with independent rate', tiers: true, props: { userRateMultiplier: 0.25, videoRateIndependent: true, videoRateMultiplier: 2 }, prices: ['$1.0800', '$2.1600'], rate: '2x' }
   ])('shows seconds and preserves $name', ({ tiers, props, prices, rate }) => {
     const wrapper = render(mediaModel('video', tiers), {
       imageRateIndependent: true,
@@ -93,14 +93,14 @@ describe.each([
       priceDisplay: { usdToCny: 7, settings: { ...defaultPlazaCurrencySettings(), wallet_currency: 'CNY', wallet_unit_value: 0.5, customer_currency: 'CNY' } }
     })
     const price = wrapper.findAll('tbody td')[1].text()
-    expect(price).toContain(mode === 'image' ? '¥0.54' : mode === 'video' ? '¥0.81' : '¥0.135')
+    expect(price).toContain(mode === 'image' ? '¥0.5400' : mode === 'video' ? '¥0.8100' : '¥0.1350')
   })
 
   it.each(['image', 'per_request'] as const)('preserves %s labels, units and prices', (mode) => {
     const cells = render(mediaModel(mode)).findAll('tbody td')
     expect(cells[0].text()).toContain(mode === 'image' ? language.imageLabel : language.requestLabel)
     expect(cells[1].text()).toContain(mode === 'image' ? language.imageSuffix : language.requestSuffix)
-    expect(cells[1].text()).toContain('$0.27')
+    expect(cells[1].text()).toContain('$0.2700')
     expect(cells[1].text()).not.toContain(language.suffix)
     expect(cells.at(-1)!.text()).toBe('0.5x')
   })
@@ -115,10 +115,10 @@ describe.each([
     const cells = wrapper.findAll('tbody td')
     expect(cells).toHaveLength(8)
     expect(cells[0].text()).toBe(model.name)
-    expect(cells[1].text()).toBe('$0.50')
-    expect(cells[2].text()).toBe('$2.00')
-    expect(cells[3].text()).toContain('$1.00')
-    expect(cells[3].text()).toContain('$0.25')
+    expect(cells[1].text()).toBe('$0.5000')
+    expect(cells[2].text()).toBe('$2.0000')
+    expect(cells[3].text()).toContain('$1.0000')
+    expect(cells[3].text()).toContain('$0.2500')
     expect(wrapper.find('thead').text()).toContain(language.locale === 'zh' ? '/ 1M token' : '/ 1M tokens')
     expect(wrapper.find('tbody').text()).not.toContain(language.suffix)
     expect(cells[7].text()).toContain('0.25x')

@@ -200,7 +200,18 @@
     :filters="filters"
     :start-date="startDate"
     :end-date="endDate"
+    :model-options="modelNameOptions"
     @close="cleanupDialogVisible = false"
+  />
+  <ConfirmDialog
+    v-if="pendingErrorCleanup && !props.observerMode"
+    :show="true"
+    :title="t('admin.usage.cleanup.confirmTitle')"
+    :message="t('admin.usage.cleanup.errorConfirm')"
+    :confirm-text="t('admin.usage.cleanup.confirmSubmit')"
+    danger
+    @confirm="confirmErrorCleanup"
+    @cancel="pendingErrorCleanup = null"
   />
   <!-- Balance history modal triggered from usage table user click -->
   <UserBalanceHistoryModal
@@ -225,7 +236,7 @@ import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'; import { adminAPI } from '@/api/admin'; import { adminUsageAPI } from '@/api/admin/usage'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
-import { formatReasoningEffort } from '@/utils/format'
+import { formatDateLocalInput, formatReasoningEffort, getBrowserTimeZone } from '@/utils/format'
 import { formatUsageCacheRate, showUsageCacheRate } from '@/utils/usageCacheRate'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import { resolveUsageStatsWindow, type UsageRateWindow, type UsageTrendRateContext } from '@/utils/usageRate'
@@ -234,11 +245,12 @@ import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; impo
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import ErrorRequestInsights from '@/components/admin/usage/ErrorRequestInsights.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
-import { listErrorLogs } from '@/api/admin/ops'
+import { clearErrorLogs, listErrorLogs } from '@/api/admin/ops'
 import type { OpsErrorLog, OpsErrorInsights, OpsErrorListQueryParams } from '@/api/admin/ops'
 import { readOpsErrorReportLink } from './ops/utils/opsErrorReportLink'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
@@ -284,6 +296,7 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 const exportProgress = reactive({ show: false, progress: 0, current: 0, total: 0, estimatedTime: '' })
 const cleanupDialogVisible = ref(false)
+const pendingErrorCleanup = ref<OpsErrorListQueryParams | null>(null)
 // Balance history modal state
 const showBalanceHistoryModal = ref(false)
 const balanceHistoryUser = ref<AdminUser | null>(null)
@@ -328,34 +341,22 @@ const handleRankingSelectUser = (userId: number, email: string) => {
 }
 
 const granularityOptions = computed(() => [{ value: 'day', label: t('admin.dashboard.day') }, { value: 'hour', label: t('admin.dashboard.hour') }])
-// Use local timezone to avoid UTC timezone issues
-const formatLD = (d: Date) => {
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-const calendarDate = (value: string) => value.includes('T') ? formatLD(new Date(value)) : value
-const getLast24HoursRangeDates = (): { start: string; end: string } => {
-  const end = new Date()
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return {
-    start: props.observerMode ? formatLD(start) : start.toISOString(),
-    end: props.observerMode ? formatLD(end) : end.toISOString()
-  }
-}
+const calendarDate = (value: string) => value.includes('T') ? formatDateLocalInput(new Date(value)) : value
 const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
   const startTime = new Date(start.includes('T') ? start : `${start}T00:00:00`).getTime()
   const endTime = new Date(end.includes('T') ? end : `${end}T00:00:00`).getTime()
   const daysDiff = Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24))
   return daysDiff <= 1 ? 'hour' : 'day'
 }
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
+const today = formatDateLocalInput(new Date())
+const startDate = ref(today)
+const endDate = ref(today)
+const datePreset = ref<string | null>('today')
+// Default dates are for viewing only until the user confirms a cleanup range.
+const explicitDateRange = ref(false)
 const cleanupUsesCalendarDates = computed(() =>
-  /^\d{4}-\d{2}-\d{2}$/.test(startDate.value) && /^\d{4}-\d{2}-\d{2}$/.test(endDate.value)
+  explicitDateRange.value && /^\d{4}-\d{2}-\d{2}$/.test(startDate.value) && /^\d{4}-\d{2}-\d{2}$/.test(endDate.value)
 )
-const datePreset = ref<string | null>('last24Hours')
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
 const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
 const sortState = reactive({
@@ -385,6 +386,7 @@ const applyRouteQueryFilters = () => {
 
   if (queryStartDate || queryEndDate) {
     datePreset.value = null
+    explicitDateRange.value = true
     // A partial calendar-date link keeps the old default for its missing day.
     startDate.value = calendarDate(startDate.value)
     endDate.value = calendarDate(endDate.value)
@@ -436,6 +438,7 @@ const loadRouteUserFilterLabel = async () => {
 
 const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
   datePreset.value = range.preset
+  explicitDateRange.value = true
   startDate.value = range.startDate
   endDate.value = range.endDate
   filters.value = {
@@ -451,10 +454,10 @@ const onDateRangeChange = (range: { startDate: string; endDate: string; preset: 
 // Pagination, sorting and export keep the applied snapshot stable.
 const refreshRollingRange = () => {
   if (props.observerMode || datePreset.value !== 'last24Hours') return
-  const range = getLast24HoursRangeDates()
-  startDate.value = range.start
-  endDate.value = range.end
-  filters.value = { ...filters.value, start_date: range.start, end_date: range.end }
+  const end = new Date()
+  startDate.value = new Date(end.getTime() - 86_400_000).toISOString()
+  endDate.value = end.toISOString()
+  filters.value = { ...filters.value, start_date: startDate.value, end_date: endDate.value }
 }
 
 const buildUsageListParams = (
@@ -648,10 +651,10 @@ const refreshData = () => {
 }
 const resetFilters = () => {
   reportLinkFilters.value = {}
-  datePreset.value = 'last24Hours'
-  const range = getLast24HoursRangeDates()
-  startDate.value = range.start
-  endDate.value = range.end
+  datePreset.value = 'today'
+  explicitDateRange.value = false
+  startDate.value = formatDateLocalInput(new Date())
+  endDate.value = startDate.value
   filters.value = { start_date: startDate.value, end_date: endDate.value, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: undefined }
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
@@ -675,11 +678,32 @@ const openCleanupDialog = () => {
     appStore.showWarning(t('admin.usage.platformCleanupUnavailable'))
     return
   }
+  if (activeTab.value === 'errors') {
+    if (Object.keys(reportLinkFilters.value).length) {
+      appStore.showWarning(t('admin.usage.cleanup.calendarRangeRequired'))
+      return
+    }
+    pendingErrorCleanup.value = buildErrorLogFilters()
+    return
+  }
   if (!cleanupUsesCalendarDates.value) {
     appStore.showWarning(t('admin.usage.cleanup.calendarRangeRequired'))
     return
   }
   cleanupDialogVisible.value = true
+}
+const confirmErrorCleanup = async () => {
+  const params = pendingErrorCleanup.value
+  pendingErrorCleanup.value = null
+  if (!params || props.observerMode || activeTab.value !== 'errors') return
+  try {
+    const result = await clearErrorLogs(params)
+    appStore.showSuccess(t('admin.usage.cleanup.errorSubmitSuccess', { count: result.deleted_rows }))
+    errPage.value = 1
+    await loadAdminErrors()
+  } catch {
+    appStore.showError(t('admin.usage.cleanup.errorSubmitFailed'))
+  }
 }
 const getRequestTypeLabel = (log: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(log)
@@ -754,12 +778,13 @@ const exportToExcel = async () => {
 
 // Column visibility
 const ALWAYS_VISIBLE = ['user', 'created_at']
-const DEFAULT_HIDDEN_COLUMNS = ['request_id', 'upstream_request_id', 'user_agent']
+const DEFAULT_HIDDEN_COLUMNS = ['request_id', 'upstream_request_id', 'user_agent', 'username']
 const HIDDEN_COLUMNS_KEY = 'usage-hidden-columns'
 const HIDDEN_COLUMNS_VERSION_KEY = 'usage-hidden-columns-version'
 // 隐藏列版本链：每级只把当级新增列加入隐藏集，不重置用户已显式打开的列。
-const HIDDEN_COLUMNS_PREV_VERSION = 'request-id-hidden-by-default'
-const HIDDEN_COLUMNS_CURRENT_VERSION = 'upstream-request-id-hidden-by-default'
+const HIDDEN_COLUMNS_REQUEST_VERSION = 'request-id-hidden-by-default'
+const HIDDEN_COLUMNS_PREV_VERSION = 'upstream-request-id-hidden-by-default'
+const HIDDEN_COLUMNS_CURRENT_VERSION = 'username-hidden-by-default'
 
 const allColumns = computed(() => [
   { key: 'user', label: t('admin.usage.user'), sortable: false },
@@ -888,9 +913,10 @@ const loadSavedColumns = () => {
       const savedVersion = localStorage.getItem(HIDDEN_COLUMNS_VERSION_KEY)
       if (savedVersion !== HIDDEN_COLUMNS_CURRENT_VERSION) {
         if (savedVersion !== HIDDEN_COLUMNS_PREV_VERSION) {
-          hiddenColumns.add('request_id')
+          if (savedVersion !== HIDDEN_COLUMNS_REQUEST_VERSION) hiddenColumns.add('request_id')
+          hiddenColumns.add('upstream_request_id')
         }
-        hiddenColumns.add('upstream_request_id')
+        hiddenColumns.add('username')
         localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
         localStorage.setItem(HIDDEN_COLUMNS_VERSION_KEY, HIDDEN_COLUMNS_CURRENT_VERSION)
       }
@@ -960,6 +986,25 @@ const toRFC3339 = (value: string | undefined, endExclusive = false): string | un
   return date.toISOString()
 }
 
+const buildErrorLogFilters = (): OpsErrorListQueryParams => {
+  const { start_date, end_date, user_id, api_key_id, account_id, group_id, model, error_phase, error_category, status_code } = filters.value
+  const exact = props.observerMode || start_date?.includes('T') || end_date?.includes('T')
+  return {
+    view: 'all',
+    ...(exact
+      ? { start_time: toRFC3339(start_date), end_time: toRFC3339(end_date, true) }
+      : { start_date, end_date, timezone: getBrowserTimeZone() }),
+    user_id: user_id ?? undefined,
+    api_key_id: api_key_id ?? undefined,
+    account_id: account_id ?? undefined,
+    group_id: group_id ?? undefined,
+    model: model || undefined,
+    phase: error_phase || undefined,
+    category: error_category || undefined,
+    status_codes: status_code == null ? undefined : String(status_code),
+  }
+}
+
 let errRequestSeq = 0
 const loadAdminErrors = async () => {
   if (!canViewErrors.value) return
@@ -969,22 +1014,12 @@ const loadAdminErrors = async () => {
   errInsights.value = null
   try {
     const resp = await (props.observerMode ? observerUsageAPI.listErrors : listErrorLogs)({
+      ...buildErrorLogFilters(),
       ...(props.observerMode ? { start_date: filters.value.start_date, end_date: filters.value.end_date, status_code: filters.value.status_code } : {}),
       page: errPage.value,
       page_size: errPageSize.value,
-      view: 'all',
       usage_insights: props.observerMode ? undefined : true,
-      start_time: toRFC3339(filters.value.start_date),
-      end_time: toRFC3339(filters.value.end_date, true),
-      user_id: filters.value.user_id ?? undefined,
-      api_key_id: filters.value.api_key_id ?? undefined,
-      account_id: filters.value.account_id ?? undefined,
-      group_id: filters.value.group_id ?? undefined,
-      model: filters.value.model || undefined,
       platform: props.observerMode ? undefined : filters.value.platform,
-      phase: filters.value.error_phase || undefined,
-      category: filters.value.error_category || undefined,
-      status_codes: filters.value.status_code != null ? String(filters.value.status_code) : undefined,
       ...(!props.observerMode ? reportLinkFilters.value : {}),
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,

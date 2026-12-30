@@ -90,7 +90,7 @@
             </td>
             <td class="px-4 py-4">
               <template v-if="row.balanceRule || row.quotaRule">
-                <p v-if="row.balanceRule" class="text-xs">≤ {{ row.balanceRule.threshold.toFixed(2) }} {{ row.balanceRule.unit }}</p>
+                <p v-if="row.balanceRule" class="text-xs">≤ {{ row.balanceRule.threshold.toFixed(4) }} {{ row.balanceRule.unit }}</p>
                 <p v-if="row.quotaRule" class="mt-1 text-xs">≥ {{ row.quotaRule.threshold_percent }}%</p>
                 <p class="mt-1 text-xs text-gray-500">{{ policy(row) }}</p>
               </template>
@@ -190,7 +190,7 @@ function metricState(account: AccountOpsThresholdAccount, rule: GroupRow['balanc
 }
 function metricValue(account: AccountOpsThresholdAccount, rule: GroupRow['balanceRule'] | GroupRow['quotaRule'] | undefined): string {
   if (!rule) return ''
-  if ('unit' in rule) return account.balance_status === 'ok' && account.balance != null ? `${account.balance.toFixed(2)} ${account.unit}` : t(`accountOps.observations.${account.balance_status}`)
+  if ('unit' in rule) return account.balance_status === 'ok' && account.balance != null ? `${account.balance.toFixed(4)} ${account.unit}` : t(`accountOps.observations.${account.balance_status}`)
   const selected = rule.window || 'any'
   const current = account.usage_windows.find(item => (selected === 'any' || selected === '' || selected === item.window) && item.status === 'ok' && item.used_percent != null)
   return current ? `${current.used_percent!.toFixed(1)}%` : t('accountOps.observations.unknown')

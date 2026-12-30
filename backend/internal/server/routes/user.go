@@ -161,6 +161,12 @@ func RegisterUserRoutes(
 			usage.GET("/:id", h.Usage.GetByID)
 			usage.GET("/filter-options", h.Usage.ObserverFilterOptions)
 			usage.GET("/stats", h.Usage.Stats)
+			adminCompliance := middleware.AdminComplianceGuard(settingService)
+			usage.GET("/site-summary", func(c *gin.Context) {
+				if role, _ := middleware.GetUserRoleFromContext(c); service.IsAdminRole(role) {
+					adminCompliance(c)
+				}
+			}, h.Usage.SiteSummary)
 			// User dashboard endpoints
 			usage.GET("/dashboard/stats", h.Usage.DashboardStats)
 			usage.GET("/dashboard/trend", h.Usage.DashboardTrend)

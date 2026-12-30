@@ -73,8 +73,8 @@ describe('saved threshold currency', () => {
     const account = { ...accounts[0], balance: 36, unit: 'CNY' }
     const group = { ...groups[0], account_ids: [1] }
     const wrapper = mount(RuleList, { props: { accounts: [account], groups: [group], config, loading: false, ready: true, error: '' } })
-    expect(wrapper.text()).toContain('36.00 CNY')
-    expect(wrapper.text()).toContain('≤ 5.00 USD')
+    expect(wrapper.text()).toContain('36.0000 CNY')
+    expect(wrapper.text()).toContain('≤ 5.0000 USD')
     expect(wrapper.text()).toContain('accountOps.ruleStates.unknown')
     wrapper.unmount()
   })

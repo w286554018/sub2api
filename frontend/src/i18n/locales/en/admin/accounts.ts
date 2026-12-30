@@ -251,6 +251,10 @@ export default {
       schedulableEnabled: 'Scheduling enabled',
       schedulableDisabled: 'Scheduling disabled',
       failedToToggleSchedulable: 'Failed to toggle scheduling status',
+      forceFast: 'Force FAST',
+      fastDefault: 'Default',
+      fastUpdateFailed: 'Failed to update Force Fast',
+      forceFastHint: 'On: always use Fast at the standard customer rate. Off: follow the client and charge the model’s Fast rate when selected.',
       priorityQuick: {
         raise: 'Raise priority (value -1)',
         lower: 'Lower priority (value +1)',

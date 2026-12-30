@@ -21,6 +21,31 @@ func openAIModelSupportsUltrafast(model string) bool {
 	return isOpenAIGPT6AstraModel(normalized) || normalized == "gpt-6.1-sol" || normalized == "gpt-6.2-sol" || normalized == "gpt-6.2-astra"
 }
 
+const OpenAIForceFastExtraKey = "openai_force_fast"
+
+// Pro accounts own both the upstream tier and its customer surcharge.
+// An unset switch is off, including in a group with free or forced Fast.
+func proAccountFast(account *Account) (enabled, eligible bool) {
+	if !account.IsOpenAIOAuthLike() {
+		return false, false
+	}
+	switch openAISubscriptionPlanKey(account) {
+	case "prolite", "pro", "chatgptpro", "promax":
+		return account.Extra[OpenAIForceFastExtraKey] == true, true
+	}
+	return false, false
+}
+
+func openAIForcedServiceTier(ctx context.Context, account *Account, model string) string {
+	if enabled, eligible := proAccountFast(account); eligible {
+		if enabled {
+			return OpenAIFastTierPriority
+		}
+		return ""
+	}
+	return openAIGroupForcedServiceTier(ctx, account, model)
+}
+
 // openAIGroupForcedServiceTier returns the service_tier that the trusted request
 // Group forces onto an OpenAI-account request for the given upstream model, or
 // "" when the group forces nothing and the client's value is kept.

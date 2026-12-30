@@ -87,7 +87,7 @@
               <span class="block truncate text-sm font-medium">{{ item.username || item.email || '#' + item.user_id }}</span>
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('teams.usage.requestsCount', { count: item.requests }) }}</span>
             </span>
-            <span class="text-sm font-semibold tabular-nums">{{ formatTeamUsd(item.actual_cost, 4) }} →</span>
+            <span class="text-sm font-semibold tabular-nums">{{ formatTeamUsd(item.actual_cost) }} →</span>
           </button>
         </div>
         <p class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ t('teams.overview.costBasis') }}</p>
@@ -167,7 +167,7 @@ const bars = computed(() => manager.value ? [
   { label: t('teams.overview.todayBudget'), ...teamBudget(props.team.daily_usage_usd, props.team.daily_limit_usd) },
 ] : [{ label: t(`teams.members.${props.team.my_quota_period || 'lifetime'}`), ...personal.value }])
 function money(n: number | null | undefined) {
-  return n == null ? '—' : formatTeamUsd(n, n !== 0 && Math.abs(n) < 0.0001 ? 8 : 2)
+  return n == null ? '—' : formatTeamUsd(n)
 }
 const tiles = computed(() => [
   { tab: 'usage', id: 'spend', icon: 'i-lucide-activity', title: t('teams.overview.spend'), value: money(props.summary?.actual_cost), hint: props.summary ? t('teams.overview.requestsHint', { count: props.summary.requests }) : '' },

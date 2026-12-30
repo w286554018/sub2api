@@ -7,7 +7,6 @@
             <h1 class="text-2xl font-semibold">{{ t('mediaGeneration.title') }}</h1>
             <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.mediaGeneration" :user-id="auth.user?.id" />
           </div>
-          <p class="mt-2 text-sm text-gray-500">{{ t('mediaGeneration.description') }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button class="btn btn-secondary" :disabled="loading" @click="loadInventory">{{ t('common.refresh') }}</button>

@@ -1,9 +1,5 @@
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-dark-950"
-    :class="{ 'customer-layout': !isAdmin }">
-    <!-- Background Decoration -->
-    <div v-if="isAdmin" class="pointer-events-none fixed inset-0 bg-mesh-gradient"></div>
-
+  <div class="apple-shell min-h-screen" :class="{ 'customer-layout': !isAdmin }">
     <!-- Sidebar -->
     <AppSidebar />
 
@@ -17,6 +13,7 @@
 
       <!-- Main Content -->
       <main class="p-4 md:p-6 lg:p-8">
+        <GeminiCacheWarning v-if="$route.path === '/dashboard' || $route.path === '/usage'" />
         <slot />
       </main>
     </div>
@@ -27,6 +24,7 @@
 import '@/styles/onboarding.css'
 import '@/styles/customer-mobile.css'
 import '@/styles/customer-workspace.css'
+import '@/styles/new-year.css'
 import { computed, onMounted } from 'vue'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
@@ -34,6 +32,7 @@ import { useOnboardingTour } from '@/composables/useOnboardingTour'
 import { useOnboardingStore } from '@/stores/onboarding'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
+import GeminiCacheWarning from './GeminiCacheWarning.vue'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()

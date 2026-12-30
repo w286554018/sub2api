@@ -148,7 +148,7 @@ describe('AppSidebar support tickets', () => {
   })
 
   it('renders badges for every item list and caps the number', () => {
-    expect(componentSource.match(/data-testid="sidebar-nav-badge"/g)).toHaveLength(3)
+    expect(componentSource.match(/data-testid="sidebar-nav-badge"/g)).toHaveLength(2)
     expect(componentSource).toContain("return count > 99 ? '99+' : String(count)")
     expect(componentSource).toContain('.sidebar-nav-badge-collapsed {')
   })

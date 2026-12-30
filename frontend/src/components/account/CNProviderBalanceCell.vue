@@ -157,7 +157,7 @@ const currentEntries = computed<CNProviderBalanceEntry[]>(() => {
 })
 
 const formatEntry = (entry: CNProviderBalanceEntry): string => {
-  const fixed = entry.balance >= 100 ? entry.balance.toFixed(0) : entry.balance.toFixed(2)
+  const fixed = entry.balance.toFixed(4)
   return `${entry.currency || '¥'} ${fixed}`
 }
 

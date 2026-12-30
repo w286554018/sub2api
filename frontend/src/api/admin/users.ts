@@ -70,6 +70,7 @@ export async function list(
   filters?: {
     status?: 'active' | 'disabled'
     role?: UserRole
+    billing_group?: 'default' | 'vip'
     search?: string
     group_name?: string         // fuzzy filter by allowed group name
     api_key_group_id?: number   // filter users by the group their API keys are bound to
@@ -88,6 +89,7 @@ export async function list(
     page_size: pageSize,
     status: filters?.status,
     role: filters?.role,
+    billing_group: filters?.billing_group,
     search: filters?.search,
     group_name: filters?.group_name,
     api_key_group_id: filters?.api_key_group_id,

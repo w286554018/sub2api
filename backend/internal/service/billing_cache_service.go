@@ -850,7 +850,13 @@ func (s *BillingCacheService) ReserveFixedCharge(ctx context.Context, user *User
 			return nil, ErrBillingServiceUnavailable.WithCause(err)
 		}
 		if balance < amount {
-			return nil, ErrInsufficientBalance
+			postpaid, err := s.isPostpaid(ctx, user)
+			if err != nil {
+				return nil, err
+			}
+			if !postpaid {
+				return nil, ErrInsufficientBalance
+			}
 		}
 	}
 	res, err := s.reserveInflight(ctx, user, group, subscription, amount, false, false)
@@ -1055,8 +1061,23 @@ func (s *BillingCacheService) balanceBelowEligibilityThreshold(balance float64) 
 	return minimumReserve > 0 && balance < minimumReserve
 }
 
+func (s *BillingCacheService) isPostpaid(ctx context.Context, user *User) (bool, error) {
+	if s.autoCredit == nil || user.Team != nil || !user.IsActive() {
+		return false, nil
+	}
+	allowed, err := s.autoCredit.IsPostpaid(ctx, user.ID)
+	if err != nil {
+		return false, ErrBillingServiceUnavailable.WithCause(err)
+	}
+	return allowed, nil
+}
+
 // checkBalanceEligibility 检查余额模式资格
 func (s *BillingCacheService) checkBalanceEligibility(ctx context.Context, user *User, keys ...*APIKey) error {
+	studio := len(keys) > 0 && keys[0].IsStudioBilling()
+	if studio && (user == nil || keys[0].UserID != user.ID || keys[0].TeamID != nil || user.Team != nil || !user.IsActive()) {
+		return ErrStudioAccessDenied
+	}
 	userID := user.ID
 	if user.Team != nil {
 		userID = -user.Team.ID
@@ -1074,7 +1095,12 @@ func (s *BillingCacheService) checkBalanceEligibility(ctx context.Context, user 
 	}
 
 	if s.balanceBelowEligibilityThreshold(balance) {
-		if user.Team == nil && s.autoCredit != nil && user.IsActive() {
+		if studio {
+			allowed, err := s.isPostpaid(ctx, user)
+			if err != nil || allowed {
+				return err
+			}
+		} else if user.Team == nil && s.autoCredit != nil && user.IsActive() {
 			if s.settlements.tracks(userID) {
 				s.settleBeforeCredit(ctx, userID)
 			}
@@ -1087,6 +1113,9 @@ func (s *BillingCacheService) checkBalanceEligibility(ctx context.Context, user 
 			}
 			if recoveryErr != nil {
 				return ErrBillingServiceUnavailable.WithCause(recoveryErr)
+			}
+			if result.Postpaid {
+				return nil
 			}
 			if result.Issued {
 				if recoveryErr = s.InvalidateUserBalance(ctx, userID); recoveryErr != nil {

@@ -34,9 +34,9 @@ describe('DeepSeek balance in the real usage cell', () => {
     } })
     await flushPromises()
     expect(wrapper.find(value).exists(), 'ISSUE1093_OFFICIAL_BALANCE_MISSING').toBe(true)
-    expect(wrapper.get(value).text()).toBe('CNY 12.34')
+    expect(wrapper.get(value).text()).toBe('CNY 12.3400')
     expect(wrapper.findAllComponents(CNProviderBalanceCell)).toHaveLength(1)
-    for (const text of ['1.2K req', '75.1M', 'A $67.83', 'U $15.63']) expect(wrapper.text()).toContain(text)
+    for (const text of ['1.2K req', '75.1M', 'A $67.8300', 'U $15.6300']) expect(wrapper.text()).toContain(text)
     expect(wrapper.findAll(probe)).toHaveLength(1)
     expect(queryBalance).not.toHaveBeenCalled()
     expect(getUsage).not.toHaveBeenCalled()
@@ -78,9 +78,9 @@ describe('DeepSeek balance in the real usage cell', () => {
   })
 
   it.each([
-    [{ deepseek_balance: 0, deepseek_balance_currency: 'CNY' }, 'CNY 0.00'],
-    [{ deepseek_balance: 0.4, deepseek_balance_low: true }, '¥ 0.40'],
-    [{ deepseek_balances: [{ currency: 'CNY', balance: 12.34 }, { currency: 'USD', balance: 0 }] }, 'CNY 12.34 · USD 0.00']
+    [{ deepseek_balance: 0, deepseek_balance_currency: 'CNY' }, 'CNY 0.0000'],
+    [{ deepseek_balance: 0.4, deepseek_balance_low: true }, '¥ 0.4000'],
+    [{ deepseek_balances: [{ currency: 'CNY', balance: 12.34 }, { currency: 'USD', balance: 0 }] }, 'CNY 12.3400 · USD 0.0000']
   ] as const)('retains proven custom snapshots read-only even if old %j', async (extra, label) => {
     const wrapper = mount(AccountUsageCell, { props: { account: account({ base_url: 'https://relay.example.invalid' }, { ...extra, deepseek_balance_updated_at: '2025-01-01T00:00:00Z' }), todayStats: stats } })
     await flushPromises()
@@ -103,13 +103,13 @@ describe('DeepSeek balance in the real usage cell', () => {
 
   it('shows zero/unavailable and reactive low markers, then updates from periodic snapshots', async () => {
     const wrapper = mount(AccountUsageCell, { props: { account: account({}, { deepseek_balance: 0, deepseek_balance_available: false, deepseek_balance_low: false }) } })
-    expect(wrapper.get(value).text()).toBe('¥ 0.00')
+    expect(wrapper.get(value).text()).toBe('¥ 0.0000')
     expect(wrapper.text()).toContain('admin.accounts.cnProviders.balanceLow')
     expect(wrapper.text()).not.toContain('-')
     await wrapper.setProps({ account: account({}, { deepseek_balance: 8, deepseek_balance_available: true, deepseek_balance_low: true }) })
     expect(wrapper.text()).toContain('admin.accounts.cnProviders.balanceLow')
     await wrapper.setProps({ account: account({}, { deepseek_balance: 18, deepseek_balance_available: true, deepseek_balance_low: false }) })
-    expect(wrapper.get(value).text()).toBe('¥ 18.00')
+    expect(wrapper.get(value).text()).toBe('¥ 18.0000')
     expect(wrapper.text()).not.toContain('admin.accounts.cnProviders.balanceLow')
     expect(queryBalance).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -121,10 +121,10 @@ describe('DeepSeek balance in the real usage cell', () => {
     await wrapper.get(probe).trigger('click'); await flushPromises()
     expect(queryBalance).toHaveBeenCalledTimes(1)
     expect(queryBalance).toHaveBeenCalledWith(1093)
-    expect(wrapper.get(value).text()).toBe('CNY 0.00')
+    expect(wrapper.get(value).text()).toBe('CNY 0.0000')
     expect(wrapper.text()).toContain('admin.accounts.cnProviders.balanceLow')
     await wrapper.get(probe).trigger('click'); await flushPromises()
-    expect(wrapper.get(value).text()).toBe('CNY 0.00')
+    expect(wrapper.get(value).text()).toBe('CNY 0.0000')
     expect(wrapper.text()).toContain('Fictional HTTP 401')
     wrapper.unmount()
   })
@@ -137,7 +137,7 @@ describe('DeepSeek balance in the real usage cell', () => {
     await wrapper.get(probe).trigger('click')
     await wrapper.setProps({ account: account({ base_url: 'https://relay.example.invalid' }, { deepseek_balance: 4 }) })
     resolve(result(999)); await flushPromises()
-    expect(wrapper.get(value).text()).toBe('¥ 4.00')
+    expect(wrapper.get(value).text()).toBe('¥ 4.0000')
     expect(wrapper.find(probe).exists()).toBe(false)
     await wrapper.setProps({ account: original })
     let reject!: (error: Error) => void
@@ -156,7 +156,7 @@ describe('DeepSeek balance in the real usage cell', () => {
     await wrapper.get(probe).trigger('click'); await flushPromises()
     await wrapper.get(probe).trigger('click'); await flushPromises()
     await wrapper.setProps({ account: account({ base_url: 'https://relay.example.invalid' }, { deepseek_balance: 4 }) })
-    expect(wrapper.get(value).text()).toBe('¥ 4.00')
+    expect(wrapper.get(value).text()).toBe('¥ 4.0000')
     expect(wrapper.text()).not.toContain('old endpoint error')
     wrapper.unmount()
   })
@@ -165,9 +165,9 @@ describe('DeepSeek balance in the real usage cell', () => {
     queryBalance.mockResolvedValueOnce(result(99))
     const wrapper = mount(AccountUsageCell, { props: { account: account({}, { deepseek_balance: 12.34 }) } })
     await wrapper.get(probe).trigger('click'); await flushPromises()
-    expect(wrapper.get(value).text()).toBe('CNY 99.00')
+    expect(wrapper.get(value).text()).toBe('CNY 99.0000')
     await wrapper.setProps({ account: account({}, { deepseek_balance: 8, deepseek_balance_currency: 'CNY', deepseek_balance_updated_at: '2099-01-01T00:00:00Z' }) })
-    expect(wrapper.get(value).text()).toBe('CNY 8.00')
+    expect(wrapper.get(value).text()).toBe('CNY 8.0000')
     expect(queryBalance).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
@@ -189,10 +189,10 @@ describe('DeepSeek balance in the real usage cell', () => {
       deepseek_balance: 0, deepseek_balance_currency: 'CNY', deepseek_balance_available: false,
       deepseek_balance_updated_at: updatedAt
     }) })
-    expect(wrapper.get(value).text()).toBe('CNY 0.00')
+    expect(wrapper.get(value).text()).toBe('CNY 0.0000')
     resolve({ ...result(99), fetched_at: fetchedAt } as CNProviderBalanceResult)
     await flushPromises()
-    expect(wrapper.get(value).text()).toBe(acceptManual ? 'CNY 99.00' : 'CNY 0.00')
+    expect(wrapper.get(value).text()).toBe(acceptManual ? 'CNY 99.0000' : 'CNY 0.0000')
     expect(wrapper.text().includes('admin.accounts.cnProviders.balanceLow')).toBe(!acceptManual)
     expect(wrapper.get(probe).attributes('disabled')).toBeUndefined()
     expect(queryBalance).toHaveBeenCalledTimes(1)
@@ -209,7 +209,7 @@ describe('DeepSeek balance in the real usage cell', () => {
     // Backend insufficient-balance writes only this marker, not updated_at.
     await wrapper.setProps({ account: account({}, { ...extra, deepseek_balance_low: true }) })
     expect(wrapper.text()).toContain('admin.accounts.cnProviders.balanceLow')
-    expect(wrapper.get(value).text()).toBe('CNY 99.00')
+    expect(wrapper.get(value).text()).toBe('CNY 99.0000')
     await wrapper.setProps({ account: account({}, { ...extra, deepseek_balance_low: false }) })
     expect(wrapper.text()).not.toContain('admin.accounts.cnProviders.balanceLow')
     await wrapper.setProps({ account: account({}, { ...extra, deepseek_balance_low: true }) })
@@ -240,7 +240,7 @@ describe('DeepSeek balance in the real usage cell', () => {
     const wrapper = mount(AccountUsageCell, { props: { account: original } })
     await wrapper.get(probe).trigger('click'); await flushPromises()
     await wrapper.setProps({ account: { ...original, extra: { ...original.extra, kimi_balance_low: true } } })
-    expect(wrapper.get(value).text()).toBe('CNY 99.00')
+    expect(wrapper.get(value).text()).toBe('CNY 99.0000')
     expect(wrapper.text()).not.toContain('admin.accounts.cnProviders.balanceLow')
     wrapper.unmount()
   })
@@ -287,7 +287,7 @@ describe('DeepSeek balance in the real usage cell', () => {
 
   it('retains Kimi behavior and leaves ordinary OpenAI keys generic-only', async () => {
     const wrapper = mount(AccountUsageCell, { props: { account: { ...account(), platform: 'kimi', extra: { kimi_balance: 7 } } } })
-    expect(wrapper.get(value).text()).toBe('¥ 7.00')
+    expect(wrapper.get(value).text()).toBe('¥ 7.0000')
     expect(wrapper.findAll(probe)).toHaveLength(1)
     await wrapper.setProps({ account: { ...account(), platform: 'openai' }, todayStats: stats })
     expect(wrapper.find(value).exists()).toBe(false)

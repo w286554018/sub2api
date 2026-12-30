@@ -179,6 +179,22 @@ func reserveInflightBalanceCtx(
 			return ctx, inflightNoop, funds.Check(ctx)
 		}
 	}
+	// An internal studio ledger has no credential quota. Check the whole image
+	// estimate even when optional in-flight tracking is disabled.
+	if apiKey.IsStudioBilling() && req.Kind == service.InflightEstimateImage {
+		if billing == nil || estimator == nil || apiKey.User == nil {
+			return ctx, inflightNoop, service.ErrBillingServiceUnavailable
+		}
+		amount, priced := estimator.EstimateInflightReservation(ctx, apiKey, req)
+		if !priced {
+			return ctx, inflightNoop, service.ErrBillingServiceUnavailable
+		}
+		res, err := billing.ReserveFixedCharge(ctx, apiKey.User, apiKey, apiKey.Group, subscription, amount)
+		if err != nil || res == nil {
+			return ctx, inflightNoop, err
+		}
+		return service.WithInflightReservation(ctx, res), res.HandlerDone, nil
+	}
 	if billing == nil || estimator == nil || apiKey == nil || apiKey.User == nil || !billing.InflightReservationEnabled() {
 		return ctx, inflightNoop, nil
 	}

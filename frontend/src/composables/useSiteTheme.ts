@@ -83,7 +83,8 @@ function scale(prefix: string, palette: PaletteName): Vars {
 /** Tailwind v3 utilities and the imported dashboard share the same palette. */
 export function buildSiteThemeCss(input: unknown): string {
   const theme = normalizeSiteTheme(input)
-  const primary = theme.theme_primary === 'black' ? theme.theme_neutral : theme.theme_primary
+  const isGraphite = theme.theme_primary === 'black'
+  const primary: PaletteName = theme.theme_primary === 'black' ? theme.theme_neutral : theme.theme_primary
   const neutral = theme.theme_neutral
   const common: Vars = {
     ...scale('--c-primary', primary), ...scale('--c-neutral', neutral),
@@ -92,20 +93,44 @@ export function buildSiteThemeCss(input: unknown): string {
     ...Object.fromEntries(PALETTE_SHADES.map(shade => [`--ui-color-neutral-${shade}`, paletteHex(neutral, shade)])),
   }
   const rules = [false, true].map(dark => {
-    const accent = paletteHex(primary, dark ? 400 : 700)
+    const isAzure = !isGraphite && primary === 'blue'
+    const accent = isGraphite
+      ? (dark ? '#f1f5f9' : '#1f2329')
+      : isAzure
+        ? (dark ? '#60a5fa' : '#1677ff')
+        : paletteHex(primary, dark ? 400 : 700)
+    const actionColor = isGraphite
+      ? (dark ? '#f1f5f9' : '#1f2329')
+      : isAzure
+        ? (dark ? '#2563eb' : '#1677ff')
+        : paletteHex(primary, 700)
+    const actionHover = isGraphite
+      ? (dark ? '#ffffff' : '#000000')
+      : isAzure
+        ? (dark ? '#3b82f6' : '#0958d9')
+        : paletteHex(primary, 800)
+    const actionText = isGraphite && dark ? '#1f2329' : '#ffffff'
+    const navActiveBg = isGraphite
+      ? (dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.06)')
+      : isAzure
+        ? (dark ? 'rgba(59, 130, 246, 0.16)' : '#eaf3ff')
+        : `rgb(${paletteRgbChannels(primary, dark ? 400 : 600)} / 0.10)`
     return rule(dark ? 'html:root.dark' : 'html:root:not(.dark)', {
       ...common,
       '--ui-primary': accent,
-      '--signal-text': paletteHex(neutral, dark ? 100 : 900),
-      '--signal-muted': paletteHex(neutral, dark ? 400 : 600),
-      '--signal-line': paletteHex(neutral, dark ? 700 : 200),
-      '--signal-bg': paletteHex(neutral, dark ? 950 : 50),
-      '--signal-surface': dark ? paletteHex(neutral, 900) : '#ffffff',
+      '--action-color': actionColor,
+      '--action-hover': actionHover,
+      '--action-text': actionText,
+      '--signal-text': dark ? '#f1f5f9' : '#1f2329',
+      '--signal-muted': dark ? '#94a3b8' : '#64748b',
+      '--signal-line': dark ? 'rgba(255, 255, 255, 0.08)' : '#ebedf0',
+      '--signal-bg': dark ? '#0f1115' : '#f7f8fa',
+      '--signal-surface': dark ? '#181b22' : '#ffffff',
       '--signal-accent': accent,
-      '--signal-command': paletteHex(primary, 700),
-      '--signal-command-hover': paletteHex(primary, 800),
-      '--signal-command-text': '#ffffff',
-      '--signal-nav-active': `rgb(${paletteRgbChannels(primary, dark ? 400 : 600)} / 0.12)`,
+      '--signal-command': actionColor,
+      '--signal-command-hover': actionHover,
+      '--signal-command-text': actionText,
+      '--signal-nav-active': navActiveBg,
       '--signal-nav-active-text': accent,
       '--signal-hero-mark': accent,
       '--chart-primary': accent,
@@ -278,7 +303,7 @@ export function useSiteColorMode() {
 export const THEME_PRESETS = [
   { id: 'orange', primary: 'orange', neutral: 'stone', zh: '暖橙', en: 'Warm orange' },
   { id: 'teal', primary: 'teal', neutral: 'slate', zh: '青绿', en: 'Teal' },
-  { id: 'blue', primary: 'blue', neutral: 'slate', zh: '海蓝', en: 'Ocean blue' },
+  { id: 'blue', primary: 'blue', neutral: 'slate', zh: '清澈蓝', en: 'Azure blue' },
   { id: 'violet', primary: 'violet', neutral: 'zinc', zh: '柔紫', en: 'Soft violet' },
   { id: 'graphite', primary: 'black', neutral: 'neutral', zh: '石墨', en: 'Graphite' },
 ] as const
@@ -295,7 +320,12 @@ export function presetTheme(id: string, base: SiteThemeSettings): SiteThemeSetti
   return preset ? { ...base, theme_primary: preset.primary, theme_neutral: preset.neutral } : base
 }
 function visitorTheme(base: SiteThemeSettings): SiteThemeSettings {
-  return visitorPreset.value ? presetTheme(visitorPreset.value, base) : base
+  if (visitorPreset.value) return presetTheme(visitorPreset.value, base)
+  // 网关默认下发青绿配色。本站默认使用清澈蓝与轻盈灰白画布，个人选择仍优先。
+  if (base.theme_primary === 'teal' && base.theme_neutral === 'slate') {
+    return { ...base, theme_primary: 'blue', theme_neutral: 'slate' }
+  }
+  return base
 }
 export function setThemePreset(id: string | null): void {
   visitorPreset.value = THEME_PRESETS.find(p => p.id === id)?.id ?? null

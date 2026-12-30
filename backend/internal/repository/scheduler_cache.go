@@ -1812,6 +1812,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// Pool weights decide which same-priority peer is promoted in the default
 		// scheduler; the value must survive projection into scheduler caches.
 		service.OpenAIPoolWeightExtraKey,
+		service.OpenAIForceFastExtraKey,
 		// Anthropic shared-window and Fable-only threshold checks run on this
 		// projection. UpdateExtra refreshes both payloads without a bucket rebuild.
 		"session_window_utilization",

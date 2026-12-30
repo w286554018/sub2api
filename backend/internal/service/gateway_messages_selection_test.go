@@ -180,6 +180,33 @@ func (r *gatewayMessagesCandidateRepo) ListSchedulableByGroupID(context.Context,
 	return nil, nil
 }
 
+type codexGatewayRepo struct{ *gatewayMessagesCandidateRepo }
+
+func (*codexGatewayRepo) ListModelAvailabilityCandidates(context.Context, *int64, []string, bool) ([]Account, error) {
+	return nil, nil
+}
+
+func TestCodexGatewayManifest(t *testing.T) {
+	base, ctx := gatewayProtocolFixture(PlatformOpenAI)
+	base.account.Credentials["model_mapping"] = map[string]any{"gemini-4-neon": "upstream", "hidden": "private", "blocked": "denied"}
+	base.account.AccountGroups[0].AllowedModels = []string{"gemini-4-neon", "blocked"}
+	repo := &codexGatewayRepo{&gatewayMessagesCandidateRepo{gatewayProtocolAdmissionRepo: base}}
+	svc := &OpenAIGatewayService{accountRepo: repo}
+	manifest, ok, err := svc.BuildGroupConfiguredCodexModelsManifest(ctx, base.group, "", "blocked")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Contains(t, string(manifest.Body), "gemini-4-neon")
+	require.NotContains(t, string(manifest.Body), "hidden")
+	require.NotContains(t, string(manifest.Body), "blocked")
+	cached, _, err := svc.BuildGroupConfiguredCodexModelsManifest(ctx, base.group, manifest.ETag, "blocked")
+	require.NoError(t, err)
+	require.True(t, cached.NotModified)
+	base.account.Status = StatusDisabled
+	_, ok, err = svc.BuildGroupConfiguredCodexModelsManifest(ctx, base.group, "")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
 func TestGatewayProtocolCatalogFollowsLiveBindings(t *testing.T) {
 	base, ctx := gatewayProtocolFixture(PlatformOpenAI)
 	base.account.Credentials["model_mapping"] = map[string]any{"public-alias": "upstream", "other": "hidden"}

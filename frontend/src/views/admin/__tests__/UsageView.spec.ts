@@ -120,7 +120,8 @@ vi.mock('@/stores/app', async () => {
   }
 })
 
-vi.mock('@/utils/format', () => ({
+vi.mock('@/utils/format', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/format')>(),
   formatReasoningEffort: (value: string | null | undefined) => value ?? '-',
   getBrowserTimeZone: () => 'Asia/Shanghai',
 }))
@@ -577,10 +578,10 @@ describe('admin UsageView distribution metric toggles', () => {
 
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
     const now = new Date(Date.now() - 120) // The applied snapshot was captured before advancing timers.
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
     expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: yesterday.toISOString(),
-      end_date: now.toISOString(),
+      start_date: today,
+      end_date: today,
       granularity: 'hour'
     }))
 
@@ -718,6 +719,18 @@ describe('admin UsageView request ID column visibility', () => {
     expect(usageTable.props('columns')).toEqual(
       expect.arrayContaining([expect.objectContaining({ key: 'upstream_request_id', label: 'Upstream ID' })]),
     )
+  })
+
+  it('adds username to saved hidden columns without hiding explicitly enabled IDs', async () => {
+    vi.mocked(localStorage.getItem).mockImplementation(key => {
+      if (key === 'usage-hidden-columns-version') return 'upstream-request-id-hidden-by-default'
+      if (key === 'usage-hidden-columns') return '["user_agent"]'
+      return null
+    })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    expect(localStorage.setItem).toHaveBeenCalledWith('usage-hidden-columns', '["user_agent","username"]')
+    wrapper.unmount()
   })
 
   it('keeps username column hidden by default and allows enabling it from column settings', async () => {
@@ -975,6 +988,12 @@ describe('admin UsageView errors tab filter forwarding', () => {
     expect(clearErrorLogs).not.toHaveBeenCalled()
     expect(wrapper.find('[data-test="error-cleanup-confirm"]').exists()).toBe(true)
 
+    await wrapper.get('[data-test="cancel-error-cleanup"]').trigger('click')
+    expect(wrapper.find('[data-test="error-cleanup-confirm"]').exists()).toBe(false)
+    expect(clearErrorLogs).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="cleanup"]').trigger('click')
+    vm.filters.account_id = undefined
+
     await wrapper.find('[data-test="confirm-error-cleanup"]').trigger('click')
     await flushPromises()
 
@@ -995,6 +1014,8 @@ describe('admin UsageView errors tab filter forwarding', () => {
     expect(clearParams).not.toHaveProperty('start_time')
     expect(clearParams).not.toHaveProperty('end_time')
     expect(clearParams).not.toHaveProperty('page')
+    expect(clearParams).not.toHaveProperty('usage_insights')
+    expect(clearErrorLogs).toHaveBeenCalledOnce()
     expect(listErrorLogs).toHaveBeenCalledTimes(2)
   })
 })
@@ -1352,7 +1373,7 @@ describe('admin UsageView rolling 24 hour requests', () => {
   }
 
   it.each([
-    ['rolling', undefined, undefined],
+    ['default today', undefined, undefined],
     ['routed exact', '2026-09-30T00:00:00Z', '2026-10-01T00:00:00Z'],
     ['mixed', '2026-09-30', '2026-10-01T00:00:00Z'],
   ])('blocks %s cleanup until calendar dates are explicitly selected', async (_, start, end) => {
@@ -1395,12 +1416,20 @@ describe('admin UsageView rolling 24 hour requests', () => {
     expect(createCleanupTask).toHaveBeenCalledWith({ start_date: today, end_date: today, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })
   })
 
-  it('uses the same precise cross-midnight window for list, cards and charts on initial load', async () => {
+  const expectToday = (date: Date) => {
+    const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+    for (const request of [list, getStats, getModelStats, getSnapshotV2]) {
+      expect(request.mock.lastCall?.[0]).toMatchObject({ start_date: day, end_date: day })
+    }
+    expect(getSnapshotV2.mock.lastCall?.[0].granularity).toBe('hour')
+  }
+
+  it('defaults the list, cards and charts to today', async () => {
     wrapper = mountRouteFilteredUsageView(true)
     vi.advanceTimersByTime(120)
     await flushPromises()
-    expectRequests(now)
-    expect(wrapper.findComponent(DateRangePicker).get('.date-picker-trigger').text()).toContain('dates.last24Hours')
+    expectToday(now)
+    expect(wrapper.findComponent(DateRangePicker).get('.date-picker-trigger').text()).toContain('dates.today')
     expect(wrapper.findComponent(UsageStatsCards).props('stats')).toMatchObject({
       total_actual_cost: 3, total_cost: 12, total_account_cost: 5
     })
@@ -1408,6 +1437,12 @@ describe('admin UsageView rolling 24 hour requests', () => {
 
   it('refreshes the rolling window once and keeps pagination/export on that applied snapshot', async () => {
     wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    ;(wrapper.vm as any).onDateRangeChange({
+      startDate: new Date(now.getTime() - 86_400_000).toISOString(),
+      endDate: now.toISOString(),
+      preset: 'last24Hours'
+    })
     await flushPromises()
     const refreshedAt = new Date('2026-10-02T00:00:00.456+09:00')
     vi.setSystemTime(refreshedAt)
@@ -1425,7 +1460,7 @@ describe('admin UsageView rolling 24 hour requests', () => {
     expect(listErrorLogs.mock.lastCall?.[0]).toMatchObject({ start_time: range.start_date, end_time: range.end_date })
   })
 
-  it('applies the actual picker selection after midnight and resets back to rolling time', async () => {
+  it('applies the actual picker selection after midnight and resets back to today', async () => {
     routeQuery.start_date = '2026-09-20'
     routeQuery.end_date = '2026-09-25'
     wrapper = mountRouteFilteredUsageView(true)
@@ -1440,7 +1475,7 @@ describe('admin UsageView rolling 24 hour requests', () => {
     vi.setSystemTime(resetAt)
     ;(wrapper.vm as any).resetFilters()
     await flushPromises()
-    expectRequests(resetAt)
+    expectToday(resetAt)
   })
 
   it('preserves manual/routed calendar dates on refresh', async () => {

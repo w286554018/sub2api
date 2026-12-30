@@ -53,17 +53,33 @@ describe('useSiteTheme', () => {
     document.getElementById(SITE_THEME_STYLE_ID)?.remove()
   })
 
-  it('defaults to teal and supplies surfaces, controls and chart colors in both modes', () => {
-    expect(DEFAULT_SITE_THEME.theme_primary).toBe('teal')
+  it('renders the gateway default in crisp azure blue and respects an explicit visitor palette', () => {
+    expect(useSiteTheme().effectiveTheme.value.theme_primary).toBe('blue')
+    expect(css()).toContain('--action-color:#1677ff;')
+    expect(css()).toContain('--signal-nav-active:#eaf3ff;')
+    setThemePreset('teal')
+    expect(useSiteTheme().effectiveTheme.value.theme_primary).toBe('teal')
+    setThemePreset(null)
+    expect(useSiteTheme().effectiveTheme.value.theme_primary).toBe('blue')
+  })
+
+  it('supplies surfaces, controls and chart colors in both modes', () => {
     for (const preset of THEME_PRESETS) {
       const out = buildSiteThemeCss(presetTheme(preset.id, { ...DEFAULT_SITE_THEME }))
-      const primary = preset.primary === 'black' ? preset.neutral : preset.primary
+      const isGraphite = preset.primary === 'black'
+      const isAzure = preset.primary === 'blue'
+      const primary = isGraphite ? preset.neutral : preset.primary
       for (const dark of [false, true]) {
         const rule = block(out, dark ? 'html:root.dark{' : 'html:root:not(.dark){')
-        expect(rule).toContain(`--chart-primary:${paletteHex(primary, dark ? 400 : 700)};`)
+        const expectedAccent = isGraphite
+          ? (dark ? '#f1f5f9' : '#1f2329')
+          : isAzure
+            ? (dark ? '#60a5fa' : '#1677ff')
+            : paletteHex(primary, dark ? 400 : 700)
+        expect(rule).toContain(`--chart-primary:${expectedAccent};`)
         expect(rule).toContain(`--c-primary-600:${paletteRgbChannels(primary, 600)};`)
-        expect(rule).toContain(`--signal-bg:${paletteHex(preset.neutral, dark ? 950 : 50)};`)
-        expect(rule).toContain('--signal-command-text:#ffffff;')
+        expect(rule).toContain(`--signal-bg:${dark ? '#0f1115' : '#f7f8fa'};`)
+        expect(rule).toContain(`--signal-command-text:${isGraphite && dark ? '#1f2329' : '#ffffff'};`)
       }
       expectNoFontDownload(out)
     }
@@ -91,7 +107,7 @@ describe('useSiteTheme', () => {
     restoreSiteTheme()
     expect(css()).toContain(paletteHex('orange', 700))
     setThemePreset(null)
-    expect(css()).toContain(paletteHex('blue', 700))
+    expect(css()).toContain('--ui-primary:#1677ff;')
     expect(localStorage.getItem('site-theme-preset')).toBeNull()
     setThemePreset('invalid')
     expect(state.effectiveTheme.value.theme_primary).toBe('blue')

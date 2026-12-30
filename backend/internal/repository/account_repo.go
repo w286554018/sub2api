@@ -4585,7 +4585,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 	}
 	if rows > 0 && contextTx == nil {
-		shouldSync := false
+		_, fastChanged := updates.Extra[service.OpenAIForceFastExtraKey]
+		shouldSync := fastChanged || (updates.Priority != nil && len(ids) == 1)
 		if updates.Status != nil && (*updates.Status == service.StatusError || *updates.Status == service.StatusDisabled) {
 			shouldSync = true
 		}

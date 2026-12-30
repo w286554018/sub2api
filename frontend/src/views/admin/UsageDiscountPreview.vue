@@ -220,7 +220,7 @@ const metrics = computed(() => {
   const ranked = data.rows.reduce((sum, r) => sum + r.spent, 0)
   const improved = data.rows.filter(r => r.groups.some(g => g.estimated_rate !== null)).length
   return [
-    { icon: 'dollar', label: t('usageDiscount.spend'), value: '$' + data.spent.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), detail: data.day + ' · UTC+8', highlight: true },
+    { icon: 'dollar', label: t('usageDiscount.spend'), value: '$' + data.spent.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 }), detail: data.day + ' · UTC+8', highlight: true },
     { icon: 'users', label: t('usageDiscount.payers'), value: data.payers.toLocaleString(), detail: t('usageDiscount.requests', { count: data.requests.toLocaleString() }), highlight: false },
     { icon: 'trophy', label: t('usageDiscount.qualified'), value: `${data.rows.length} / ${topN.value}`, detail: t('usageDiscount.share', { percent: data.spent > 0 ? (100 * ranked / data.spent).toFixed(1) : 0 }), highlight: false },
     { icon: 'trendingUp', label: t('usageDiscount.benefit'), value: improved, detail: t('usageDiscount.unchanged', { count: data.rows.length - improved }), highlight: true },

@@ -44,13 +44,13 @@ async function bootstrap() {
   }
   updateFavicon(appStore.siteLogo)
 
-  await initI18n(['core'])
+  const localeReady = initI18n(['core'])
 
   app.use(router)
   app.use(i18n)
 
   // 等待路由器完成初始导航后再挂载，避免竞态条件导致的空白渲染
-  await router.isReady()
+  await Promise.all([localeReady, router.isReady()])
   app.mount('#app')
 }
 

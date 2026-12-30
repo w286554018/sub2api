@@ -29,11 +29,11 @@ export function plazaOfficialCurrency(model: Pick<PlazaModel, 'name' | 'platform
 /** Wallet reference values, official USD prices and display FX remain separate. */
 export function formatPlazaPrice(value: number | null | undefined, scale: number, source: 'credit' | 'usd', display?: PlazaPriceDisplay, officialCurrency: PlazaCurrency = 'USD'): string {
   if (value == null) return '-'
-  if (!display || !hasPlazaCurrencyRates(display.usdToCny, display.settings)) return formatScaled(value, scale, 2)
+  if (!display || !hasPlazaCurrencyRates(display.usdToCny, display.settings)) return formatScaled(value, scale)
   const settings = display.settings
   const sourceCurrency = source === 'usd' ? 'USD' : settings.wallet_currency
   const targetCurrency = source === 'usd' ? officialCurrency : settings.customer_currency
   const amount = source === 'usd' ? value : value * settings.wallet_unit_value
   const converted = sourceCurrency === targetCurrency ? amount : targetCurrency === 'CNY' ? amount * display.usdToCny : amount / display.usdToCny
-  return formatScaled(converted, scale, 2, targetCurrency === 'CNY' ? '¥' : '$')
+  return formatScaled(converted, scale, 4, targetCurrency === 'CNY' ? '¥' : '$')
 }

@@ -31,6 +31,18 @@ func computeDashboardHealthScore(now time.Time, overview *OpsDashboardOverview) 
 	return int(math.Round(clampFloat64(score, 0, 100)))
 }
 
+// The configured P99 ceiling scales the warning and critical bands together.
+func dashboardTTFTLimits(cfg *OpsMetricThresholds) map[string][2]float64 {
+	scale := 1.0
+	if cfg != nil && cfg.TTFTp99MsMax != nil {
+		scale = *cfg.TTFTp99MsMax / 15000
+	}
+	return map[string][2]float64{
+		"p50": {1500 * scale, 3000 * scale}, "p90": {3000 * scale, 6000 * scale},
+		"p95": {5000 * scale, 8000 * scale}, "p99": {8000 * scale, 15000 * scale},
+	}
+}
+
 // computeBusinessHealth calculates business health score (0-100)
 // Components: Error Rate (50%) + TTFT (50%)
 func computeBusinessHealth(overview *OpsDashboardOverview) float64 {
@@ -48,18 +60,22 @@ func computeBusinessHealth(overview *OpsDashboardOverview) float64 {
 		}
 	}
 
-	// TTFT score: 1s → 100, 3s → 0 (linear)
-	// Time to first token is critical for user experience
+	// Use the worst percentile once, so correlated slow samples are not penalized twice.
+	limits := overview.TTFTLimits
+	if limits == nil {
+		limits = dashboardTTFTLimits(nil)
+	}
 	ttftScore := 100.0
-	if overview.TTFT.P99 != nil {
-		p99 := float64(*overview.TTFT.P99)
-		if p99 > 1000 {
-			if p99 <= 3000 {
-				ttftScore = (3000 - p99) / 2000 * 100
-			} else {
-				ttftScore = 0
-			}
+	for key, sample := range map[string]*int{"p50": overview.TTFT.P50, "p90": overview.TTFT.P90, "p95": overview.TTFT.P95, "p99": overview.TTFT.P99} {
+		band := limits[key]
+		if sample == nil || float64(*sample) < band[0] {
+			continue
 		}
+		if float64(*sample) >= band[1] {
+			ttftScore = 0
+			break
+		}
+		ttftScore = math.Min(ttftScore, 100*(band[1]-float64(*sample))/(band[1]-band[0]))
 	}
 
 	// Weighted combination: 50% error rate + 50% TTFT

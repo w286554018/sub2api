@@ -109,6 +109,9 @@ export default {
       avgTtft: '平均首 Token 延迟',
       exceptions: '异常数',
       requestErrors: '请求错误',
+      inferenceErrors: '推理错误',
+      modelListErrors: '模型列表错误',
+      modelListImpact: '检查 /v1/models 的分组配置和可用账号。',
       errorCount: '错误数',
       upstreamErrors: '上游错误',
       errorCountExcl429529: '错误数（排除429/529）',
@@ -220,7 +223,7 @@ export default {
         memoryHigh: '内存使用率偏高 ({usage}%)',
         memoryHighImpact: '内存压力较大，需要关注',
         memoryHighAction: '监控内存趋势，检查是否有内存泄漏',
-        ttftHigh: '首 Token 时间偏高 ({ttft}ms)',
+        ttftHigh: '{percentile} · 首 Token 时间偏高 ({ttft}ms)',
         ttftHighImpact: '用户感知时长增加',
         ttftHighAction: '优化请求处理流程，减少前置逻辑耗时',
         // Error rate diagnostics

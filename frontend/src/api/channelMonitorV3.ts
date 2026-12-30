@@ -35,7 +35,15 @@ export interface MonitorV3Cell {
   probe_errors?: number
 }
 
+export interface MonitorSample {
+  slot: string
+  at: string
+  outcome: 'success' | 'failure' | 'running'
+  latency_ms: number
+}
+
 export interface MonitorV3ComponentStatus {
+  samples?: MonitorSample[]
   id: number
   name: string
   description?: string

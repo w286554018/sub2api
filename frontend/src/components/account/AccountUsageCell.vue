@@ -1722,11 +1722,7 @@ const grokMonthlyBillingBar = computed((): GrokQuotaBarInfo | null => {
   }
 })
 const formatGrokMoney = (value?: number | null) => {
-  if (value == null || Number.isNaN(value)) return '0'
-  if (value >= 1000) return formatCompactNumber(value)
-  if (value >= 100) return value.toFixed(0)
-  if (value >= 10) return value.toFixed(1)
-  return value.toFixed(2)
+  return (value ?? 0).toFixed(4)
 }
 // Prepaid chip only when there is a positive prepaid balance.
 // Used/limit only when monthly limit is a positive number (0 means unlimited / unset).
@@ -2108,7 +2104,7 @@ const kiroOverageSummary = computed(() => {
   }
   if (hasCharges) {
     const symbol = overage.currency_symbol || overage.currency_code || ''
-    parts.push(`(${symbol}${(overage.overage_charges ?? 0).toFixed(2)})`)
+    parts.push(`(${symbol}${(overage.overage_charges ?? 0).toFixed(4)})`)
   }
   return parts.join(' ')
 })
@@ -2408,13 +2404,13 @@ const formatKeyTokens = computed(() => {
 })
 
 const formatKeyCost = computed(() => {
-  if (!props.todayStats) return '0.00'
-  return props.todayStats.cost.toFixed(2)
+  if (!props.todayStats) return '0.0000'
+  return props.todayStats.cost.toFixed(4)
 })
 
 const formatKeyUserCost = computed(() => {
-  if (!props.todayStats || props.todayStats.user_cost == null) return '0.00'
-  return props.todayStats.user_cost.toFixed(2)
+  if (!props.todayStats || props.todayStats.user_cost == null) return '0.0000'
+  return props.todayStats.user_cost.toFixed(4)
 })
 
 onMounted(() => {

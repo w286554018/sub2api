@@ -1,8 +1,8 @@
 <template>
-  <div class="px-3 pb-2">
+  <div class="px-3 pt-3 pb-1">
     <button
       type="button"
-      class="flex h-10 w-full items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm text-gray-500 transition-colors hover:border-primary-300 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:text-primary-400"
+      class="flex h-9 w-full items-center gap-2 rounded-[10px] border border-[#e5e7eb] bg-[#f7f8fa] px-3 text-sm text-[#64748b] transition-colors hover:border-[#cbd5e1] hover:text-[#1f2329] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1677ff]/20 dark:border-white/[0.08] dark:bg-white/[0.06] dark:text-[#94a3b8] dark:hover:border-white/[0.16] dark:hover:text-[#f1f5f9] dark:focus-visible:ring-[#60a5fa]/30"
       :class="{ 'justify-center px-0': collapsed }"
       :title="`${t('common.featureSearch.title')} (${shortcut})`"
       :aria-label="t('common.featureSearch.title')"
@@ -13,7 +13,7 @@
       <Icon name="search" size="md" class="shrink-0" aria-hidden="true" />
       <template v-if="!collapsed">
         <span class="flex-1 text-left">{{ t('common.featureSearch.title') }}</span>
-        <kbd class="whitespace-nowrap rounded border border-gray-200 px-1 text-xs dark:border-dark-600">{{ shortcut }}</kbd>
+        <kbd class="whitespace-nowrap rounded-md border border-[#e5e7eb] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#64748b] dark:border-white/[0.10] dark:bg-white/[0.08] dark:text-[#94a3b8]">{{ shortcut }}</kbd>
       </template>
     </button>
   </div>
@@ -50,7 +50,7 @@
         tabindex="-1"
         :aria-selected="selectedIndex === index"
         class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors"
-        :class="selectedIndex === index ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'text-gray-700 hover:bg-gray-50 dark:text-dark-200 dark:hover:bg-dark-800'"
+        :class="selectedIndex === index ? 'bg-[#eaf3ff] text-[#1677ff] dark:bg-[#1677ff]/20 dark:text-[#60a5fa]' : 'text-[#4b5563] hover:bg-[#f4f6f9] hover:text-[#1f2329] dark:text-[#94a3b8] dark:hover:bg-white/[0.05] dark:hover:text-[#f1f5f9]'"
         @mousemove="selectedIndex = index"
         @mousedown.prevent
         @click="navigate(item)"
